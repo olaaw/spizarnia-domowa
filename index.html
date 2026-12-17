@@ -1,0 +1,661 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f1311" />
+  <title>Spiżarnia Domowa — Zapasy, Przepisy i Zakupy</title>
+  <link rel="icon" type="image/png" href="icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="icons/icon-192.png" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="top-bar">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true">🧺</span>
+        <div>
+          <h1>Spiżarnia Domowa</h1>
+          <p class="subtitle">Zapasy, przepisy i szybkie zakupy</p>
+        </div>
+      </div>
+
+      <nav class="desktop-nav" aria-label="Główna nawigacja">
+        <button class="nav-btn active" data-tab="pantry">
+          <span>📦</span> Spiżarnia i Kuchnia
+        </button>
+        <button class="nav-btn" data-tab="recipes">
+          <span>🍳</span> Przepisy
+        </button>
+        <button class="nav-btn" data-tab="shopping">
+          <span>🛒</span> Zakupy <span class="badge" id="shopping-badge-desktop">0</span>
+        </button>
+      </nav>
+
+      <div class="header-actions">
+        <button class="cloud-btn" id="btn-cloud" title="Chmura i synchronizacja między urządzeniami">
+          <span class="cloud-dot hidden" id="cloud-dot"></span>
+          <span id="cloud-btn-label">☁️ Chmura</span>
+        </button>
+        <button class="icon-btn" id="btn-settings" title="Ustawienia i kopia zapasowa" aria-label="Ustawienia">⚙️</button>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="main-content">
+      <!-- TAB 1: PANTRY & KITCHEN -->
+      <section id="tab-pantry" class="tab-panel active">
+        <div class="panel-header">
+          <div>
+            <h2>Stan w domu</h2>
+            <p class="muted" id="pantry-summary-line">Ładowanie...</p>
+          </div>
+          <button class="btn btn-primary" id="btn-add-product">+ Dodaj produkt</button>
+        </div>
+
+        <!-- Prep reminders from Meal Plan (only visible when notes exist) -->
+        <div id="pantry-prep-reminders" class="prep-reminders-bar hidden"></div>
+
+        <!-- Search & Filters -->
+        <div class="toolbar">
+          <div class="toolbar-top-row">
+            <div class="search-box" style="flex:1">
+              <span class="search-icon">🔍</span>
+              <input type="search" id="pantry-search" placeholder="Szukaj produktu (np. mleko, mąka)..." />
+            </div>
+            <button type="button" class="btn btn-secondary" id="btn-toggle-pantry-view" title="Przełącz widok">📋 Lista</button>
+          </div>
+          <div class="filter-chips" id="location-filters">
+            <button class="chip active" data-loc="all">Wszystko</button>
+            <button class="chip" data-loc="lodowka">❄️ Lodówka</button>
+            <button class="chip" data-loc="kuchnia">🥣 Kuchnia</button>
+            <button class="chip" data-loc="spizarnia">📦 Spiżarnia</button>
+            <button class="chip" data-loc="zamrazarka">🧊 Zamrażarka</button>
+            <button class="chip chip-warn" data-loc="low">⚠️ Kończy się</button>
+            <button class="chip chip-warn" data-loc="expiring">⏰ Krótki termin</button>
+          </div>
+        </div>
+
+        <!-- Product List -->
+        <div id="pantry-list" class="pantry-groups"></div>
+      </section>
+
+      <!-- TAB 2: RECIPES -->
+      <section id="tab-recipes" class="tab-panel">
+        <div class="panel-header">
+          <div>
+            <h2>Przepisy</h2>
+            <p class="muted">Konkretne miary (g, ml, szt.) — od razu widzisz, co masz, a czego brakuje</p>
+          </div>
+          <div class="header-btn-group">
+            <button class="btn btn-secondary" id="btn-suggest-meal" title="Podpowiedz przepis z obecnych zapasów">🎲 Co dziś ugotować?</button>
+            <button class="btn btn-primary" id="btn-add-recipe">+ Nowy przepis</button>
+          </div>
+        </div>
+
+        <div class="toolbar">
+          <div class="toolbar-top-row">
+            <div class="search-box" style="flex:1">
+              <span class="search-icon">🔍</span>
+              <input type="search" id="recipe-search" placeholder="Szukaj przepisu lub składnika..." />
+            </div>
+            <select id="family-filter-select" class="small-select" title="Filtruj po osobie"></select>
+            <button type="button" class="btn btn-secondary" id="btn-toggle-recipe-view" title="Przełącz widok listy">📋 Spis</button>
+          </div>
+          <div class="filter-chips" id="recipe-filters">
+            <button class="chip active" data-rfilter="all">Wszystkie</button>
+            <button class="chip chip-ok" data-rfilter="ready">✅ Mam wszystko</button>
+            <button class="chip" data-rfilter="szybkie">⚡ Szybkie</button>
+            <button class="chip" data-rfilter="czasochlonne">🍲 Czasochłonne</button>
+            <button class="chip" data-rfilter="keto">🥑 Keto</button>
+            <button class="chip" data-rfilter="slodkie">🍰 Na słodko</button>
+          </div>
+        </div>
+
+        <!-- Meal Plan Strip -->
+        <div id="meal-plan-box" class="meal-plan-box"></div>
+
+        <div class="recipes-layout">
+          <div id="recipes-list" class="recipes-grid"></div>
+          <div id="recipe-detail" class="recipe-detail-card hidden"></div>
+        </div>
+      </section>
+
+      <!-- TAB 3: SHOPPING LIST -->
+      <section id="tab-shopping" class="tab-panel">
+        <div class="panel-header">
+          <div>
+            <h2>Lista zakupów (w sklepie)</h2>
+            <p class="muted">Braki z przepisów, kończące się zapasy i szybkie dopiski</p>
+          </div>
+          <div class="header-btn-group">
+            <button class="btn btn-secondary" id="btn-clear-checked">Usuń kupione</button>
+          </div>
+        </div>
+
+        <!-- Low stock suggestions banner -->
+        <div id="low-stock-banner" class="alert-banner hidden"></div>
+
+        <!-- Quick add manual item -->
+        <form id="manual-shopping-form" class="inline-add-form">
+          <input type="text" id="manual-item-name" placeholder="Dopisz szybko (np. ręcznik papierowy, cytryny)..." required />
+          <select id="manual-item-cat" class="small-select" title="Kategoria">
+            <option value="Inne">🛍️ Inne</option>
+            <option value="Nabiał">🥛 Nabiał</option>
+            <option value="Warzywa i owoce">🥦 Warzywa i owoce</option>
+            <option value="Mięso i ryby">🥩 Mięso i ryby</option>
+            <option value="Sypkie">🌾 Sypkie</option>
+            <option value="Przetwory">🥫 Przetwory</option>
+            <option value="Przyprawy">🧂 Przyprawy</option>
+            <option value="Napoje">🥤 Napoje</option>
+          </select>
+          <input type="number" id="manual-item-amount" placeholder="Ilość" step="any" min="0" class="small-input" />
+          <select id="manual-item-unit" class="small-select">
+            <option value="szt.">szt.</option>
+            <option value="g">g</option>
+            <option value="kg">kg</option>
+            <option value="ml">ml</option>
+            <option value="l">l</option>
+          </select>
+          <button type="submit" class="btn btn-primary">+ Dopisz</button>
+        </form>
+
+        <div id="shopping-list" class="shopping-list"></div>
+      </section>
+    </main>
+
+    <!-- Bottom Navigation (Mobile) -->
+    <nav class="mobile-nav" aria-label="Nawigacja mobilna">
+      <button class="mobile-nav-btn active" data-tab="pantry">
+        <span class="m-icon">📦</span>
+        <span>Spiżarnia</span>
+      </button>
+      <button class="mobile-nav-btn" data-tab="recipes">
+        <span class="m-icon">🍳</span>
+        <span>Przepisy</span>
+      </button>
+      <button class="mobile-nav-btn" data-tab="shopping">
+        <span class="m-icon">🛒</span>
+        <span>Zakupy</span>
+        <span class="badge" id="shopping-badge-mobile">0</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- MODAL: Add / Edit Product -->
+  <div id="modal-product" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-product-title">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-product-title">Dodaj produkt</h3>
+        <button class="icon-btn modal-close" aria-label="Zamknij">✕</button>
+      </div>
+      <form id="form-product" class="modal-body">
+        <input type="hidden" id="prod-id" />
+        <label class="field">
+          <span>Nazwa produktu</span>
+          <input type="text" id="prod-name" required placeholder="np. Mleko 3,2%, Mąka pszenna, Papryka słodka" />
+        </label>
+
+        <div class="field-row">
+          <label class="field">
+            <span>Kategoria</span>
+            <select id="prod-category">
+              <option value="Nabiał">Nabiał</option>
+              <option value="Sypkie">Sypkie (mąka, ryż, makaron)</option>
+              <option value="Przyprawy">Przyprawy i dodatki</option>
+              <option value="Warzywa i owoce">Warzywa i owoce</option>
+              <option value="Mięso i ryby">Mięso i ryby</option>
+              <option value="Przetwory">Przetwory i słoiki</option>
+              <option value="Napoje">Napoje</option>
+              <option value="Inne">Inne</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Sposób liczenia</span>
+            <select id="prod-mode">
+              <option value="quantity">Ilościowy (g, ml, szt.)</option>
+              <option value="status">Status (Mam / Kończy się / Brak)</option>
+            </select>
+          </label>
+        </div>
+
+        <!-- Quantity fields -->
+        <div id="prod-quantity-fields">
+          <div class="field-row">
+            <label class="field">
+              <span>Jednostka</span>
+              <select id="prod-unit">
+                <option value="szt.">szt.</option>
+                <option value="g">g</option>
+                <option value="kg">kg</option>
+                <option value="ml">ml</option>
+                <option value="l">l</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Alert gdy łącznie ≤</span>
+              <input type="number" id="prod-min" min="0" step="any" value="1" />
+            </label>
+          </div>
+          <div id="prod-package-fields" class="field-row">
+            <label class="field">
+              <span>1 szt. zawiera (opcjonalnie, do przepisów)</span>
+              <input type="number" id="prod-pkg-amt" min="0" step="any" placeholder="np. 1000" />
+            </label>
+            <label class="field">
+              <span>Jednostka zawartości</span>
+              <select id="prod-pkg-unit">
+                <option value="ml">ml</option>
+                <option value="l">l</option>
+                <option value="g">g</option>
+                <option value="kg">kg</option>
+              </select>
+            </label>
+          </div>
+          <div class="field-row">
+            <label class="field">
+              <span>Ważne do (opcjonalnie — np. lodówka / mięso)</span>
+              <input type="date" id="prod-expiry" />
+            </label>
+          </div>
+          <div class="field-row">
+            <label class="field">
+              <span>🥑 Węglowodany (g, Keto)</span>
+              <input type="number" id="prod-carbs" min="0" step="0.1" placeholder="np. 0 lub 4.8" />
+            </label>
+            <label class="field">
+              <span>W przeliczeniu na</span>
+              <select id="prod-carbs-basis">
+                <option value="100g">100 g</option>
+                <option value="100ml">100 ml</option>
+                <option value="1szt">1 szt.</option>
+              </select>
+            </label>
+          </div>
+          <p class="field-hint">Wpisz, ile jest w każdym miejscu (możesz orientacyjnie, bez ważenia):</p>
+          <div class="stock-inputs-grid">
+            <label class="field">
+              <span>❄️ Lodówka</span>
+              <input type="number" id="stock-lodowka" min="0" step="any" value="0" />
+            </label>
+            <label class="field">
+              <span>🥣 Kuchnia / Pojemniki</span>
+              <input type="number" id="stock-kuchnia" min="0" step="any" value="0" />
+            </label>
+            <label class="field">
+              <span>📦 Spiżarnia</span>
+              <input type="number" id="stock-spizarnia" min="0" step="any" value="0" />
+            </label>
+            <label class="field">
+              <span>🧊 Zamrażarka</span>
+              <input type="number" id="stock-zamrazarka" min="0" step="any" value="0" />
+            </label>
+          </div>
+        </div>
+
+        <!-- Status fields -->
+        <div id="prod-status-fields" class="hidden">
+          <div class="field-row">
+            <label class="field">
+              <span>Gdzie leży?</span>
+              <select id="prod-status-loc">
+                <option value="kuchnia">🥣 Kuchnia / Szuflada</option>
+                <option value="spizarnia">📦 Spiżarnia</option>
+                <option value="lodowka">❄️ Lodówka</option>
+                <option value="zamrazarka">🧊 Zamrażarka</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Aktualny stan</span>
+              <select id="prod-status-val">
+                <option value="ok">🟢 Mam</option>
+                <option value="low">🟡 Kończy się</option>
+                <option value="out">🔴 Brak</option>
+              </select>
+            </label>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-danger hidden" id="btn-delete-product">Usuń</button>
+          <div class="spacer"></div>
+          <button type="button" class="btn btn-secondary modal-close">Anuluj</button>
+          <button type="submit" class="btn btn-primary">Zapisz</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: Transfer between locations -->
+  <div id="modal-transfer" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h3>Przenieś między miejscami</h3>
+        <button class="icon-btn modal-close" aria-label="Zamknij">✕</button>
+      </div>
+      <form id="form-transfer" class="modal-body">
+        <input type="hidden" id="transfer-prod-id" />
+        <p id="transfer-prod-name" class="strong-text"></p>
+        <div class="field-row">
+          <label class="field">
+            <span>Skąd</span>
+            <select id="transfer-from">
+              <option value="spizarnia">📦 Spiżarnia</option>
+              <option value="kuchnia">🥣 Kuchnia</option>
+              <option value="lodowka">❄️ Lodówka</option>
+              <option value="zamrazarka">🧊 Zamrażarka</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Dokąd</span>
+            <select id="transfer-to">
+              <option value="kuchnia">🥣 Kuchnia</option>
+              <option value="lodowka">❄️ Lodówka</option>
+              <option value="spizarnia">📦 Spiżarnia</option>
+              <option value="zamrazarka">🧊 Zamrażarka</option>
+            </select>
+          </label>
+        </div>
+        <label class="field">
+          <span>Ile przenieść? (<span id="transfer-unit-label">szt.</span>)</span>
+          <input type="number" id="transfer-amount" min="0.01" step="any" required />
+        </label>
+        <div class="modal-footer">
+          <div class="spacer"></div>
+          <button type="button" class="btn btn-secondary modal-close">Anuluj</button>
+          <button type="submit" class="btn btn-primary">Przenieś</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: Add / Edit Recipe -->
+  <div id="modal-recipe" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-recipe-title">Nowy przepis</h3>
+        <button class="icon-btn modal-close" aria-label="Zamknij">✕</button>
+      </div>
+      <form id="form-recipe" class="modal-body">
+        <input type="hidden" id="rec-id" />
+        <div class="field-row">
+          <label class="field" style="flex:2">
+            <span>Nazwa przepisu</span>
+            <input type="text" id="rec-name" required placeholder="np. Naleśniki, Omlet keto" />
+          </label>
+          <label class="field" style="flex:1">
+            <span>Porcje</span>
+            <input type="number" id="rec-portions" min="1" value="2" />
+          </label>
+          <label class="field" style="flex:1">
+            <span>Czas (min)</span>
+            <input type="number" id="rec-time" min="1" placeholder="np. 15" />
+          </label>
+        </div>
+
+        <div class="field">
+          <span>Kategorie / diety</span>
+          <div class="tag-checkboxes" id="rec-tags">
+            <label class="tag-check"><input type="checkbox" value="szybkie" /> ⚡ Szybkie</label>
+            <label class="tag-check"><input type="checkbox" value="czasochlonne" /> 🍲 Czasochłonne</label>
+            <label class="tag-check"><input type="checkbox" value="keto" /> 🥑 Keto</label>
+            <label class="tag-check"><input type="checkbox" value="slodkie" /> 🍰 Na słodko</label>
+          </div>
+        </div>
+
+        <div class="field">
+          <span>Dla kogo? (członkowie rodziny)</span>
+          <div class="tag-checkboxes" id="rec-members"></div>
+        </div>
+
+        <div class="field">
+          <span>Zrzut ekranu / zdjęcie przepisu (możesz też wkleić przez Ctrl+V)</span>
+          <label class="btn btn-sm btn-secondary file-btn">
+            📷 Dodaj zrzut ekranu lub zdjęcie
+            <input type="file" id="rec-image-input" accept="image/*" hidden />
+          </label>
+        </div>
+        <div id="rec-image-preview-wrap" class="image-preview-wrap hidden">
+          <img id="rec-image-preview" alt="Podgląd przepisu" />
+          <div style="display:flex; flex-direction:column; gap:6px; flex:1;">
+            <button type="button" class="btn btn-sm btn-primary" id="btn-ai-read-screenshot">✨ Odczytaj przepis ze zrzutu (AI)</button>
+            <button type="button" class="btn btn-sm btn-danger" id="btn-remove-rec-image">Usuń zdjęcie</button>
+          </div>
+        </div>
+
+        <details class="importer-box">
+          <summary>📋 Wklej składniki ze strony (szybki import)</summary>
+          <p class="field-hint">Wklej po jednym składniku w linii, np. „300 g mąki pszennej”, „3 szt. jajka”, „sól”. Brakujące produkty utworzą się automatycznie.</p>
+          <textarea id="rec-import-text" rows="4" placeholder="300 g mąka pszenna&#10;3 szt. jajka&#10;50 g masło&#10;sól"></textarea>
+          <button type="button" class="btn btn-sm btn-primary" id="btn-parse-ingredients">✨ Rozpoznaj i dodaj składniki</button>
+        </details>
+
+        <div class="ingredients-editor">
+          <div class="ingredients-header">
+            <span>Składniki (konkretne miary lub przyprawy)</span>
+            <button type="button" class="btn btn-sm btn-secondary" id="btn-add-ing-row">+ Dodaj składnik</button>
+          </div>
+          <div id="recipe-ingredients-rows"></div>
+        </div>
+
+        <label class="field">
+          <span>Krótki opis / notatki (opcjonalnie)</span>
+          <textarea id="rec-notes" rows="3" placeholder="np. Wymieszać wszystko, smażyć po 2 minuty z każdej strony..."></textarea>
+        </label>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-danger hidden" id="btn-delete-recipe">Usuń</button>
+          <div class="spacer"></div>
+          <button type="button" class="btn btn-secondary modal-close">Anuluj</button>
+          <button type="submit" class="btn btn-primary">Zapisz przepis</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: Restock bought item -->
+  <div id="modal-restock" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h3>Dodaj kupione do zapasów</h3>
+        <button class="icon-btn modal-close" aria-label="Zamknij">✕</button>
+      </div>
+      <form id="form-restock" class="modal-body">
+        <input type="hidden" id="restock-shop-id" />
+        <p id="restock-name" class="strong-text"></p>
+        <div id="restock-qty-wrap">
+          <label class="field">
+            <span>Kupiona ilość (<span id="restock-unit-label">szt.</span>)</span>
+            <input type="number" id="restock-amount" min="0.01" step="any" required />
+          </label>
+          <label class="field">
+            <span>Gdzie schowałaś?</span>
+            <select id="restock-location">
+              <option value="spizarnia">📦 Spiżarnia</option>
+              <option value="lodowka">❄️ Lodówka</option>
+              <option value="kuchnia">🥣 Kuchnia</option>
+              <option value="zamrazarka">🧊 Zamrażarka</option>
+            </select>
+          </label>
+        </div>
+        <p id="restock-status-note" class="field-hint hidden">Ten produkt ma tryb statusu — po zapisaniu ustawi się jako 🟢 Mam.</p>
+        <div class="modal-footer">
+          <div class="spacer"></div>
+          <button type="button" class="btn btn-secondary modal-close">Anuluj</button>
+          <button type="submit" class="btn btn-primary">Dodaj do domu</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: Settings / Backup -->
+  <div id="modal-settings" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h3>Ustawienia i dane</h3>
+        <button class="icon-btn modal-close" aria-label="Zamknij">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="family-settings-box">
+          <h4>👤 Członkowie rodziny</h4>
+          <p class="field-hint">Dodaj domowników, żeby przypisywać im przepisy i planować posiłki.</p>
+          <div id="family-members-list" class="family-list"></div>
+          <form id="form-add-member" class="inline-add-form" style="padding:6px; margin-bottom:0;">
+            <input type="text" id="new-member-name" placeholder="Imię (np. Ola, Marek, Dzieci)..." required />
+            <button type="submit" class="btn btn-sm btn-primary">+ Dodaj</button>
+          </form>
+        </div>
+        <hr class="divider" />
+        <div class="family-settings-box">
+          <h4>✨ Odczyt przepisów ze zrzutu (AI — Gemini)</h4>
+          <p class="field-hint">
+            Wklej darmowy klucz z
+            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" style="color:var(--primary)">Google AI Studio</a>,
+            aby AI samo odczytywało składniki (przeliczając szklanki na g/ml) ze zrzutów ekranu. Klucz zapisuje się tylko w Twojej przeglądarce.
+          </p>
+          <form id="form-gemini-key" class="inline-add-form" style="padding:6px; margin-bottom:0; margin-top:6px;">
+            <input type="password" id="input-gemini-key" placeholder="AIza..." autocomplete="off" />
+            <button type="submit" class="btn btn-sm btn-primary">Zapisz</button>
+          </form>
+          <p id="gemini-key-status" class="field-hint" style="margin-top:4px;"></p>
+        </div>
+        <hr class="divider" />
+        <p class="muted">Dane są obecnie zapisywane lokalnie w tej przeglądarce. Możesz zrobić kopię zapasową lub przywrócić dane przykładowe.</p>
+        <div class="settings-actions">
+          <button type="button" class="btn btn-secondary" id="btn-export-json">⬇️ Pobierz kopię (JSON)</button>
+          <label class="btn btn-secondary file-btn">
+            ⬆️ Wczytaj kopię (JSON)
+            <input type="file" id="input-import-json" accept=".json" hidden />
+          </label>
+          <button type="button" class="btn btn-danger" id="btn-reset-demo">🔄 Przywróć przykładowe dane</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Plan a meal -->
+  <div id="modal-plan" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h3>📅 Zaplanuj posiłek</h3>
+        <button class="icon-btn modal-close" aria-label="Zamknij">✕</button>
+      </div>
+      <form id="form-plan" class="modal-body">
+        <input type="hidden" id="plan-rec-id" />
+        <p id="plan-rec-name" class="strong-text"></p>
+        <label class="field">
+          <span>Kiedy?</span>
+          <select id="plan-day">
+            <option value="Dziś">Dziś</option>
+            <option value="Jutro">Jutro</option>
+            <option value="Poniedziałek">Poniedziałek</option>
+            <option value="Wtorek">Wtorek</option>
+            <option value="Środa">Środa</option>
+            <option value="Czwartek">Czwartek</option>
+            <option value="Piątek">Piątek</option>
+            <option value="Sobota">Sobota</option>
+            <option value="Niedziela">Niedziela</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Dla kogo?</span>
+          <select id="plan-member"></select>
+        </label>
+        <div class="field">
+          <span>Przypomnienie do kuchni (opcjonalnie)</span>
+          <input type="text" id="plan-note" placeholder="np. Wyjąć mięso z zamrażarki wieczorem" />
+          <div class="filter-chips" id="plan-note-presets" style="margin-top:4px">
+            <button type="button" class="chip" data-preset="🧊 Wyjąć z zamrażarki">🧊 Wyjąć z zamrażarki</button>
+            <button type="button" class="chip" data-preset="💧 Namoczyć na noc">💧 Namoczyć na noc</button>
+            <button type="button" class="chip" data-preset="🥩 Zamarynować wcześniej">🥩 Zamarynować</button>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <div class="spacer"></div>
+          <button type="button" class="btn btn-secondary modal-close">Anuluj</button>
+          <button type="submit" class="btn btn-primary">Dodaj do planu</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: Image Lightbox -->
+  <div id="modal-image" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card modal-image-card">
+      <div class="modal-header">
+        <h3>Screen / zdjęcie przepisu</h3>
+        <button class="icon-btn modal-close" aria-label="Zamknij">✕</button>
+      </div>
+      <div class="modal-body">
+        <img id="lightbox-img" alt="Powiększone zdjęcie przepisu" style="width:100%; border-radius:10px;" />
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Cloud Sync & Account -->
+  <div id="modal-cloud" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h3>☁️ Synchronizacja w chmurze</h3>
+        <button class="icon-btn modal-close" aria-label="Zamknij">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="cloud-auth-view">
+          <p class="field-hint">
+            Zaloguj się tym samym e-mailem i hasłem na komputerze oraz na telefonach domowników, aby zapasy, przepisy, zdjęcia i lista zakupów synchronizowały się na żywo.
+          </p>
+          <form id="form-cloud-login" class="cloud-form">
+            <label class="field">
+              <span>Adres e-mail</span>
+              <input type="email" id="cloud-email" required autocomplete="email" placeholder="np. dom@example.com" />
+            </label>
+            <label class="field">
+              <span>Hasło (min. 6 znaków)</span>
+              <input type="password" id="cloud-password" required minlength="6" autocomplete="current-password" placeholder="••••••••" />
+            </label>
+            <p id="cloud-auth-msg" class="cloud-msg hidden"></p>
+            <div class="cloud-btn-row">
+              <button type="submit" class="btn btn-primary" id="btn-cloud-signin" style="flex:1">Zaloguj się</button>
+              <button type="button" class="btn btn-secondary" id="btn-cloud-signup" style="flex:1">Załóż konto</button>
+            </div>
+          </form>
+        </div>
+
+        <div id="cloud-account-view" class="hidden">
+          <div class="cloud-status-card">
+            <div class="strong-text" id="cloud-user-email"></div>
+            <div class="muted" id="cloud-sync-detail">Zsynchronizowano</div>
+          </div>
+          <p class="field-hint">
+            Każda zmiana zapisuje się automatycznie w chmurze i od razu pojawia się na pozostałych urządzeniach zalogowanych na to konto.
+          </p>
+          <div class="settings-actions">
+            <button type="button" class="btn btn-primary" id="btn-cloud-sync-now">🔄 Synchronizuj teraz</button>
+            <button type="button" class="btn btn-danger" id="btn-cloud-logout">Wyloguj się</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast notification -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite">
+    <span id="toast-msg"></span>
+    <button type="button" id="toast-undo" class="toast-undo hidden">Cofnij</button>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
+  <script src="cloud.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

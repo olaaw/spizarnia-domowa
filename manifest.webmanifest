@@ -1,0 +1,27 @@
+{
+  "id": "./",
+  "name": "Spiżarnia Domowa",
+  "short_name": "Spiżarnia",
+  "description": "Domowe zapasy, przepisy (w tym Keto), plan posiłków i lista zakupów",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0f1311",
+  "theme_color": "#0f1311",
+  "lang": "pl",
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,369 @@
+(() => {
+  const SUPABASE_URL = "https://dvbynvdipszkgctoxsjn.supabase.co";
+  const SUPABASE_KEY = "sb_publishable_igj9_9Et5LbP3kAsqlfl_A_ic0erAq3";
+  const BUCKET_NAME = "recipe-images";
+
+  let client = null;
+  let currentUser = null;
+  let realtimeChannel = null;
+  let pushTimer = null;
+  let lastSyncAt = null;
+  let syncStatus = "local"; // local | syncing | synced | offline | error
+  let pendingOfflinePush = false;
+  let lastSentSyncId = null;
+  const signedUrlCache = new Map();
+
+  let callbacks = {
+    getState: () => null,
+    applyRemoteState: () => {},
+    onStatusChange: () => {},
+    onImagesResolved: () => {},
+    showToast: () => {}
+  };
+
+  function getClient() {
+    if (client) return client;
+    if (typeof window.supabase !== "undefined" && typeof window.supabase.createClient === "function") {
+      client = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
+        auth: {
+          persistSession: true,
+          autoRefreshToken: true,
+          detectSessionInUrl: true
+        }
+      });
+    }
+    return client;
+  }
+
+  function setStatus(status, extra = "") {
+    syncStatus = status;
+    callbacks.onStatusChange({
+      status,
+      user: currentUser,
+      lastSyncAt,
+      extra
+    });
+  }
+
+  function dataUrlToBlob(dataUrl) {
+    const parts = dataUrl.split(",");
+    const mimeMatch = parts[0].match(/:(.*?);/);
+    const mime = mimeMatch ? mimeMatch[1] : "image/jpeg";
+    const bin = atob(parts[1]);
+    const arr = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    return new Blob([arr], { type: mime });
+  }
+
+  async function uploadRecipeImage(recipeId, dataUrl) {
+    const sb = getClient();
+    if (!sb || !currentUser || !dataUrl || !dataUrl.startsWith("data:image/")) return null;
+    try {
+      const path = `${currentUser.id}/${recipeId}.jpg`;
+      const blob = dataUrlToBlob(dataUrl);
+      const { error } = await sb.storage.from(BUCKET_NAME).upload(path, blob, {
+        contentType: blob.type || "image/jpeg",
+        upsert: true
+      });
+      if (error) {
+        console.error("Storage upload error:", error);
+        return null;
+      }
+      const url = await getSignedImageUrl(path, true);
+      return { path, url };
+    } catch (err) {
+      console.error("uploadRecipeImage error:", err);
+      return null;
+    }
+  }
+
+  async function deleteRecipeImage(imagePath) {
+    const sb = getClient();
+    if (!sb || !currentUser || !imagePath) return;
+    try {
+      await sb.storage.from(BUCKET_NAME).remove([imagePath]);
+      signedUrlCache.delete(imagePath);
+    } catch (err) {
+      console.error("deleteRecipeImage error:", err);
+    }
+  }
+
+  async function getSignedImageUrl(imagePath, forceRefresh = false) {
+    if (!imagePath) return "";
+    if (!forceRefresh && signedUrlCache.has(imagePath)) {
+      return signedUrlCache.get(imagePath);
+    }
+    const sb = getClient();
+    if (!sb || !currentUser) return "";
+    try {
+      const { data, error } = await sb.storage.from(BUCKET_NAME).createSignedUrl(imagePath, 3600);
+      if (error || !data?.signedUrl) return "";
+      signedUrlCache.set(imagePath, data.signedUrl);
+      return data.signedUrl;
+    } catch {
+      return "";
+    }
+  }
+
+  function getCachedImageUrl(recipe) {
+    if (!recipe) return "";
+    if (recipe.imagePath && signedUrlCache.has(recipe.imagePath)) {
+      return signedUrlCache.get(recipe.imagePath);
+    }
+    return recipe.imageDataUrl || "";
+  }
+
+  async function resolveRecipeImages(stateObj) {
+    if (!currentUser || !stateObj || !Array.isArray(stateObj.recipes)) return;
+    const paths = stateObj.recipes.map((r) => r.imagePath).filter((p) => p && !signedUrlCache.has(p));
+    if (paths.length === 0) return;
+    await Promise.all(paths.map((p) => getSignedImageUrl(p)));
+    callbacks.onImagesResolved();
+  }
+
+  async function migrateLocalImagesToStorage(stateObj) {
+    if (!currentUser || !stateObj || !Array.isArray(stateObj.recipes)) return false;
+    let changed = false;
+    for (const rec of stateObj.recipes) {
+      if (rec.imageDataUrl && rec.imageDataUrl.startsWith("data:image/") && !rec.imagePath) {
+        const uploaded = await uploadRecipeImage(rec.id, rec.imageDataUrl);
+        if (uploaded?.path) {
+          rec.imagePath = uploaded.path;
+          rec.imageDataUrl = "";
+          changed = true;
+        }
+      }
+    }
+    return changed;
+  }
+
+  function buildCloudPayload(stateObj, syncId) {
+    const cleanRecipes = (stateObj.recipes || []).map((r) => {
+      if (r.imagePath) {
+        return { ...r, imageDataUrl: "" };
+      }
+      return r;
+    });
+    return {
+      products: stateObj.products || [],
+      recipes: cleanRecipes,
+      shoppingList: stateObj.shoppingList || [],
+      familyMembers: stateObj.familyMembers || [],
+      mealPlan: stateObj.mealPlan || [],
+      _syncId: syncId
+    };
+  }
+
+  async function pushStateNow() {
+    const sb = getClient();
+    if (!sb || !currentUser) return;
+    if (!navigator.onLine) {
+      pendingOfflinePush = true;
+      setStatus("offline");
+      return;
+    }
+    const stateObj = callbacks.getState();
+    if (!stateObj) return;
+
+    setStatus("syncing");
+    try {
+      await migrateLocalImagesToStorage(stateObj);
+      const syncId = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+      lastSentSyncId = syncId;
+      const payload = buildCloudPayload(stateObj, syncId);
+      const { error } = await sb.from("pantry_state").upsert(
+        {
+          user_id: currentUser.id,
+          data: payload,
+          updated_at: new Date().toISOString()
+        },
+        { onConflict: "user_id" }
+      );
+      if (error) throw error;
+      pendingOfflinePush = false;
+      lastSyncAt = new Date();
+      setStatus("synced");
+    } catch (err) {
+      console.error("Cloud push error:", err);
+      pendingOfflinePush = true;
+      setStatus("error", err.message || "Błąd synchronizacji");
+    }
+  }
+
+  function schedulePush() {
+    if (!currentUser) return;
+    if (!navigator.onLine) {
+      pendingOfflinePush = true;
+      setStatus("offline");
+      return;
+    }
+    clearTimeout(pushTimer);
+    pushTimer = setTimeout(() => {
+      pushStateNow();
+    }, 650);
+  }
+
+  async function pullOrInitCloudState() {
+    const sb = getClient();
+    if (!sb || !currentUser) return;
+    setStatus("syncing");
+    try {
+      const { data, error } = await sb
+        .from("pantry_state")
+        .select("data, updated_at")
+        .eq("user_id", currentUser.id)
+        .maybeSingle();
+
+      if (error) throw error;
+
+      if (data && data.data && Array.isArray(data.data.products)) {
+        const remote = data.data;
+        callbacks.applyRemoteState(remote);
+        await resolveRecipeImages(remote);
+        lastSyncAt = new Date();
+        setStatus("synced");
+      } else {
+        // First time in cloud — upload current local state
+        await pushStateNow();
+      }
+    } catch (err) {
+      console.error("Cloud pull error:", err);
+      setStatus("error", err.message || "Nie udało się pobrać danych");
+    }
+  }
+
+  function unsubscribeRealtime() {
+    const sb = getClient();
+    if (realtimeChannel && sb) {
+      sb.removeChannel(realtimeChannel);
+    }
+    realtimeChannel = null;
+  }
+
+  function subscribeRealtime() {
+    const sb = getClient();
+    if (!sb || !currentUser) return;
+    unsubscribeRealtime();
+    realtimeChannel = sb
+      .channel(`pantry_state_${currentUser.id}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "pantry_state",
+          filter: `user_id=eq.${currentUser.id}`
+        },
+        async (payload) => {
+          const remote = payload?.new?.data;
+          if (!remote || !Array.isArray(remote.products)) return;
+          if (remote._syncId && remote._syncId === lastSentSyncId) return;
+          callbacks.applyRemoteState(remote);
+          await resolveRecipeImages(remote);
+          lastSyncAt = new Date();
+          setStatus("synced");
+        }
+      )
+      .subscribe();
+  }
+
+  async function handleSignedIn(user) {
+    currentUser = user;
+    await pullOrInitCloudState();
+    subscribeRealtime();
+  }
+
+  function handleSignedOut() {
+    currentUser = null;
+    unsubscribeRealtime();
+    signedUrlCache.clear();
+    lastSyncAt = null;
+    pendingOfflinePush = false;
+    setStatus("local");
+  }
+
+  async function init(cbs) {
+    callbacks = { ...callbacks, ...cbs };
+    const sb = getClient();
+    if (!sb) {
+      setStatus("local");
+      return;
+    }
+
+    window.addEventListener("online", () => {
+      if (currentUser) {
+        if (pendingOfflinePush) {
+          pushStateNow();
+        } else {
+          pullOrInitCloudState();
+        }
+      }
+    });
+
+    window.addEventListener("offline", () => {
+      if (currentUser) setStatus("offline");
+    });
+
+    const { data } = await sb.auth.getSession();
+    if (data?.session?.user) {
+      await handleSignedIn(data.session.user);
+    } else {
+      setStatus("local");
+    }
+
+    sb.auth.onAuthStateChange(async (event, session) => {
+      if (event === "SIGNED_IN" && session?.user) {
+        if (!currentUser || currentUser.id !== session.user.id) {
+          await handleSignedIn(session.user);
+        }
+      } else if (event === "SIGNED_OUT") {
+        handleSignedOut();
+      }
+    });
+  }
+
+  async function signIn(email, password) {
+    const sb = getClient();
+    if (!sb) throw new Error("Brak połączenia z chmurą (sprawdź internet)");
+    const { data, error } = await sb.auth.signInWithPassword({ email, password });
+    if (error) throw error;
+    if (data?.user) {
+      await handleSignedIn(data.user);
+    }
+    return data;
+  }
+
+  async function signUp(email, password) {
+    const sb = getClient();
+    if (!sb) throw new Error("Brak połączenia z chmurą (sprawdź internet)");
+    const { data, error } = await sb.auth.signUp({ email, password });
+    if (error) throw error;
+    if (data?.session?.user) {
+      await handleSignedIn(data.session.user);
+      return { needsEmailConfirm: false };
+    }
+    return { needsEmailConfirm: true };
+  }
+
+  async function signOut() {
+    const sb = getClient();
+    if (!sb) return;
+    await sb.auth.signOut();
+    handleSignedOut();
+  }
+
+  window.SpizarniaCloud = {
+    init,
+    signIn,
+    signUp,
+    signOut,
+    schedulePush,
+    pushStateNow,
+    pullOrInitCloudState,
+    uploadRecipeImage,
+    deleteRecipeImage,
+    getCachedImageUrl,
+    getUser: () => currentUser,
+    getStatus: () => ({ status: syncStatus, user: currentUser, lastSyncAt })
+  };
+})();
