@@ -266,36 +266,46 @@
     return { products, recipes, shoppingList, familyMembers, mealPlan: [] };
   }
 
+  function createEmptyState() {
+    return { products: [], recipes: [], shoppingList: [], familyMembers: [], mealPlan: [] };
+  }
+
+  function isUntouchedSeedState(s) {
+    const seed = createSeedState();
+    const seedProdIds = new Set(seed.products.map((p) => p.id));
+    const seedRecIds = new Set(seed.recipes.map((r) => r.id));
+    const seedShopIds = new Set(seed.shoppingList.map((i) => i.id));
+    return (
+      s.products.length > 0 &&
+      s.products.every((p) => seedProdIds.has(p.id)) &&
+      s.recipes.every((r) => seedRecIds.has(r.id)) &&
+      s.shoppingList.every((i) => seedShopIds.has(i.id))
+    );
+  }
+
   function loadState() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return createSeedState();
+      if (!raw) return createEmptyState();
       const parsed = JSON.parse(raw);
       if (!Array.isArray(parsed.products) || !Array.isArray(parsed.recipes) || !Array.isArray(parsed.shoppingList)) {
-        return createSeedState();
+        return createEmptyState();
       }
       if (!Array.isArray(parsed.familyMembers)) {
-        parsed.familyMembers = createSeedState().familyMembers;
+        parsed.familyMembers = [];
       }
       if (!Array.isArray(parsed.mealPlan)) {
         parsed.mealPlan = [];
       }
-      // Backfill carb values for untouched seed products from earlier versions
-      const seedCarbsMap = new Map(
-        createSeedState()
-          .products.filter((p) => p.carbsPerBase !== undefined)
-          .map((p) => [p.id, { carbsPerBase: p.carbsPerBase, carbsBasis: p.carbsBasis }])
-      );
-      parsed.products.forEach((p) => {
-        if (p.mode === "quantity" && p.carbsPerBase === undefined && seedCarbsMap.has(p.id)) {
-          const def = seedCarbsMap.get(p.id);
-          p.carbsPerBase = def.carbsPerBase;
-          p.carbsBasis = def.carbsBasis;
-        }
-      });
+      if (!localStorage.getItem("spizarnia_cleared_demo_v1") && isUntouchedSeedState(parsed)) {
+        localStorage.setItem("spizarnia_cleared_demo_v1", "1");
+        const empty = createEmptyState();
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(empty));
+        return empty;
+      }
       return parsed;
     } catch {
-      return createSeedState();
+      return createEmptyState();
     }
   }
 
@@ -1580,10 +1590,6 @@
   }
 
   function openRecipeModal(recipeId = null) {
-    if (state.products.length === 0) {
-      showToast("Najpierw dodaj produkty do spiżarni.");
-      return;
-    }
     const form = document.getElementById("form-recipe");
     form.reset();
     document.getElementById("recipe-ingredients-rows").innerHTML = "";
@@ -1630,7 +1636,7 @@
     } else {
       document.getElementById("modal-recipe-title").textContent = "Nowy przepis";
       document.getElementById("rec-id").value = "";
-      addIngredientRow();
+      if (state.products.length > 0) addIngredientRow();
       delBtn.classList.add("hidden");
     }
     openModal("modal-recipe");
@@ -2162,7 +2168,13 @@ ${listText}`;
   });
 
   document.getElementById("btn-add-recipe").addEventListener("click", () => openRecipeModal());
-  document.getElementById("btn-add-ing-row").addEventListener("click", () => addIngredientRow());
+  document.getElementById("btn-add-ing-row").addEventListener("click", () => {
+    if (state.products.length === 0) {
+      showToast("Dodaj najpierw produkt w Spiżarni albo użyj zrzutu (AI) / szybkiego importu");
+      return;
+    }
+    addIngredientRow();
+  });
 
   document.getElementById("btn-suggest-meal").addEventListener("click", () => {
     if (state.recipes.length === 0) {
@@ -2808,8 +2820,20 @@ ${listText}`;
     reader.readAsText(file);
   });
 
+  document.getElementById("btn-clear-all")?.addEventListener("click", () => {
+    if (!confirm("Czy na pewno wyczyścić wszystkie produkty, przepisy, domowników i listę zakupów?")) {
+      return;
+    }
+    state = createEmptyState();
+    selectedRecipeId = null;
+    saveState();
+    closeModal("modal-settings");
+    renderAll();
+    showToast("Wyczyszczono wszystkie dane");
+  });
+
   document.getElementById("btn-reset-demo").addEventListener("click", () => {
-    if (!confirm("Czy na pewno przywrócić przykładowe dane? Wszystkie Twoje produkty, przepisy i zakupy zostaną zastąpione.")) {
+    if (!confirm("Czy na pewno wczytać przykładowe dane? Obecne produkty, przepisy i zakupy zostaną zastąpione.")) {
       return;
     }
     state = createSeedState();
@@ -2817,7 +2841,7 @@ ${listText}`;
     saveState();
     closeModal("modal-settings");
     renderAll();
-    showToast("Przywrócono przykładowe dane");
+    showToast("Wczytano przykładowe dane");
   });
 
   // Cloud Sync UI
