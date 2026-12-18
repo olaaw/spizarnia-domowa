@@ -3379,22 +3379,10 @@ Zwróć WYŁĄCZNIE poprawny JSON:
     }
 
     if (e.target.closest("#btn-add-shop-list")) {
-      const rawName = prompt("Nazwa nowej listy / sklepu (np. Biedronka, Lidl, Rossmann, Apteka):");
-      const name = (rawName || "").trim();
-      if (!name) return;
-      const lower = normSimple(name);
-      let icon = "🏪";
-      if (lower.includes("rossmann") || lower.includes("hebe") || lower.includes("droger")) icon = "🧴";
-      else if (lower.includes("aptek")) icon = "💊";
-      else if (lower.includes("piekarni")) icon = "🥖";
-      else if (lower.includes("warzywn") || lower.includes("rynek") || lower.includes("bazar")) icon = "🥬";
-      else if (lower.includes("biedronk")) icon = "🐞";
-      const newList = { id: uid("list"), name, icon };
-      state.shoppingLists.push(newList);
-      activeShoppingListId = newList.id;
-      saveState();
-      renderAll();
-      showToast(`Dodano listę „${name}”`);
+      const nameInput = document.getElementById("new-list-name");
+      if (nameInput) nameInput.value = "";
+      openModal("modal-new-list");
+      setTimeout(() => nameInput?.focus(), 50);
       return;
     }
 
@@ -3403,6 +3391,37 @@ Zwróć WYŁĄCZNIE poprawny JSON:
       activeShoppingListId = pill.dataset.listId;
       renderShopping();
     }
+  });
+
+  document.getElementById("new-list-presets")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-list-preset]");
+    if (!btn) return;
+    const input = document.getElementById("new-list-name");
+    if (input) {
+      input.value = btn.dataset.listPreset;
+      input.focus();
+    }
+  });
+
+  document.getElementById("form-new-list")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const input = document.getElementById("new-list-name");
+    const name = (input?.value || "").trim();
+    if (!name) return;
+    const lower = normSimple(name);
+    let icon = "🏪";
+    if (lower.includes("rossmann") || lower.includes("hebe") || lower.includes("droger")) icon = "🧴";
+    else if (lower.includes("aptek")) icon = "💊";
+    else if (lower.includes("piekarni")) icon = "🥖";
+    else if (lower.includes("warzywn") || lower.includes("rynek") || lower.includes("bazar")) icon = "🥬";
+    else if (lower.includes("biedronk")) icon = "🐞";
+    const newList = { id: uid("list"), name, icon };
+    state.shoppingLists.push(newList);
+    activeShoppingListId = newList.id;
+    saveState();
+    closeModal("modal-new-list");
+    renderAll();
+    showToast(`Dodano listę „${name}”`);
   });
 
   // Live auto-categorization when typing in quick-add shopping input

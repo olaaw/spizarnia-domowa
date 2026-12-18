@@ -610,6 +610,39 @@
     </div>
   </div>
 
+  <!-- MODAL: New Shopping List -->
+  <div id="modal-new-list" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-new-list-title">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h3 id="modal-new-list-title">➕ Nowa lista zakupów</h3>
+        <button class="icon-btn modal-close" aria-label="Zamknij">✕</button>
+      </div>
+      <form id="form-new-list" class="modal-body">
+        <label class="field">
+          <span>Nazwa sklepu lub listy</span>
+          <input type="text" id="new-list-name" required placeholder="np. Biedronka, Lidl, Rossmann, Apteka..." />
+        </label>
+        <div class="field">
+          <span>Szybki wybór:</span>
+          <div class="filter-chips" id="new-list-presets">
+            <button type="button" class="chip" data-list-preset="Biedronka">🐞 Biedronka</button>
+            <button type="button" class="chip" data-list-preset="Lidl">🏪 Lidl</button>
+            <button type="button" class="chip" data-list-preset="Rossmann">🧴 Rossmann</button>
+            <button type="button" class="chip" data-list-preset="Apteka">💊 Apteka</button>
+            <button type="button" class="chip" data-list-preset="Warzywniak">🥬 Warzywniak</button>
+            <button type="button" class="chip" data-list-preset="Piekarnia">🥖 Piekarnia</button>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <div class="spacer"></div>
+          <button type="button" class="btn btn-secondary modal-close">Anuluj</button>
+          <button type="submit" class="btn btn-primary">Dodaj listę</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- MODAL: Edit Shopping Item -->
   <div id="modal-shop-item" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-shop-item-title">
     <div class="modal-backdrop"></div>
