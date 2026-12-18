@@ -3171,9 +3171,99 @@ Zwróć WYŁĄCZNIE poprawny JSON:
     }
   });
 
+  // Voice shopping parser (e.g. "pomarańcze 2 sztuki", "pół kilo ziemniaków", "mleko 3 litry", "300 g szynki")
+  function parseVoiceShoppingInput(raw) {
+    let text = String(raw || "").trim();
+    if (!text) return { name: "", amount: null, unit: null };
+
+    const wordToNum = [
+      ["półtorej", "1.5"],
+      ["półtora", "1.5"],
+      ["pół", "0.5"],
+      ["dwadzieścia", "20"],
+      ["piętnaście", "15"],
+      ["dwanaście", "12"],
+      ["jedenaście", "11"],
+      ["dziesięć", "10"],
+      ["dziewięć", "9"],
+      ["osiem", "8"],
+      ["siedem", "7"],
+      ["sześć", "6"],
+      ["pięć", "5"],
+      ["cztery", "4"],
+      ["trzy", "3"],
+      ["dwie", "2"],
+      ["dwa", "2"],
+      ["jedną", "1"],
+      ["jedna", "1"],
+      ["jedno", "1"],
+      ["jeden", "1"]
+    ];
+
+    let normalized = text;
+    wordToNum.forEach(([word, num]) => {
+      const re = new RegExp(`(^|[\\s,])${word}(?=[\\s,.]|$)`, "gi");
+      normalized = normalized.replace(re, `$1${num}`);
+    });
+
+    const mapUnit = (uRaw) => {
+      const u = normSimple(uRaw).replace(/\.$/, "");
+      if (["szt", "sztuk", "sztuki", "sztuka", "sztuke"].includes(u)) return "szt.";
+      if (["kg", "kilo", "kilogram", "kilograma", "kilogramy", "kilogramow"].includes(u)) return "kg";
+      if (["g", "gram", "grama", "gramy", "gramow"].includes(u)) return "g";
+      if (["ml", "mililitr", "mililitra", "mililitry", "mililitrow"].includes(u)) return "ml";
+      if (["l", "litr", "litra", "litry", "litrow"].includes(u)) return "l";
+      return null;
+    };
+
+    const unitPattern =
+      "(?:sztuk[aię]?|szt\\.?|kilogram(?:ów|y|a)?|kilo|kg|mililitr(?:ów|y|a)?|ml|gram(?:ów|y|a)?|g|litr(?:ów|y|a)?|l)";
+
+    let amount = null;
+    let unit = null;
+    let cleaned = normalized;
+
+    // 1. Match number + explicit unit anywhere (ignoring percentages like 3,2%)
+    const qtyUnitRe = new RegExp(
+      `(?:^|\\s)(\\d+(?:[.,]\\d+)?)(?!\\s*%)\\s*(${unitPattern})(?=$|[\\s,.])`,
+      "i"
+    );
+    const m1 = cleaned.match(qtyUnitRe);
+    if (m1) {
+      amount = Number(m1[1].replace(",", "."));
+      unit = mapUnit(m1[2]);
+      cleaned = cleaned.replace(m1[0], " ").replace(/\s+/g, " ").trim();
+    } else {
+      // 2. Trailing bare number (e.g. "pomarańcze 2") -> szt.
+      const trailRe = /\s+(\d+(?:[.,]\d+)?)(?!\s*%)\s*$/;
+      const m2 = cleaned.match(trailRe);
+      if (m2) {
+        amount = Number(m2[1].replace(",", "."));
+        unit = "szt.";
+        cleaned = cleaned.replace(trailRe, "").trim();
+      } else {
+        // 3. Leading bare number (e.g. "2 pomarańcze") -> szt.
+        const leadRe = /^(\d+(?:[.,]\d+)?)(?!\s*%)\s+(.+)$/;
+        const m3 = cleaned.match(leadRe);
+        if (m3) {
+          amount = Number(m3[1].replace(",", "."));
+          unit = "szt.";
+          cleaned = m3[2].trim();
+        }
+      }
+    }
+
+    cleaned = cleaned.replace(/^[,.\-–]+|[,.\-–]+$/g, "").trim();
+    return {
+      name: cleaned || text,
+      amount: amount && !Number.isNaN(amount) && amount > 0 ? amount : null,
+      unit
+    };
+  }
+
   // Voice dictation helper (Web Speech API, pl-PL)
   let activeSpeechRec = null;
-  function startVoiceDictation(targetInput, triggerBtn, appendMode = false) {
+  function startVoiceDictation(targetInput, triggerBtn, appendMode = false, onCustomTranscript = null) {
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRec) {
       showToast("Ta przeglądarka nie obsługuje dyktowania głosowego (użyj Chrome na telefonie lub komputerze)");
@@ -3196,7 +3286,12 @@ Zwróć WYŁĄCZNIE poprawny JSON:
 
     rec.onresult = (event) => {
       const transcript = (event.results?.[0]?.[0]?.transcript || "").trim();
-      if (!transcript || !targetInput) return;
+      if (!transcript) return;
+      if (typeof onCustomTranscript === "function") {
+        onCustomTranscript(transcript);
+        return;
+      }
+      if (!targetInput) return;
       if (appendMode && targetInput.value.trim()) {
         targetInput.value = `${targetInput.value.trim()} ${transcript}`;
       } else {
@@ -3283,7 +3378,25 @@ Zwróć WYŁĄCZNIE poprawny JSON:
   });
 
   document.getElementById("btn-voice-manual")?.addEventListener("click", (e) => {
-    startVoiceDictation(document.getElementById("manual-item-name"), e.currentTarget, false);
+    const nameInput = document.getElementById("manual-item-name");
+    const amtInput = document.getElementById("manual-item-amount");
+    const unitSelect = document.getElementById("manual-item-unit");
+    startVoiceDictation(nameInput, e.currentTarget, false, (transcript) => {
+      const parsed = parseVoiceShoppingInput(transcript);
+      manualCatTouched = false;
+      if (nameInput) {
+        nameInput.value = parsed.name;
+        nameInput.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      if (amtInput && parsed.amount !== null) {
+        amtInput.value = parsed.amount;
+      }
+      if (unitSelect && parsed.unit) {
+        unitSelect.value = parsed.unit;
+      }
+      const qtySummary = parsed.amount !== null ? ` — ${formatNum(parsed.amount)} ${parsed.unit || "szt."}` : "";
+      showToast(`🎤 Rozpoznano: ${parsed.name}${qtySummary}`);
+    });
   });
 
   document.getElementById("btn-voice-shop-note")?.addEventListener("click", (e) => {
