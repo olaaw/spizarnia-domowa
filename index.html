@@ -135,21 +135,30 @@
           </div>
         </div>
 
+        <!-- Shopping lists (stores) bar -->
+        <div id="shopping-lists-bar" class="shopping-lists-bar"></div>
+
         <!-- Low stock suggestions banner -->
         <div id="low-stock-banner" class="alert-banner hidden"></div>
 
         <!-- Quick add manual item -->
         <form id="manual-shopping-form" class="inline-add-form">
-          <input type="text" id="manual-item-name" placeholder="Dopisz szybko (np. ręcznik papierowy, cytryny)..." required />
+          <div class="voice-input-wrap">
+            <input type="text" id="manual-item-name" placeholder="Dopisz szybko (np. cytryny, płyn do naczyń, czekolada)..." required />
+            <button type="button" class="voice-btn" id="btn-voice-manual" title="Podyktuj nazwę głosowo" aria-label="Dyktuj głosowo">🎤</button>
+          </div>
           <select id="manual-item-cat" class="small-select" title="Kategoria">
             <option value="Inne">🛍️ Inne</option>
+            <option value="Warzywa">🥦 Warzywa</option>
+            <option value="Owoce">🍎 Owoce</option>
             <option value="Nabiał">🥛 Nabiał</option>
-            <option value="Warzywa i owoce">🥦 Warzywa i owoce</option>
             <option value="Mięso i ryby">🥩 Mięso i ryby</option>
             <option value="Sypkie">🌾 Sypkie</option>
             <option value="Przetwory">🥫 Przetwory</option>
             <option value="Przyprawy">🧂 Przyprawy</option>
             <option value="Napoje">🥤 Napoje</option>
+            <option value="Słodycze">🍫 Słodycze</option>
+            <option value="Chemia">🧴 Chemia</option>
           </select>
           <input type="number" id="manual-item-amount" placeholder="Ilość" step="any" min="0" class="small-input" />
           <select id="manual-item-unit" class="small-select">
@@ -203,14 +212,17 @@
           <label class="field">
             <span>Kategoria</span>
             <select id="prod-category">
-              <option value="Nabiał">Nabiał</option>
-              <option value="Sypkie">Sypkie (mąka, ryż, makaron)</option>
-              <option value="Przyprawy">Przyprawy i dodatki</option>
-              <option value="Warzywa i owoce">Warzywa i owoce</option>
-              <option value="Mięso i ryby">Mięso i ryby</option>
-              <option value="Przetwory">Przetwory i słoiki</option>
-              <option value="Napoje">Napoje</option>
-              <option value="Inne">Inne</option>
+              <option value="Warzywa">🥦 Warzywa</option>
+              <option value="Owoce">🍎 Owoce</option>
+              <option value="Nabiał">🥛 Nabiał</option>
+              <option value="Mięso i ryby">🥩 Mięso i ryby</option>
+              <option value="Sypkie">🌾 Sypkie (mąka, ryż, makaron)</option>
+              <option value="Przetwory">🥫 Przetwory i słoiki</option>
+              <option value="Przyprawy">🧂 Przyprawy i dodatki</option>
+              <option value="Napoje">🥤 Napoje</option>
+              <option value="Słodycze">🍫 Słodycze</option>
+              <option value="Chemia">🧴 Chemia i dom</option>
+              <option value="Inne">🛍️ Inne</option>
             </select>
           </label>
           <label class="field">
@@ -255,11 +267,12 @@
               </select>
             </label>
           </div>
-          <div class="field-row">
-            <label class="field">
-              <span>Ważne do (opcjonalnie — np. lodówka / mięso)</span>
-              <input type="date" id="prod-expiry" />
-            </label>
+          <div class="expiry-editor">
+            <div class="ingredients-header">
+              <span>📅 Daty ważności (możesz dodać wiele partii)</span>
+              <button type="button" class="btn btn-sm btn-secondary" id="btn-add-expiry-row">+ Dodaj datę</button>
+            </div>
+            <div id="prod-expiry-rows" class="expiry-rows"></div>
           </div>
           <div class="field-row">
             <label class="field">
@@ -444,6 +457,11 @@
         </div>
 
         <label class="field">
+          <span>👶 Dodatek dla dzieci przy wersji Keto (opcjonalnie)</span>
+          <input type="text" id="rec-kids-side" placeholder="np. Dla dzieci ugotować makaron, ryż lub ziemniaki" />
+        </label>
+
+        <label class="field">
           <span>Krótki opis / notatki (opcjonalnie)</span>
           <textarea id="rec-notes" rows="3" placeholder="np. Wymieszać wszystko, smażyć po 2 minuty z każdej strony..."></textarea>
         </label>
@@ -505,10 +523,14 @@
       <div class="modal-body">
         <div class="family-settings-box">
           <h4>👤 Członkowie rodziny</h4>
-          <p class="field-hint">Dodaj domowników, żeby przypisywać im przepisy i planować posiłki.</p>
+          <p class="field-hint">Dodaj domowników z wiekiem i dietą, aby aplikacja dopasowywała porcje i podpowiadała dodatki dla dzieci przy przepisach Keto.</p>
           <div id="family-members-list" class="family-list"></div>
-          <form id="form-add-member" class="inline-add-form" style="padding:6px; margin-bottom:0;">
-            <input type="text" id="new-member-name" placeholder="Imię (np. Ola, Marek, Dzieci)..." required />
+          <form id="form-add-member" class="member-add-form">
+            <input type="text" id="new-member-name" placeholder="Imię (np. Ola, Marek, Zosia)..." required />
+            <input type="number" id="new-member-age" min="0" max="120" step="1" placeholder="Wiek" class="small-input" title="Wiek w latach (opcjonalnie)" />
+            <label class="tag-check" id="new-member-keto-wrap" title="Czy ta osoba jest na diecie Keto (dzieci poniżej 18 lat są domyślnie bez keto)">
+              <input type="checkbox" id="new-member-keto" /> 🥑 Keto
+            </label>
             <button type="submit" class="btn btn-sm btn-primary">+ Dodaj</button>
           </form>
         </div>
@@ -588,16 +610,103 @@
     </div>
   </div>
 
+  <!-- MODAL: Edit Shopping Item -->
+  <div id="modal-shop-item" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-shop-item-title">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h3 id="modal-shop-item-title">Edytuj pozycję na zakupach</h3>
+        <button class="icon-btn modal-close" aria-label="Zamknij">✕</button>
+      </div>
+      <form id="form-shop-item" class="modal-body">
+        <input type="hidden" id="shop-edit-id" />
+        <label class="field">
+          <span>Nazwa produktu</span>
+          <input type="text" id="shop-edit-name" required placeholder="np. Masło, Płyn do naczyń" />
+        </label>
+
+        <div class="field-row">
+          <label class="field">
+            <span>Ilość (np. ile faktycznie kupiłaś)</span>
+            <input type="number" id="shop-edit-amount" min="0" step="any" placeholder="np. 2" />
+          </label>
+          <label class="field">
+            <span>Jednostka</span>
+            <select id="shop-edit-unit">
+              <option value="szt.">szt.</option>
+              <option value="g">g</option>
+              <option value="kg">kg</option>
+              <option value="ml">ml</option>
+              <option value="l">l</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="field-row">
+          <label class="field">
+            <span>Kategoria (dział)</span>
+            <select id="shop-edit-cat">
+              <option value="Warzywa">🥦 Warzywa</option>
+              <option value="Owoce">🍎 Owoce</option>
+              <option value="Nabiał">🥛 Nabiał</option>
+              <option value="Mięso i ryby">🥩 Mięso i ryby</option>
+              <option value="Sypkie">🌾 Sypkie</option>
+              <option value="Przetwory">🥫 Przetwory</option>
+              <option value="Przyprawy">🧂 Przyprawy</option>
+              <option value="Napoje">🥤 Napoje</option>
+              <option value="Słodycze">🍫 Słodycze</option>
+              <option value="Chemia">🧴 Chemia</option>
+              <option value="Inne">🛍️ Inne</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Lista / Sklep</span>
+            <select id="shop-edit-list"></select>
+          </label>
+        </div>
+
+        <div class="field">
+          <div class="ingredients-header">
+            <span>📝 Notatka (możesz podyktować głosowo)</span>
+            <button type="button" class="btn btn-sm btn-secondary" id="btn-voice-shop-note">🎤 Dyktuj</button>
+          </div>
+          <textarea id="shop-edit-note" rows="2" placeholder="np. zielone opakowanie bez laktozy, duże sztuki..."></textarea>
+        </div>
+
+        <div class="field">
+          <span>📷 Zdjęcie produktu (opcjonalnie — np. konkretne opakowanie)</span>
+          <label class="btn btn-sm btn-secondary file-btn">
+            📷 Dodaj / zrób zdjęcie
+            <input type="file" id="shop-edit-image-input" accept="image/*" hidden />
+          </label>
+        </div>
+        <div id="shop-edit-image-preview-wrap" class="image-preview-wrap hidden">
+          <img id="shop-edit-image-preview" alt="Podgląd zdjęcia zakupu" />
+          <div style="display:flex; flex-direction:column; gap:6px; flex:1;">
+            <button type="button" class="btn btn-sm btn-danger" id="btn-remove-shop-image">Usuń zdjęcie</button>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-danger" id="btn-delete-shop-item">Usuń</button>
+          <div class="spacer"></div>
+          <button type="button" class="btn btn-secondary modal-close">Anuluj</button>
+          <button type="submit" class="btn btn-primary">Zapisz</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- MODAL: Image Lightbox -->
   <div id="modal-image" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-backdrop"></div>
     <div class="modal-card modal-image-card">
       <div class="modal-header">
-        <h3>Screen / zdjęcie przepisu</h3>
+        <h3 id="lightbox-title">Podgląd zdjęcia</h3>
         <button class="icon-btn modal-close" aria-label="Zamknij">✕</button>
       </div>
       <div class="modal-body">
-        <img id="lightbox-img" alt="Powiększone zdjęcie przepisu" style="width:100%; border-radius:10px;" />
+        <img id="lightbox-img" alt="Powiększone zdjęcie" style="width:100%; border-radius:10px;" />
       </div>
     </div>
   </div>

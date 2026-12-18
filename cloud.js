@@ -55,11 +55,11 @@
     return new Blob([arr], { type: mime });
   }
 
-  async function uploadRecipeImage(recipeId, dataUrl) {
+  async function uploadImage(key, dataUrl) {
     const sb = getClient();
     if (!sb || !currentUser || !dataUrl || !dataUrl.startsWith("data:image/")) return null;
     try {
-      const path = `${currentUser.id}/${recipeId}.jpg`;
+      const path = `${currentUser.id}/${key}.jpg`;
       const blob = dataUrlToBlob(dataUrl);
       const { error } = await sb.storage.from(BUCKET_NAME).upload(path, blob, {
         contentType: blob.type || "image/jpeg",
@@ -72,9 +72,17 @@
       const url = await getSignedImageUrl(path, true);
       return { path, url };
     } catch (err) {
-      console.error("uploadRecipeImage error:", err);
+      console.error("uploadImage error:", err);
       return null;
     }
+  }
+
+  async function uploadRecipeImage(recipeId, dataUrl) {
+    return uploadImage(recipeId, dataUrl);
+  }
+
+  async function uploadShopImage(itemId, dataUrl) {
+    return uploadImage(`shop_${itemId}`, dataUrl);
   }
 
   async function deleteRecipeImage(imagePath) {
@@ -114,23 +122,43 @@
   }
 
   async function resolveRecipeImages(stateObj) {
-    if (!currentUser || !stateObj || !Array.isArray(stateObj.recipes)) return;
-    const paths = stateObj.recipes.map((r) => r.imagePath).filter((p) => p && !signedUrlCache.has(p));
+    if (!currentUser || !stateObj) return;
+    const recipePaths = Array.isArray(stateObj.recipes)
+      ? stateObj.recipes.map((r) => r.imagePath).filter((p) => p && !signedUrlCache.has(p))
+      : [];
+    const shopPaths = Array.isArray(stateObj.shoppingList)
+      ? stateObj.shoppingList.map((i) => i.imagePath).filter((p) => p && !signedUrlCache.has(p))
+      : [];
+    const paths = [...new Set([...recipePaths, ...shopPaths])];
     if (paths.length === 0) return;
     await Promise.all(paths.map((p) => getSignedImageUrl(p)));
     callbacks.onImagesResolved();
   }
 
   async function migrateLocalImagesToStorage(stateObj) {
-    if (!currentUser || !stateObj || !Array.isArray(stateObj.recipes)) return false;
+    if (!currentUser || !stateObj) return false;
     let changed = false;
-    for (const rec of stateObj.recipes) {
-      if (rec.imageDataUrl && rec.imageDataUrl.startsWith("data:image/") && !rec.imagePath) {
-        const uploaded = await uploadRecipeImage(rec.id, rec.imageDataUrl);
-        if (uploaded?.path) {
-          rec.imagePath = uploaded.path;
-          rec.imageDataUrl = "";
-          changed = true;
+    if (Array.isArray(stateObj.recipes)) {
+      for (const rec of stateObj.recipes) {
+        if (rec.imageDataUrl && rec.imageDataUrl.startsWith("data:image/") && !rec.imagePath) {
+          const uploaded = await uploadRecipeImage(rec.id, rec.imageDataUrl);
+          if (uploaded?.path) {
+            rec.imagePath = uploaded.path;
+            rec.imageDataUrl = "";
+            changed = true;
+          }
+        }
+      }
+    }
+    if (Array.isArray(stateObj.shoppingList)) {
+      for (const item of stateObj.shoppingList) {
+        if (item.imageDataUrl && item.imageDataUrl.startsWith("data:image/") && !item.imagePath) {
+          const uploaded = await uploadShopImage(item.id, item.imageDataUrl);
+          if (uploaded?.path) {
+            item.imagePath = uploaded.path;
+            item.imageDataUrl = "";
+            changed = true;
+          }
         }
       }
     }
@@ -144,12 +172,20 @@
       }
       return r;
     });
+    const cleanShopping = (stateObj.shoppingList || []).map((i) => {
+      if (i.imagePath) {
+        return { ...i, imageDataUrl: "" };
+      }
+      return i;
+    });
     return {
       products: stateObj.products || [],
       recipes: cleanRecipes,
-      shoppingList: stateObj.shoppingList || [],
+      shoppingList: cleanShopping,
+      shoppingLists: stateObj.shoppingLists || [],
       familyMembers: stateObj.familyMembers || [],
       mealPlan: stateObj.mealPlan || [],
+      categoryMemory: stateObj.categoryMemory || {},
       _syncId: syncId
     };
   }
@@ -361,6 +397,7 @@
     pushStateNow,
     pullOrInitCloudState,
     uploadRecipeImage,
+    uploadShopImage,
     deleteRecipeImage,
     getCachedImageUrl,
     getUser: () => currentUser,
