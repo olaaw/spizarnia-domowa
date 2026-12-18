@@ -37,6 +37,7 @@ Aplikacja webowa (PWA) do domowego zarządzania zapasami, przepisami, planem pos
   - Przeliczanie porcji (`−` / `+`) i przycisk `Cofnij` po kliknięciu `🍳 Ugotowane` oraz po przenoszeniu zakupów do zapasów.
   - Wiele dat ważności dla tego samego produktu (z opcjonalną notatką i lokalizacją partii) + filtr `⏰ Krótki termin` + `🎲 Co dziś ugotować?` (priorytet dla najbliższego terminu) + `🍳 Przepisy (N)` na kartach produktów.
   - Zbiorcze `📥 Dodaj wszystkie kupione do domu` w sekcji `✅ Kupione` (z inteligentną domyślną lokalizacją wg kategorii produktu).
+- **Analityk AI (`✨ AI` w nagłówku):** plan obiadów na 4 dni („zero marnowania” + Keto z dodatkiem dla dzieci i dodawaniem braków na zakupy), wymyślanie przepisu z obecnych zapasów (z zapisem 1 klikiem do Przepisów), raport spiżarni i zakupów (krótkie terminy, duble na liście, braki) oraz pole na własne pytania kuchenne.
 - **Wygląd:** elegancki tryb ciemny (`#0f1311`, akcent `#52b788`), widok kart oraz szybka lista/spis.
 
 ## Kolejne planowane kroki i pomysły

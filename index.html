@@ -35,6 +35,9 @@
       </nav>
 
       <div class="header-actions">
+        <button class="cloud-btn ai-header-btn" id="btn-ai-analyst" title="Analityk AI — plan posiłków, przepisy z zapasów i raport spiżarni">
+          <span>✨ AI</span>
+        </button>
         <button class="cloud-btn" id="btn-cloud" title="Chmura i synchronizacja między urządzeniami">
           <span class="cloud-dot hidden" id="cloud-dot"></span>
           <span id="cloud-btn-label">☁️ Chmura</span>
@@ -740,6 +743,61 @@
       </div>
       <div class="modal-body">
         <img id="lightbox-img" alt="Powiększone zdjęcie" style="width:100%; border-radius:10px;" />
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: AI Analyst -->
+  <div id="modal-ai-analyst" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-ai-title">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-ai-title">✨ Analityk AI</h3>
+        <button class="icon-btn modal-close" aria-label="Zamknij">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="field-hint" style="margin-top:0">
+          Analizuje Twoje aktualne zapasy, daty ważności, listę zakupów oraz rodzinę (wiek i Keto bez dzieci).
+        </p>
+
+        <div id="ai-key-warning" class="alert-banner hidden" style="margin-bottom:10px">
+          <div>
+            <strong>🔑 Brak klucza Gemini API</strong>
+            <span>Wklej darmowy klucz w Ustawieniach, aby korzystać z Analityka AI.</span>
+          </div>
+          <button type="button" class="btn btn-sm btn-primary" id="btn-ai-open-settings">⚙️ Ustawienia</button>
+        </div>
+
+        <div class="ai-actions-grid">
+          <button type="button" class="ai-action-card" data-ai-mode="plan">
+            <span class="ai-action-icon">📅</span>
+            <div>
+              <strong>Plan obiadów na 3–5 dni</strong>
+              <span class="muted">Zero marnowania + Keto i dodatek dla dzieci</span>
+            </div>
+          </button>
+          <button type="button" class="ai-action-card" data-ai-mode="recipe">
+            <span class="ai-action-icon">🍳</span>
+            <div>
+              <strong>Wymyśl przepis z zapasów</strong>
+              <span class="muted">Konkretne miary (g/ml/szt.) + zapis 1 klikiem</span>
+            </div>
+          </button>
+          <button type="button" class="ai-action-card" data-ai-mode="audit">
+            <span class="ai-action-icon">📊</span>
+            <div>
+              <strong>Raport spiżarni i zakupów</strong>
+              <span class="muted">Krótkie terminy, duble na zakupach i braki</span>
+            </div>
+          </button>
+        </div>
+
+        <form id="form-ai-custom" class="inline-add-form" style="margin-top:10px; margin-bottom:10px; padding:8px;">
+          <input type="text" id="ai-custom-question" placeholder="Lub zapytaj własnymi słowami (np. coś szybkiego na kolację do 15 min)..." />
+          <button type="submit" class="btn btn-sm btn-primary" id="btn-ai-custom-send">Zapytaj</button>
+        </form>
+
+        <div id="ai-analyst-output" class="ai-output-box hidden"></div>
       </div>
     </div>
   </div>

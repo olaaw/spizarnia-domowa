@@ -4030,6 +4030,517 @@ Zwróć WYŁĄCZNIE poprawny JSON:
     });
   }
 
+  // AI Analyst
+  let lastAiGeneratedRecipe = null;
+  let lastAiPlanMissing = [];
+
+  function buildAiContextSummary() {
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const inStock = state.products
+      .filter((p) => (p.mode === "status" ? p.status !== "out" : getTotalStock(p) > 0))
+      .map((p) => {
+        if (p.mode === "status") {
+          return `- ${p.name} (${p.category}): ${STATUS_META[p.status]?.short || p.status}`;
+        }
+        const exp = getExpiryStatus(p);
+        const expStr = exp ? `, termin: ${exp.entries.map((e) => e.date).join("/")}` : "";
+        return `- ${p.name} (${p.category}): ${formatLocationBreakdown(p)}${expStr}`;
+      })
+      .slice(0, 70);
+
+    const expiring = state.products
+      .filter((p) => Boolean(getExpiryStatus(p)?.urgent))
+      .map((p) => {
+        const exp = getExpiryStatus(p);
+        return `- ${p.name}: ${exp.label} (${formatLocationBreakdown(p)})`;
+      });
+
+    const lowOrOut = state.products
+      .filter((p) => isProductLow(p))
+      .map((p) => `- ${p.name} (${p.category})`)
+      .slice(0, 30);
+
+    const openShop = state.shoppingList
+      .filter((i) => !i.checked)
+      .map((i) => `- ${i.name}${i.amount && i.unit && i.unit !== "status" ? ` (${formatNum(i.amount)} ${i.unit})` : ""}`);
+
+    const family = state.familyMembers.map((m) => {
+      const ageStr = m.age !== null && m.age !== "" ? `${m.age} lat` : "wiek niepodany";
+      const dietStr = isChildMember(m) ? "dziecko (BEZ keto)" : m.diet === "keto" ? "dieta KETO" : "standard";
+      return `- ${m.name}: ${ageStr}, ${dietStr}`;
+    });
+
+    const recipeNames = state.recipes.map((r) => r.name).slice(0, 30);
+
+    return `Dzisiejsza data: ${todayStr}
+RODZINA:
+${family.length ? family.join("\n") : "- brak dodanych domowników"}
+
+PRODUKTY Z KRÓTKIM TERMINEM / PRZETERMINOWANE:
+${expiring.length ? expiring.join("\n") : "- brak"}
+
+ZAPASY W DOMU:
+${inStock.length ? inStock.join("\n") : "- spiżarnia jest pusta"}
+
+KOŃCZY SIĘ / BRAK W DOMU:
+${lowOrOut.length ? lowOrOut.join("\n") : "- brak"}
+
+AKTUALNA LISTA ZAKUPÓW (do kupienia):
+${openShop.length ? openShop.join("\n") : "- pusta"}
+
+ZAPISANE PRZEPISY:
+${recipeNames.length ? recipeNames.join(", ") : "brak"}`;
+  }
+
+  async function callGeminiTextOrJson(apiKey, prompt, expectJson = true, temperature = 0.35) {
+    const body = {
+      contents: [{ parts: [{ text: prompt }] }],
+      generationConfig: {
+        temperature,
+        ...(expectJson ? { responseMimeType: "application/json" } : {})
+      }
+    };
+
+    const models = ["gemini-2.5-flash", "gemini-flash-latest"];
+    let lastError = "Nie udało się połączyć z Gemini API";
+
+    for (const model of models) {
+      const resp = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body)
+        }
+      );
+      if (resp.status === 404) {
+        lastError = `Model ${model} niedostępny`;
+        continue;
+      }
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        throw new Error(data?.error?.message || `Błąd API (${resp.status})`);
+      }
+      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+      if (!expectJson) return text.trim();
+      const cleaned = text.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
+      return JSON.parse(cleaned);
+    }
+
+    throw new Error(lastError);
+  }
+
+  function updateAiModalKeyBanner() {
+    const hasKey = Boolean((localStorage.getItem(GEMINI_KEY_STORAGE) || "").trim());
+    document.getElementById("ai-key-warning")?.classList.toggle("hidden", hasKey);
+    return hasKey;
+  }
+
+  function setAiButtonsDisabled(disabled) {
+    document.querySelectorAll("#modal-ai-analyst .ai-action-card, #btn-ai-custom-send").forEach((b) => {
+      b.disabled = disabled;
+    });
+  }
+
+  function renderAiPlanResult(res) {
+    const out = document.getElementById("ai-analyst-output");
+    const days = Array.isArray(res?.days) ? res.days : [];
+    const allMissing = [];
+    const seen = new Set();
+    days.forEach((d) => {
+      (Array.isArray(d.missingIngredients) ? d.missingIngredients : []).forEach((m) => {
+        const key = normSimple(m.name);
+        if (key && !seen.has(key)) {
+          seen.add(key);
+          allMissing.push(m);
+        }
+      });
+    });
+    lastAiPlanMissing = allMissing;
+
+    const daysHtml = days
+      .map((d) => {
+        const expTag =
+          Array.isArray(d.usesExpiring) && d.usesExpiring.length > 0
+            ? `<div class="muted" style="font-size:0.78rem">⏰ Zużywa krótki termin: ${escapeHtml(d.usesExpiring.join(", "))}</div>`
+            : "";
+        const kidsHtml = d.kidsSide
+          ? `<div style="font-size:0.83rem; color: var(--warn)">👶 Dla dzieci: ${escapeHtml(d.kidsSide)}</div>`
+          : "";
+        const missStr =
+          Array.isArray(d.missingIngredients) && d.missingIngredients.length > 0
+            ? `<div class="muted" style="font-size:0.78rem">🛒 Dokupić: ${d.missingIngredients
+                .map((m) => `${escapeHtml(m.name)}${m.amount ? ` (${formatNum(m.amount)} ${escapeHtml(m.unit || "szt.")})` : ""}`)
+                .join(", ")}</div>`
+            : `<div style="font-size:0.78rem; color: var(--ok)">✅ Wszystko masz w domu</div>`;
+        return `
+          <div class="ai-day-card">
+            <div class="ai-report-row-top">
+              <strong>${escapeHtml(d.day || "Dzień")}: ${escapeHtml(d.mealName || "")}</strong>
+              ${d.isKeto ? `<span class="tag-pill tag-keto">🥑 Keto</span>` : ""}
+            </div>
+            ${expTag}
+            ${kidsHtml}
+            ${missStr}
+          </div>
+        `;
+      })
+      .join("");
+
+    out.innerHTML = `
+      <div class="ai-section-title">📅 Plan obiadów (zero marnowania)</div>
+      ${res?.summary ? `<div class="muted" style="font-size:0.86rem">${escapeHtml(res.summary)}</div>` : ""}
+      ${daysHtml || `<div class="muted">Brak propozycji.</div>`}
+      ${
+        allMissing.length > 0
+          ? `<button type="button" class="btn btn-primary" data-ai-action="add-plan-missing">🛒 Dodaj brakujące składniki na zakupy (${allMissing.length})</button>`
+          : ""
+      }
+    `;
+  }
+
+  function renderAiRecipeResult(rec) {
+    const out = document.getElementById("ai-analyst-output");
+    lastAiGeneratedRecipe = rec;
+    const ings = Array.isArray(rec?.ingredients) ? rec.ingredients : [];
+    const tagsHtml = (Array.isArray(rec?.tags) ? rec.tags : [])
+      .map((t) => (TAG_META[t] ? `<span class="tag-pill ${TAG_META[t].cls}">${TAG_META[t].label}</span>` : ""))
+      .join("");
+
+    out.innerHTML = `
+      <div class="ai-section-title">🍳 Propozycja przepisu z Twoich zapasów</div>
+      <div class="ai-recipe-preview">
+        <div>
+          <strong>${escapeHtml(rec?.name || "Nowy przepis")}</strong>
+          <div class="muted" style="font-size:0.8rem; margin-top:2px">
+            🍽️ ${rec?.portions || 2} ${formatPortionWord(rec?.portions || 2)}${rec?.prepTime ? ` · ⏱️ ${rec.prepTime} min` : ""}
+          </div>
+          ${tagsHtml ? `<div class="tag-row" style="margin-top:6px">${tagsHtml}</div>` : ""}
+        </div>
+        ${
+          rec?.kidsSideNote
+            ? `<div class="kids-side-saved">👶 <strong>Dla dzieci:</strong> ${escapeHtml(rec.kidsSideNote)}</div>`
+            : ""
+        }
+        <ul class="ai-recipe-ings">
+          ${ings
+            .map((i) =>
+              i.mode === "status"
+                ? `<li>${escapeHtml(i.name)} (przyprawa)</li>`
+                : `<li>${escapeHtml(i.name)} — <strong>${formatNum(i.amount)} ${escapeHtml(i.unit || "g")}</strong></li>`
+            )
+            .join("")}
+        </ul>
+        ${rec?.notes ? `<div class="recipe-notes" style="margin:0">${escapeHtml(rec.notes)}</div>` : ""}
+        <button type="button" class="btn btn-primary" data-ai-action="save-ai-recipe">💾 Zapisz ten przepis do Przepisów</button>
+      </div>
+    `;
+  }
+
+  function renderAiAuditResult(res) {
+    const out = document.getElementById("ai-analyst-output");
+    const urgent = Array.isArray(res?.urgentExpiring) ? res.urgentExpiring : [];
+    const dupes = Array.isArray(res?.shoppingDuplicates) ? res.shoppingDuplicates : [];
+    const restock = Array.isArray(res?.restockSuggestions) ? res.restockSuggestions : [];
+
+    const urgentHtml = urgent.length
+      ? `<div class="ai-section-title">⏰ Zużyj w pierwszej kolejności</div>
+         ${urgent
+           .map(
+             (u) =>
+               `<div class="ai-report-row warn"><strong>${escapeHtml(u.item)}</strong><span class="muted">${escapeHtml(
+                 u.advice
+               )}</span></div>`
+           )
+           .join("")}`
+      : "";
+
+    const dupesHtml = dupes.length
+      ? `<div class="ai-section-title">⚠️ Możliwe duble na liście zakupów</div>
+         ${dupes
+           .map(
+             (d) =>
+               `<div class="ai-report-row warn"><strong>${escapeHtml(d.item)}</strong><span class="muted">${escapeHtml(
+                 d.reason
+               )}</span></div>`
+           )
+           .join("")}`
+      : "";
+
+    const restockHtml = restock.length
+      ? `<div class="ai-section-title">🛒 Warto uzupełnić</div>
+         ${restock
+           .map(
+             (r) => `
+             <div class="ai-report-row">
+               <div class="ai-report-row-top">
+                 <strong>${escapeHtml(r.name)}</strong>
+                 <button type="button" class="btn btn-sm btn-secondary" data-ai-action="add-single-shop" data-name="${escapeHtml(
+                   r.name
+                 )}" data-cat="${escapeHtml(r.category || "")}">+ Zakupy</button>
+               </div>
+               <span class="muted">${escapeHtml(r.reason)}</span>
+             </div>`
+           )
+           .join("")}`
+      : "";
+
+    out.innerHTML = `
+      <div class="ai-section-title">📊 Raport spiżarni i zakupów</div>
+      ${res?.summary ? `<div style="font-size:0.88rem">${escapeHtml(res.summary)}</div>` : ""}
+      ${urgentHtml}
+      ${dupesHtml}
+      ${restockHtml}
+      ${!urgent.length && !dupes.length && !restock.length ? `<div class="muted">Wszystko wygląda świetnie — brak pilnych uwag! ✅</div>` : ""}
+    `;
+  }
+
+  async function runAiAnalyst(mode, customQuestion = "") {
+    const apiKey = (localStorage.getItem(GEMINI_KEY_STORAGE) || "").trim();
+    if (!apiKey) {
+      updateAiModalKeyBanner();
+      showToast("Wpisz najpierw klucz Gemini API w ⚙️ Ustawieniach");
+      return;
+    }
+
+    const out = document.getElementById("ai-analyst-output");
+    out.classList.remove("hidden");
+    out.innerHTML = `<div class="ai-loading">⏳ Analityk AI sprawdza Twoją spiżarnię, daty ważności i rodzinę...</div>`;
+    setAiButtonsDisabled(true);
+
+    const ctx = buildAiContextSummary();
+    try {
+      if (mode === "plan") {
+        const prompt = `Jesteś domowym analitykiem kuchni „Spiżarnia Domowa”. Na podstawie poniższych danych ułóż praktyczny plan obiadów na 4 dni („Dziś”, „Jutro”, „Pojutrze”, „Za 3 dni”), priorytetowo zużywając produkty z krótkim terminem ważności i to, co już jest w domu. Jeśli wśród dorosłych jest dieta KETO a w rodzinie są dzieci (BEZ keto), zaproponuj danie bazowe keto + konkretny dodatek węglowodanowy dla dzieci w polu "kidsSide".
+Zwróć WYŁĄCZNIE poprawny JSON po polsku:
+{
+  "summary": "Krótkie 1-2 zdaniowe podsumowanie planu",
+  "days": [
+    {
+      "day": "Dziś",
+      "mealName": "Nazwa obiadu",
+      "isKeto": true,
+      "kidsSide": "np. ugotować makaron lub ziemniaki",
+      "usesExpiring": ["Masło"],
+      "missingIngredients": [{ "name": "Brokuł", "amount": 1, "unit": "szt.", "category": "Warzywa" }]
+    }
+  ]
+}
+Dozwolone kategorie: "Warzywa", "Owoce", "Nabiał", "Mięso i ryby", "Sypkie", "Przetwory", "Przyprawy", "Napoje", "Słodycze", "Chemia", "Inne".
+Dozwolone jednostki: "g", "kg", "ml", "l", "szt.".
+
+DANE DOMU:
+${ctx}`;
+        const res = await callGeminiTextOrJson(apiKey, prompt, true, 0.4);
+        renderAiPlanResult(res);
+      } else if (mode === "recipe") {
+        const prompt = `Jesteś domowym szefem kuchni. Wymyśl 1 konkretny, smaczny przepis, który najlepiej wykorzystuje obecne zapasy (zwłaszcza produkty z krótkim terminem ważności). Jeśli dorośli są na KETO a w rodzinie są dzieci bez keto, zrób bazę keto ("tags" z "keto") i wpisz konkretny dodatek dla dzieci w "kidsSideNote".
+Zwróć WYŁĄCZNIE poprawny JSON po polsku:
+{
+  "name": "Nazwa przepisu",
+  "portions": 3,
+  "prepTime": 25,
+  "tags": ["szybkie", "keto"],
+  "kidsSideNote": "Dla dzieci ugotować ryż lub makaron",
+  "notes": "Krótki opis przygotowania (3-4 zdania)",
+  "ingredients": [
+    { "name": "Pierś z kurczaka", "mode": "quantity", "amount": 500, "unit": "g", "category": "Mięso i ryby", "carbsPerBase": 0, "carbsBasis": "100g" },
+    { "name": "Sól", "mode": "status", "amount": 1, "unit": "status", "category": "Przyprawy" }
+  ]
+}
+Zasady:
+- Tagi tylko z: ["szybkie", "czasochlonne", "keto", "slodkie"].
+- Jednostki dla mode="quantity" WYŁĄCZNIE: "g", "kg", "ml", "l", "szt." (bez szklanek i łyżek!).
+- Kategorie tylko z: "Warzywa", "Owoce", "Nabiał", "Mięso i ryby", "Sypkie", "Przetwory", "Przyprawy", "Napoje", "Słodycze", "Chemia", "Inne".
+- Używaj dokładnych nazw produktów z listy ZAPASY W DOMU, jeśli pasują.
+
+DANE DOMU:
+${ctx}`;
+        const res = await callGeminiTextOrJson(apiKey, prompt, true, 0.5);
+        renderAiRecipeResult(res);
+      } else if (mode === "audit") {
+        const prompt = `Jesteś analitykiem domowej spiżarni i zakupów. Przeanalizuj poniższe dane i przygotuj krótki, konkretny raport:
+1. Co ma krótki termin i jak to szybko zużyć ("urgentExpiring").
+2. Czy na liście zakupów są produkty, które już są w domu w dużym zapasie ("shoppingDuplicates").
+3. Co ważnego kończy się w domu i warto dopisać na zakupy ("restockSuggestions").
+Zwróć WYŁĄCZNIE poprawny JSON po polsku:
+{
+  "summary": "Krótkie podsumowanie stanu spiżarni (1-2 zdania)",
+  "urgentExpiring": [{ "item": "Nazwa", "advice": "Jak szybko zużyć" }],
+  "shoppingDuplicates": [{ "item": "Nazwa z zakupów", "reason": "Masz już X w Spiżarni" }],
+  "restockSuggestions": [{ "name": "Nazwa", "reason": "Kończy się", "category": "Nabiał" }]
+}
+Dozwolone kategorie: "Warzywa", "Owoce", "Nabiał", "Mięso i ryby", "Sypkie", "Przetwory", "Przyprawy", "Napoje", "Słodycze", "Chemia", "Inne".
+
+DANE DOMU:
+${ctx}`;
+        const res = await callGeminiTextOrJson(apiKey, prompt, true, 0.25);
+        renderAiAuditResult(res);
+      } else if (mode === "custom") {
+        const prompt = `Jesteś pomocnym, konkretnym asystentem kuchennym aplikacji „Spiżarnia Domowa”. Odpowiedz krótko i praktycznie po polsku (bez zbędnego lania wody, z konkretnymi miarami w g/ml/szt. zamiast szklanek, uwzględniając dietę Keto dla dorosłych i brak keto dla dzieci jeśli są w rodzinie).
+
+DANE DOMU:
+${ctx}
+
+PYTANIE UŻYTKOWNICZKI:
+${customQuestion}`;
+        const answer = await callGeminiTextOrJson(apiKey, prompt, false, 0.45);
+        out.innerHTML = `
+          <div class="ai-section-title">💬 Odpowiedź Analityka AI</div>
+          <div class="ai-answer-text">${escapeHtml(answer)}</div>
+        `;
+      }
+    } catch (err) {
+      out.innerHTML = `<div class="ai-report-row warn"><strong>⚠️ Błąd AI</strong><span>${escapeHtml(
+        err.message || "Nie udało się uzyskać odpowiedzi"
+      )}</span></div>`;
+    } finally {
+      setAiButtonsDisabled(false);
+    }
+  }
+
+  document.getElementById("btn-ai-analyst")?.addEventListener("click", () => {
+    updateAiModalKeyBanner();
+    openModal("modal-ai-analyst");
+  });
+
+  document.getElementById("btn-ai-open-settings")?.addEventListener("click", () => {
+    closeModal("modal-ai-analyst");
+    renderFamilySettings();
+    renderGeminiKeyStatus();
+    openModal("modal-settings");
+  });
+
+  document.querySelectorAll("#modal-ai-analyst .ai-action-card").forEach((btn) => {
+    btn.addEventListener("click", () => runAiAnalyst(btn.dataset.aiMode));
+  });
+
+  document.getElementById("form-ai-custom")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const input = document.getElementById("ai-custom-question");
+    const q = (input?.value || "").trim();
+    if (!q) return;
+    runAiAnalyst("custom", q);
+  });
+
+  document.getElementById("ai-analyst-output")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-ai-action]");
+    if (!btn) return;
+    const action = btn.dataset.aiAction;
+
+    if (action === "add-plan-missing") {
+      let added = 0;
+      const targetListId = getTargetShoppingListId();
+      lastAiPlanMissing.forEach((m) => {
+        const name = String(m.name || "").trim();
+        if (!name) return;
+        const already = state.shoppingList.some((s) => !s.checked && normSimple(s.name) === normSimple(name));
+        if (already) return;
+        const matched = findMatchingProduct(name);
+        const cat = migrateCategoryName(m.category || matched?.category || guessCategoryByName(name), name);
+        state.shoppingList.unshift({
+          id: uid("s"),
+          productId: matched ? matched.id : null,
+          name: matched ? matched.name : name,
+          category: cat,
+          listId: targetListId,
+          amount: m.amount ? Number(m.amount) : null,
+          unit: m.amount ? m.unit || "szt." : null,
+          source: "recipe",
+          sourceLabel: "Plan AI (zero marnowania)",
+          checked: false,
+          targetLocation: matched ? getPreferredLocation(matched) : getDefaultLocationForCategory(cat)
+        });
+        added++;
+      });
+      saveState();
+      renderAll();
+      showToast(added > 0 ? `Dodano ${added} składników z planu AI na zakupy` : "Te składniki są już na liście zakupów");
+    } else if (action === "add-single-shop") {
+      const name = (btn.dataset.name || "").trim();
+      if (!name) return;
+      const matched = findMatchingProduct(name);
+      const cat = migrateCategoryName(btn.dataset.cat || matched?.category || guessCategoryByName(name), name);
+      state.shoppingList.unshift({
+        id: uid("s"),
+        productId: matched ? matched.id : null,
+        name: matched ? matched.name : name,
+        category: cat,
+        listId: getTargetShoppingListId(),
+        amount: matched && matched.mode === "quantity" ? Math.max(matched.minThreshold || 1, getStepForUnit(matched.unit)) : 1,
+        unit: matched && matched.mode === "status" ? "status" : matched?.unit || "szt.",
+        source: "manual",
+        sourceLabel: "Raport AI",
+        checked: false,
+        targetLocation: matched ? getPreferredLocation(matched) : getDefaultLocationForCategory(cat)
+      });
+      saveState();
+      renderAll();
+      btn.disabled = true;
+      btn.textContent = "✓ Dodano";
+      showToast(`Dodano „${name}” na listę zakupów`);
+    } else if (action === "save-ai-recipe" && lastAiGeneratedRecipe) {
+      const r = lastAiGeneratedRecipe;
+      const validUnits = new Set(["g", "kg", "ml", "l", "szt."]);
+      const validTags = new Set(["szybkie", "czasochlonne", "keto", "slodkie"]);
+      const validBases = new Set(["100g", "100ml", "1szt"]);
+      const ingredients = [];
+
+      (Array.isArray(r.ingredients) ? r.ingredients : []).forEach((ing) => {
+        const rawName = String(ing.name || "").trim();
+        if (!rawName) return;
+        const isStatus = ing.mode === "status" || ing.unit === "status";
+        const unit = isStatus ? "status" : validUnits.has(ing.unit) ? ing.unit : "g";
+        const cat = migrateCategoryName(ing.category || guessCategoryByName(rawName), rawName);
+        let prod = findMatchingProduct(rawName);
+        if (!prod) {
+          prod = isStatus
+            ? { id: uid("p"), name: rawName, category: cat, mode: "status", location: "kuchnia", status: "out" }
+            : {
+                id: uid("p"),
+                name: rawName,
+                category: cat,
+                mode: "quantity",
+                unit,
+                minThreshold: 0,
+                stock: { lodowka: 0, kuchnia: 0, spizarnia: 0, zamrazarka: 0 },
+                expiryEntries: []
+              };
+          if (!isStatus && ing.carbsPerBase !== undefined && ing.carbsPerBase !== null && !Number.isNaN(Number(ing.carbsPerBase))) {
+            prod.carbsPerBase = Number(Number(ing.carbsPerBase).toFixed(1));
+            prod.carbsBasis = validBases.has(ing.carbsBasis) ? ing.carbsBasis : getDefaultCarbsBasis(unit, 0, "ml");
+          }
+          state.products.push(prod);
+        }
+        ingredients.push({
+          productId: prod.id,
+          amount: isStatus ? 1 : Math.max(0.1, Number(ing.amount) || 1),
+          unit
+        });
+      });
+
+      const newRec = {
+        id: uid("r"),
+        name: String(r.name || "Przepis AI").trim(),
+        portions: Math.max(1, Number(r.portions) || 2),
+        prepTime: r.prepTime ? Math.max(1, Number(r.prepTime)) : null,
+        tags: (Array.isArray(r.tags) ? r.tags : []).filter((t) => validTags.has(t)),
+        memberIds: state.familyMembers.map((m) => m.id),
+        imageDataUrl: "",
+        imagePath: "",
+        kidsSideNote: String(r.kidsSideNote || "").trim(),
+        notes: String(r.notes || "").trim(),
+        ingredients
+      };
+      state.recipes.unshift(newRec);
+      selectedRecipeId = newRec.id;
+      saveState();
+      closeModal("modal-ai-analyst");
+      switchTab("recipes");
+      showToast(`💾 Zapisano przepis „${newRec.name}”!`);
+    }
+  });
+
   // Register Service Worker for PWA installability & offline shell
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => {
