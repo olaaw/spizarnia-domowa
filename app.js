@@ -805,8 +805,14 @@
     document.getElementById("toast").classList.add("hidden");
   });
 
-  // Navigation
-  function switchTab(tab) {
+  // Navigation (with browser/Android Back button support: Zakupy/Przepisy -> Spiżarnia -> Wyjście)
+  let pushedSubTabHistory = false;
+
+  try {
+    history.replaceState({ tab: "pantry" }, "", "#pantry");
+  } catch {}
+
+  function applyTabUI(tab) {
     activeTab = tab;
     document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
     document.getElementById(`tab-${tab}`).classList.add("active");
@@ -816,6 +822,39 @@
     });
     renderAll();
   }
+
+  function switchTab(tab, fromPopState = false) {
+    if (!fromPopState) {
+      if (tab === "pantry") {
+        if (pushedSubTabHistory) {
+          pushedSubTabHistory = false;
+          try {
+            history.back();
+            return;
+          } catch {}
+        }
+      } else {
+        try {
+          if (!pushedSubTabHistory) {
+            history.pushState({ tab }, "", `#${tab}`);
+            pushedSubTabHistory = true;
+          } else {
+            history.replaceState({ tab }, "", `#${tab}`);
+          }
+        } catch {}
+      }
+    }
+    applyTabUI(tab);
+  }
+
+  window.addEventListener("popstate", (e) => {
+    const targetTab = e.state?.tab || "pantry";
+    if (targetTab === "pantry") {
+      pushedSubTabHistory = false;
+    }
+    closeAllModals();
+    applyTabUI(targetTab);
+  });
 
   // Modals
   function openModal(id) {

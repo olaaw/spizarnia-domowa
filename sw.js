@@ -1,4 +1,4 @@
-const CACHE_NAME = "spizarnia-shell-v3";
+const CACHE_NAME = "spizarnia-shell-v5";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -34,9 +34,9 @@ self.addEventListener("fetch", (event) => {
   // Never intercept Supabase, Gemini, or other external API calls
   if (url.origin !== self.location.origin) return;
 
-  // Network-first strategy so deployed updates arrive immediately, with offline fallback
+  // Network-first strategy (bypassing stale HTTP cache) so deployed updates arrive immediately, with offline fallback
   event.respondWith(
-    fetch(req)
+    fetch(req, { cache: "no-cache" })
       .then((res) => {
         if (res && res.status === 200 && res.type === "basic") {
           const copy = res.clone();
