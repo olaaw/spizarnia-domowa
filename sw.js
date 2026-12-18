@@ -1,4 +1,4 @@
-const CACHE_NAME = "spizarnia-shell-v6";
+const CACHE_NAME = "spizarnia-shell-v7";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -34,16 +34,21 @@ self.addEventListener("fetch", (event) => {
   // Never intercept Supabase, Gemini, or other external API calls
   if (url.origin !== self.location.origin) return;
 
-  // Network-first strategy (bypassing stale HTTP cache) so deployed updates arrive immediately, with offline fallback
+  // Stale-while-revalidate: instant launch from cache (even on weak store LTE) + silent background refresh
   event.respondWith(
-    fetch(req, { cache: "no-cache" })
-      .then((res) => {
-        if (res && res.status === 200 && res.type === "basic") {
-          const copy = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
-        }
-        return res;
+    caches.open(CACHE_NAME).then((cache) =>
+      cache.match(req).then((cached) => {
+        const networkUpdate = fetch(req, { cache: "no-cache" })
+          .then((res) => {
+            if (res && res.status === 200 && res.type === "basic") {
+              cache.put(req, res.clone()).catch(() => {});
+            }
+            return res;
+          })
+          .catch(() => cached || caches.match("./index.html"));
+
+        return cached || networkUpdate;
       })
-      .catch(() => caches.match(req).then((cached) => cached || caches.match("./index.html")))
+    )
   );
 });

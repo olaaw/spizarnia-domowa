@@ -1785,9 +1785,13 @@
 
   function renderAll() {
     renderBadges();
-    renderPantry();
-    renderRecipes();
-    renderShopping();
+    if (activeTab === "pantry") {
+      renderPantry();
+    } else if (activeTab === "recipes") {
+      renderRecipes();
+    } else if (activeTab === "shopping") {
+      renderShopping();
+    }
   }
 
   function escapeHtml(str) {
@@ -4019,8 +4023,8 @@ Zwróć WYŁĄCZNIE poprawny JSON:
       },
       onStatusChange: updateCloudUI,
       onImagesResolved: () => {
-        renderRecipes();
-        renderShopping();
+        if (activeTab === "recipes") renderRecipes();
+        else if (activeTab === "shopping") renderShopping();
       },
       showToast
     });
