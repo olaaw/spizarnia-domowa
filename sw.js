@@ -1,4 +1,4 @@
-const CACHE_NAME = "spizarnia-shell-v9";
+const CACHE_NAME = "spizarnia-shell-v10";
 const SHELL_ASSETS = [
   "./",
   "./index.html",

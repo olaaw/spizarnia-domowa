@@ -55,7 +55,10 @@
             <h2>Stan w domu</h2>
             <p class="muted" id="pantry-summary-line">Ładowanie...</p>
           </div>
-          <button class="btn btn-primary" id="btn-add-product">+ Dodaj produkt</button>
+          <div class="header-btn-group">
+            <button class="btn btn-secondary" id="btn-scan-barcode" title="Zeskanuj kod kreskowy produktu aparatem">📷 Skanuj kod</button>
+            <button class="btn btn-primary" id="btn-add-product">+ Dodaj produkt</button>
+          </div>
         </div>
 
         <!-- Prep reminders from Meal Plan (only visible when notes exist) -->
@@ -68,14 +71,21 @@
               <span class="search-icon">🔍</span>
               <input type="search" id="pantry-search" placeholder="Szukaj produktu (np. mleko, mąka)..." />
             </div>
+            <button type="button" class="btn btn-secondary" id="btn-collapse-pantry" title="Zwiń lub rozwiń wszystkie sekcje">▾ Zwiń</button>
             <button type="button" class="btn btn-secondary" id="btn-toggle-pantry-view" title="Przełącz widok">📋 Lista</button>
           </div>
+          <div class="filter-chips" id="pantry-scope-filters">
+            <button class="chip active" data-scope="all">📦 Wszystko</button>
+            <button class="chip" data-scope="food">🍳 Jedzenie (do przepisów)</button>
+            <button class="chip" data-scope="nonfood">🧴 Dom i Apteczka</button>
+          </div>
           <div class="filter-chips" id="location-filters">
-            <button class="chip active" data-loc="all">Wszystko</button>
+            <button class="chip active" data-loc="all">Wszystkie miejsca</button>
             <button class="chip" data-loc="lodowka">❄️ Lodówka</button>
             <button class="chip" data-loc="kuchnia">🥣 Kuchnia</button>
             <button class="chip" data-loc="spizarnia">📦 Spiżarnia</button>
             <button class="chip" data-loc="zamrazarka">🧊 Zamrażarka</button>
+            <button class="chip chip-warn" data-loc="opened">🔓 Otwarte</button>
             <button class="chip chip-warn" data-loc="low">⚠️ Kończy się</button>
             <button class="chip chip-warn" data-loc="expiring">⏰ Krótki termin</button>
           </div>
@@ -104,7 +114,8 @@
               <span class="search-icon">🔍</span>
               <input type="search" id="recipe-search" placeholder="Szukaj przepisu lub składnika..." />
             </div>
-            <select id="family-filter-select" class="small-select" title="Filtruj po osobie"></select>
+            <select id="family-filter-select" class="small-select" title="Dla kogo szukasz przepisów?"></select>
+            <button type="button" class="btn btn-secondary" id="btn-collapse-recipes" title="Zwiń lub rozwiń sekcje kategorii">▾ Zwiń</button>
             <button type="button" class="btn btn-secondary" id="btn-toggle-recipe-view" title="Przełącz widok listy">📋 Spis</button>
           </div>
           <div class="filter-chips" id="recipe-filters">
@@ -134,6 +145,7 @@
             <p class="muted">Braki z przepisów, kończące się zapasy i szybkie dopiski</p>
           </div>
           <div class="header-btn-group">
+            <button type="button" class="btn btn-secondary" id="btn-collapse-shopping" title="Zwiń lub rozwiń sekcje">▾ Zwiń</button>
             <button class="btn btn-secondary" id="btn-clear-checked">Usuń kupione</button>
           </div>
         </div>
@@ -147,22 +159,10 @@
         <!-- Quick add manual item -->
         <form id="manual-shopping-form" class="inline-add-form">
           <div class="voice-input-wrap">
-            <input type="text" id="manual-item-name" placeholder="Dopisz szybko (np. cytryny, płyn do naczyń, czekolada)..." required />
-            <button type="button" class="voice-btn" id="btn-voice-manual" title="Podyktuj nazwę głosowo" aria-label="Dyktuj głosowo">🎤</button>
+            <input type="text" id="manual-item-name" placeholder="Dopisz szybko (np. chleb, mleko 2 l) lub kliknij 🎤 i mów „... dopisz”..." required />
+            <button type="button" class="voice-btn" id="btn-voice-manual" title="Dyktowanie głosowe ciągłe — na końcu wypowiedzi powiedz „dopisz”" aria-label="Dyktuj głosowo">🎤</button>
           </div>
-          <select id="manual-item-cat" class="small-select" title="Kategoria">
-            <option value="Inne">🛍️ Inne</option>
-            <option value="Warzywa">🥦 Warzywa</option>
-            <option value="Owoce">🍎 Owoce</option>
-            <option value="Nabiał">🥛 Nabiał</option>
-            <option value="Mięso i ryby">🥩 Mięso i ryby</option>
-            <option value="Sypkie">🌾 Sypkie</option>
-            <option value="Przetwory">🥫 Przetwory</option>
-            <option value="Przyprawy">🧂 Przyprawy</option>
-            <option value="Napoje">🥤 Napoje</option>
-            <option value="Słodycze">🍫 Słodycze</option>
-            <option value="Chemia">🧴 Chemia</option>
-          </select>
+          <select id="manual-item-cat" class="small-select" title="Kategoria"></select>
           <input type="number" id="manual-item-amount" placeholder="Ilość" step="any" min="0" class="small-input" />
           <select id="manual-item-unit" class="small-select">
             <option value="szt.">szt.</option>
@@ -173,6 +173,13 @@
           </select>
           <button type="submit" class="btn btn-primary">+ Dopisz</button>
         </form>
+        <div id="voice-dictation-bar" class="voice-status-bar hidden">
+          <div class="voice-status-text">
+            <span class="voice-pulse"></span>
+            <span id="voice-status-label">Słucham ciągle — powiedz produkt i zakończ słowem <strong>„dopisz”</strong> (np. „mleko 2 litry dopisz”). Powiedz <strong>„stop”</strong>, aby zakończyć.</span>
+          </div>
+          <button type="button" class="btn btn-sm btn-danger" id="btn-voice-stop">⏹ Zakończ</button>
+        </div>
 
         <div id="shopping-list" class="shopping-list"></div>
       </section>
@@ -206,27 +213,21 @@
       </div>
       <form id="form-product" class="modal-body">
         <input type="hidden" id="prod-id" />
-        <label class="field">
-          <span>Nazwa produktu</span>
-          <input type="text" id="prod-name" required placeholder="np. Mleko 3,2%, Mąka pszenna, Papryka słodka" />
-        </label>
+        <div class="field-row" style="align-items:flex-end;">
+          <label class="field" style="flex:1">
+            <span>Nazwa produktu</span>
+            <input type="text" id="prod-name" required placeholder="np. Mleko 3,2%, Mąka pszenna, Papryka słodka" />
+          </label>
+          <button type="button" class="btn btn-sm btn-secondary" id="btn-prod-scan-barcode" title="Zeskanuj kod kreskowy aparatem" style="margin-bottom:2px">📷 Skanuj kod</button>
+        </div>
 
         <div class="field-row">
           <label class="field">
-            <span>Kategoria</span>
-            <select id="prod-category">
-              <option value="Warzywa">🥦 Warzywa</option>
-              <option value="Owoce">🍎 Owoce</option>
-              <option value="Nabiał">🥛 Nabiał</option>
-              <option value="Mięso i ryby">🥩 Mięso i ryby</option>
-              <option value="Sypkie">🌾 Sypkie (mąka, ryż, makaron)</option>
-              <option value="Przetwory">🥫 Przetwory i słoiki</option>
-              <option value="Przyprawy">🧂 Przyprawy i dodatki</option>
-              <option value="Napoje">🥤 Napoje</option>
-              <option value="Słodycze">🍫 Słodycze</option>
-              <option value="Chemia">🧴 Chemia i dom</option>
-              <option value="Inne">🛍️ Inne</option>
-            </select>
+            <span style="display:flex; justify-content:space-between; align-items:center;">
+              <span>Kategoria</span>
+              <button type="button" class="link-mini-btn" id="btn-quick-add-cat">+ Nowa kategoria</button>
+            </span>
+            <select id="prod-category"></select>
           </label>
           <label class="field">
             <span>Sposób liczenia</span>
@@ -310,6 +311,38 @@
               <input type="number" id="stock-zamrazarka" min="0" step="any" value="0" />
             </label>
           </div>
+
+          <div class="opened-pkg-box">
+            <label class="tag-check" style="width:fit-content;">
+              <input type="checkbox" id="prod-is-opened" /> 🔓 Zaczęte (otwarte) opakowanie
+            </label>
+            <div id="prod-opened-details" class="opened-pkg-details hidden">
+              <div class="opened-quick-row">
+                <span class="field-hint" style="margin:0">Ile zostało w otwartym:</span>
+                <button type="button" class="chip" data-open-frac="0.75">¾ (75%)</button>
+                <button type="button" class="chip" data-open-frac="0.5">½ (50%)</button>
+                <button type="button" class="chip" data-open-frac="0.25">¼ (25%)</button>
+              </div>
+              <div class="field-row">
+                <label class="field">
+                  <span>Zostało dokładnie (opcjonalnie)</span>
+                  <input type="number" id="prod-opened-rem" min="0" step="any" placeholder="np. 250" />
+                </label>
+                <label class="field">
+                  <span>Jednostka</span>
+                  <select id="prod-opened-unit">
+                    <option value="g">g</option>
+                    <option value="ml">ml</option>
+                    <option value="szt.">szt.</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>Otwarte dnia</span>
+                  <input type="date" id="prod-opened-date" />
+                </label>
+              </div>
+            </div>
+          </div>
         </div>
 
         <!-- Status fields -->
@@ -332,6 +365,20 @@
                 <option value="out">🔴 Brak</option>
               </select>
             </label>
+          </div>
+        </div>
+
+        <div class="field">
+          <span>📷 Zdjęcie produktu (zapisywane w chmurze Supabase, nie zapycha dysku)</span>
+          <label class="btn btn-sm btn-secondary file-btn">
+            📷 Zrób / dodaj zdjęcie
+            <input type="file" id="prod-image-input" accept="image/*" capture="environment" hidden />
+          </label>
+        </div>
+        <div id="prod-image-preview-wrap" class="image-preview-wrap hidden">
+          <img id="prod-image-preview" alt="Podgląd produktu" />
+          <div style="display:flex; flex-direction:column; gap:6px; flex:1;">
+            <button type="button" class="btn btn-sm btn-danger" id="btn-remove-prod-image">Usuń zdjęcie</button>
           </div>
         </div>
 
@@ -414,13 +461,22 @@
           </label>
         </div>
 
-        <div class="field">
-          <span>Kategorie / diety</span>
-          <div class="tag-checkboxes" id="rec-tags">
-            <label class="tag-check"><input type="checkbox" value="szybkie" /> ⚡ Szybkie</label>
-            <label class="tag-check"><input type="checkbox" value="czasochlonne" /> 🍲 Czasochłonne</label>
-            <label class="tag-check"><input type="checkbox" value="keto" /> 🥑 Keto</label>
-            <label class="tag-check"><input type="checkbox" value="slodkie" /> 🍰 Na słodko</label>
+        <div class="field-row">
+          <label class="field" style="flex:1">
+            <span style="display:flex; justify-content:space-between; align-items:center;">
+              <span>Kategoria posiłku</span>
+              <button type="button" class="link-mini-btn" id="btn-quick-add-rec-cat">+ Nowa</button>
+            </span>
+            <select id="rec-category"></select>
+          </label>
+          <div class="field" style="flex:2">
+            <span>Tagi / diety</span>
+            <div class="tag-checkboxes" id="rec-tags">
+              <label class="tag-check"><input type="checkbox" value="szybkie" /> ⚡ Szybkie</label>
+              <label class="tag-check"><input type="checkbox" value="czasochlonne" /> 🍲 Czasochłonne</label>
+              <label class="tag-check"><input type="checkbox" value="keto" /> 🥑 Keto</label>
+              <label class="tag-check"><input type="checkbox" value="slodkie" /> 🍰 Na słodko</label>
+            </div>
           </div>
         </div>
 
@@ -430,26 +486,52 @@
         </div>
 
         <div class="field">
-          <span>Zrzut ekranu / zdjęcie przepisu (możesz też wkleić przez Ctrl+V)</span>
+          <span>🌐 Odczytaj przepis z linku URL (AI — przez Supabase)</span>
+          <div class="inline-add-form" style="padding:6px; margin-bottom:0;">
+            <input type="url" id="rec-source-url" placeholder="https://www.kwestiasmaku.com/przepis/..." />
+            <button type="button" class="btn btn-sm btn-primary" id="btn-ai-read-url">🌐 Odczytaj z linku</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <span>📷 Zrzuty ekranu / zdjęcia przepisu (możesz dodać kilka naraz lub wkleić Ctrl+V)</span>
           <label class="btn btn-sm btn-secondary file-btn">
-            📷 Dodaj zrzut ekranu lub zdjęcie
-            <input type="file" id="rec-image-input" accept="image/*" hidden />
+            📷 Dodaj zrzuty ekranu (1–5 zdjęć)
+            <input type="file" id="rec-image-input" accept="image/*" multiple hidden />
           </label>
         </div>
-        <div id="rec-image-preview-wrap" class="image-preview-wrap hidden">
-          <img id="rec-image-preview" alt="Podgląd przepisu" />
-          <div style="display:flex; flex-direction:column; gap:6px; flex:1;">
-            <button type="button" class="btn btn-sm btn-primary" id="btn-ai-read-screenshot">✨ Odczytaj przepis ze zrzutu (AI)</button>
-            <button type="button" class="btn btn-sm btn-danger" id="btn-remove-rec-image">Usuń zdjęcie</button>
+        <div id="rec-image-preview-wrap" class="image-preview-wrap multi-preview-wrap hidden">
+          <div id="rec-images-strip" class="rec-images-strip"></div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm btn-primary" id="btn-ai-read-screenshot">✨ Odczytaj przepis ze zdjęć (AI)</button>
+            <button type="button" class="btn btn-sm btn-danger" id="btn-remove-rec-image">Usuń wszystkie</button>
           </div>
         </div>
 
         <details class="importer-box">
-          <summary>📋 Wklej składniki ze strony (szybki import)</summary>
-          <p class="field-hint">Wklej po jednym składniku w linii, np. „300 g mąki pszennej”, „3 szt. jajka”, „sól”. Brakujące produkty utworzą się automatycznie.</p>
-          <textarea id="rec-import-text" rows="4" placeholder="300 g mąka pszenna&#10;3 szt. jajka&#10;50 g masło&#10;sól"></textarea>
+          <summary>📋 Wklej składniki ze strony (szybki import z przeliczaniem łyżek/szklanek na g/ml)</summary>
+          <p class="field-hint">Wklej po jednym składniku w linii, np. „300 g mąki pszennej”, „2 łyżki oliwy”, „1 łyżeczka soli”. Miary objętościowe przeliczymy automatycznie na g/ml.</p>
+          <textarea id="rec-import-text" rows="4" placeholder="300 g mąka pszenna&#10;3 szt. jajka&#10;2 łyżki oliwy&#10;1 łyżeczka soli"></textarea>
           <button type="button" class="btn btn-sm btn-primary" id="btn-parse-ingredients">✨ Rozpoznaj i dodaj składniki</button>
         </details>
+
+        <div class="ai-modify-box" id="rec-ai-modify-box">
+          <div class="ai-modify-header">
+            <strong>✨ Dostosuj ten przepis (Analityk AI)</strong>
+            <span class="muted" style="font-size:0.78rem">Kliknij podpowiedź albo wpisz zmianę — AI przeliczy gramy i węglowodany</span>
+          </div>
+          <div class="filter-chips rec-modify-chips">
+            <button type="button" class="chip" data-rec-mod="Przerób ten przepis na wersję Keto (niskowęglowodanową, poniżej 10g węglowodanów netto na porcję), zamieniając składniki wysokowęglowodanowe na keto">🥑 Przerób na Keto</button>
+            <button type="button" class="chip" data-rec-mod="Zamień brakujące składniki na produkty, które aktualnie mam w spiżarni">🔄 Zamień braki na to co mam</button>
+            <button type="button" class="chip" data-rec-mod="Zaproponuj prosty dodatek węglowodanowy dla dzieci obok tego dania (wpisz w kidsSideNote)">👶 Dodatek dla dzieci</button>
+            <button type="button" class="chip" data-rec-mod="Uprość i przyspiesz przygotowanie tego przepisu (do 20-25 min) zachowując smak">⚡ Uprość / przyspiesz</button>
+            <button type="button" class="chip" data-rec-mod="Obniż ilość węglowodanów i zwiększ ilość białka w porcji">⚖️ Mniej węgli / więcej białka</button>
+          </div>
+          <div class="inline-add-form" style="padding:5px; margin-bottom:0; margin-top:6px;">
+            <input type="text" id="rec-ai-modify-input" placeholder="Lub wpisz własną zmianę (np. bez cebuli, zamień śmietanę na jogurt)..." />
+            <button type="button" class="btn btn-sm btn-primary" id="btn-rec-ai-modify">✨ Zastosuj</button>
+          </div>
+        </div>
 
         <div class="ingredients-editor">
           <div class="ingredients-header">
@@ -539,17 +621,50 @@
         </div>
         <hr class="divider" />
         <div class="family-settings-box">
-          <h4>✨ Odczyt przepisów ze zrzutu (AI — Gemini)</h4>
+          <h4>✨ AI — Gemini (klucz i wybór modelu)</h4>
           <p class="field-hint">
             Wklej darmowy klucz z
-            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" style="color:var(--primary)">Google AI Studio</a>,
-            aby AI samo odczytywało składniki (przeliczając szklanki na g/ml) ze zrzutów ekranu. Klucz zapisuje się tylko w Twojej przeglądarce.
+            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" style="color:var(--primary)">Google AI Studio</a>.
+            Przy przeciążeniu (`503`) aplikacja automatycznie przełączy się na zapasowy model.
           </p>
           <form id="form-gemini-key" class="inline-add-form" style="padding:6px; margin-bottom:0; margin-top:6px;">
             <input type="password" id="input-gemini-key" placeholder="AIza..." autocomplete="off" />
             <button type="submit" class="btn btn-sm btn-primary">Zapisz</button>
           </form>
+          <label class="field" style="margin-top:8px;">
+            <span>Preferowany model AI</span>
+            <select id="select-gemini-model">
+              <option value="auto">Auto (Gemini 2.5 Flash → Flash Lite → 2.0 Flash)</option>
+              <option value="gemini-2.5-flash">Gemini 2.5 Flash (najdokładniejszy)</option>
+              <option value="gemini-2.5-flash-lite">Gemini 2.5 Flash Lite (szybszy, rzadziej przeciążony)</option>
+              <option value="gemini-2.0-flash">Gemini 2.0 Flash (stabilny zapasowy)</option>
+            </select>
+          </label>
           <p id="gemini-key-status" class="field-hint" style="margin-top:4px;"></p>
+        </div>
+        <hr class="divider" />
+        <div class="family-settings-box">
+          <h4>📂 Kategorie Spiżarni (wliczanie do przepisów i AI)</h4>
+          <p class="field-hint">Zaznacz, które kategorie są jedzeniem (wchodzą do przepisów i Analityka AI), a które nie (np. Apteczka, Chemia). Możesz dodać własne.</p>
+          <div id="settings-categories-list" class="settings-cats-list"></div>
+          <form id="form-add-category" class="member-add-form" style="margin-top:8px;">
+            <input type="text" id="new-cat-icon" placeholder="📦" maxlength="4" style="width:52px; text-align:center;" title="Ikona emoji" />
+            <input type="text" id="new-cat-name" placeholder="Nazwa kategorii (np. Suplementy)..." required />
+            <label class="tag-check" title="Czy produkty z tej kategorii wliczają się do przepisów i Analityka AI">
+              <input type="checkbox" id="new-cat-recipes" checked /> 🍳 Do przepisów
+            </label>
+            <button type="submit" class="btn btn-sm btn-primary">+ Dodaj</button>
+          </form>
+        </div>
+        <hr class="divider" />
+        <div class="family-settings-box">
+          <h4>🧂 Baza kuchenna (zakładam, że mam)</h4>
+          <p class="field-hint">Składniki, które nie blokują przepisów ani propozycji AI, jeśli nie ma ich na stanie (dopóki ręcznie nie oznaczysz ich jako 🔴 Brak).</p>
+          <div id="pantry-staples-list" class="family-list"></div>
+          <form id="form-add-staple" class="inline-add-form" style="padding:6px; margin-bottom:0; margin-top:6px;">
+            <input type="text" id="new-staple-name" placeholder="Dodaj produkt bazowy (np. Pieprz, Oliwa)..." required />
+            <button type="submit" class="btn btn-sm btn-primary">+ Dodaj</button>
+          </form>
         </div>
         <hr class="divider" />
         <p class="muted">Dane są obecnie zapisywane lokalnie w tej przeglądarce. Możesz zrobić kopię zapasową lub przywrócić dane przykładowe.</p>
@@ -681,19 +796,7 @@
         <div class="field-row">
           <label class="field">
             <span>Kategoria (dział)</span>
-            <select id="shop-edit-cat">
-              <option value="Warzywa">🥦 Warzywa</option>
-              <option value="Owoce">🍎 Owoce</option>
-              <option value="Nabiał">🥛 Nabiał</option>
-              <option value="Mięso i ryby">🥩 Mięso i ryby</option>
-              <option value="Sypkie">🌾 Sypkie</option>
-              <option value="Przetwory">🥫 Przetwory</option>
-              <option value="Przyprawy">🧂 Przyprawy</option>
-              <option value="Napoje">🥤 Napoje</option>
-              <option value="Słodycze">🍫 Słodycze</option>
-              <option value="Chemia">🧴 Chemia</option>
-              <option value="Inne">🛍️ Inne</option>
-            </select>
+            <select id="shop-edit-cat"></select>
           </label>
           <label class="field">
             <span>Lista / Sklep</span>
@@ -757,8 +860,13 @@
       </div>
       <div class="modal-body">
         <p class="field-hint" style="margin-top:0">
-          Analizuje Twoje aktualne zapasy, daty ważności, listę zakupów oraz rodzinę (wiek i Keto bez dzieci).
+          Analizuje wyłącznie kategorie kulinarne, daty ważności, otwarte opakowania, Bazę kuchenną i dietę wybranych osób.
         </p>
+
+        <label class="field" style="margin-bottom:10px;">
+          <span>👥 Dla kogo teraz analizujemy / szukamy dań?</span>
+          <select id="ai-diet-target"></select>
+        </label>
 
         <div id="ai-key-warning" class="alert-banner hidden" style="margin-bottom:10px">
           <div>
@@ -846,6 +954,75 @@
           </div>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Barcode Scanner -->
+  <div id="modal-barcode" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-barcode-title">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h3 id="modal-barcode-title">📷 Skaner kodów kreskowych</h3>
+        <button class="icon-btn modal-close" aria-label="Zamknij">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="barcode-viewport-wrap">
+          <video id="barcode-video" playsinline autoplay muted></video>
+          <div class="barcode-guide-line"></div>
+        </div>
+        <p id="barcode-status" class="field-hint" style="text-align:center; margin-top:6px;">
+          Skieruj aparat na kod kreskowy (EAN) opakowania — uzupełnimy nazwę, gramaturę i węglowodany z Open Food Facts.
+        </p>
+        <form id="form-barcode-manual" class="inline-add-form" style="padding:6px; margin-top:6px; margin-bottom:0;">
+          <input type="text" id="barcode-manual-input" inputmode="numeric" placeholder="Lub wpisz kod EAN ręcznie (np. 5900...)..." />
+          <button type="submit" class="btn btn-sm btn-primary">🔍 Szukaj</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Quick Open Package -->
+  <div id="modal-open-package" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-open-pkg-title">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h3 id="modal-open-pkg-title">🔓 Zaczęte opakowanie</h3>
+        <button class="icon-btn modal-close" aria-label="Zamknij">✕</button>
+      </div>
+      <form id="form-open-package" class="modal-body">
+        <input type="hidden" id="open-pkg-prod-id" />
+        <p id="open-pkg-prod-name" class="strong-text"></p>
+        <p class="field-hint" style="margin-top:0">Wybierz orientacyjnie ile zostało w otwartym opakowaniu albo wpisz dokładną ilość:</p>
+        <div class="filter-chips" id="open-pkg-quick-btns" style="margin-bottom:10px;">
+          <button type="button" class="chip" data-quick-open="0.75">¾ (75%)</button>
+          <button type="button" class="chip" data-quick-open="0.5">½ (50%)</button>
+          <button type="button" class="chip" data-quick-open="0.25">¼ (25%)</button>
+          <button type="button" class="chip" data-quick-open="close">✅ Zamknij / zużyte</button>
+        </div>
+        <div class="field-row">
+          <label class="field">
+            <span>Zostało dokładnie</span>
+            <input type="number" id="open-pkg-rem" min="0" step="any" placeholder="np. 250" />
+          </label>
+          <label class="field">
+            <span>Jednostka</span>
+            <select id="open-pkg-unit">
+              <option value="g">g</option>
+              <option value="ml">ml</option>
+              <option value="szt.">szt.</option>
+            </select>
+          </label>
+        </div>
+        <label class="field">
+          <span>Data otwarcia (opcjonalnie)</span>
+          <input type="date" id="open-pkg-date" />
+        </label>
+        <div class="modal-footer">
+          <div class="spacer"></div>
+          <button type="button" class="btn btn-secondary modal-close">Anuluj</button>
+          <button type="submit" class="btn btn-primary">Zapisz stan</button>
+        </div>
+      </form>
     </div>
   </div>
 

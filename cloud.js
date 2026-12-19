@@ -85,6 +85,26 @@
     return uploadImage(`shop_${itemId}`, dataUrl);
   }
 
+  async function uploadProductImage(productId, dataUrl) {
+    return uploadImage(`prod_${productId}`, dataUrl);
+  }
+
+  async function fetchRecipeFromUrl(url) {
+    const resp = await fetch(`${SUPABASE_URL}/functions/v1/fetch-recipe-url`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        apikey: SUPABASE_KEY
+      },
+      body: JSON.stringify({ url })
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || data.error) {
+      throw new Error(data.error || `Nie udało się pobrać strony (${resp.status})`);
+    }
+    return data;
+  }
+
   async function deleteRecipeImage(imagePath) {
     const sb = getClient();
     if (!sb || !currentUser || !imagePath) return;
@@ -129,7 +149,10 @@
     const shopPaths = Array.isArray(stateObj.shoppingList)
       ? stateObj.shoppingList.map((i) => i.imagePath).filter((p) => p && !signedUrlCache.has(p))
       : [];
-    const paths = [...new Set([...recipePaths, ...shopPaths])];
+    const prodPaths = Array.isArray(stateObj.products)
+      ? stateObj.products.map((p) => p.imagePath).filter((p) => p && !signedUrlCache.has(p))
+      : [];
+    const paths = [...new Set([...recipePaths, ...shopPaths, ...prodPaths])];
     if (paths.length === 0) return;
     await Promise.all(paths.map((p) => getSignedImageUrl(p)));
     callbacks.onImagesResolved();
@@ -162,10 +185,28 @@
         }
       }
     }
+    if (Array.isArray(stateObj.products)) {
+      for (const prod of stateObj.products) {
+        if (prod.imageDataUrl && prod.imageDataUrl.startsWith("data:image/") && !prod.imagePath) {
+          const uploaded = await uploadProductImage(prod.id, prod.imageDataUrl);
+          if (uploaded?.path) {
+            prod.imagePath = uploaded.path;
+            prod.imageDataUrl = "";
+            changed = true;
+          }
+        }
+      }
+    }
     return changed;
   }
 
   function buildCloudPayload(stateObj, syncId) {
+    const cleanProducts = (stateObj.products || []).map((p) => {
+      if (p.imagePath) {
+        return { ...p, imageDataUrl: "" };
+      }
+      return p;
+    });
     const cleanRecipes = (stateObj.recipes || []).map((r) => {
       if (r.imagePath) {
         return { ...r, imageDataUrl: "" };
@@ -179,13 +220,17 @@
       return i;
     });
     return {
-      products: stateObj.products || [],
+      products: cleanProducts,
       recipes: cleanRecipes,
       shoppingList: cleanShopping,
       shoppingLists: stateObj.shoppingLists || [],
       familyMembers: stateObj.familyMembers || [],
       mealPlan: stateObj.mealPlan || [],
       categoryMemory: stateObj.categoryMemory || {},
+      customCategories: stateObj.customCategories || [],
+      categoryRecipeFlags: stateObj.categoryRecipeFlags || {},
+      customRecipeCategories: stateObj.customRecipeCategories || [],
+      pantryStaples: Array.isArray(stateObj.pantryStaples) ? stateObj.pantryStaples : null,
       _syncId: syncId
     };
   }
@@ -398,6 +443,8 @@
     pullOrInitCloudState,
     uploadRecipeImage,
     uploadShopImage,
+    uploadProductImage,
+    fetchRecipeFromUrl,
     deleteRecipeImage,
     getCachedImageUrl,
     getUser: () => currentUser,
