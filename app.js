@@ -1210,10 +1210,6 @@
                       <span class="muted">(${cnt})</span>
                       ${locPill}
                     </div>
-                    <div class="reorder-arrows">
-                      <button type="button" class="btn btn-sm btn-secondary" data-move="up" data-idx="${idx}" ${idx === 0 ? "disabled" : ""} title="Wyżej">▲</button>
-                      <button type="button" class="btn btn-sm btn-secondary" data-move="down" data-idx="${idx}" ${idx === shelves.length - 1 ? "disabled" : ""} title="Niżej">▼</button>
-                    </div>
                   </div>
                 `;
               })
@@ -1235,10 +1231,6 @@
                     <span class="drag-grip" title="Przeciągnij, aby zmienić kolejność">⠿</span>
                     <strong>${escapeHtml(cat.icon)} ${escapeHtml(cat.key)}</strong>
                     <span class="muted">(${cnt})</span>
-                  </div>
-                  <div class="reorder-arrows">
-                    <button type="button" class="btn btn-sm btn-secondary" data-move="up" data-idx="${idx}" ${idx === 0 ? "disabled" : ""} title="Wyżej">▲</button>
-                    <button type="button" class="btn btn-sm btn-secondary" data-move="down" data-idx="${idx}" ${idx === orderedCats.length - 1 ? "disabled" : ""} title="Niżej">▼</button>
                   </div>
                 </div>
               `;
@@ -2191,10 +2183,6 @@
                     <span class="drag-grip" title="Przeciągnij, aby ustawić kolejność działów w sklepie">⠿</span>
                     <strong>${escapeHtml(cat.icon)} ${escapeHtml(cat.key)}</strong>
                     ${cnt > 0 ? `<span class="alert-pill ok">${cnt} do kupienia</span>` : `<span class="muted">(0)</span>`}
-                  </div>
-                  <div class="reorder-arrows">
-                    <button type="button" class="btn btn-sm btn-secondary" data-move="up" data-idx="${idx}" ${idx === 0 ? "disabled" : ""} title="Wyżej">▲</button>
-                    <button type="button" class="btn btn-sm btn-secondary" data-move="down" data-idx="${idx}" ${idx === orderedCats.length - 1 ? "disabled" : ""} title="Niżej">▼</button>
                   </div>
                 </div>
               `;
