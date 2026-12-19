@@ -1491,7 +1491,10 @@
             .join("");
 
           return `
-            <button type="button" class="shelf-tile ${isOpen ? "is-open" : ""}" data-action="select-shelf-tile" data-shelf-id="${escapeHtml(dr.id)}">
+            <button type="button" class="shelf-tile ${isOpen ? "is-open" : ""}" data-action="select-shelf-tile" data-shelf-id="${escapeHtml(dr.id)}" ${
+              dr.isCustom ? `data-drag-item="1" data-drag-scope="pantry-shelves" data-drag-key="${escapeHtml(dr.id)}"` : ""
+            }>
+              ${dr.isCustom ? `<span class="direct-drag-grip" title="Chwyć i przeciągnij, aby zmienić kolejność półki">⠿</span>` : ""}
               <div class="shelf-tile-handle"></div>
               <div class="shelf-tile-top">
                 <span class="shelf-tile-icon">${escapeHtml(dr.icon)}</span>
@@ -1567,10 +1570,11 @@
       const nonFoodBadge =
         cat.includeInRecipes === false ? `<span class="alert-pill nonfood">poza przepisami</span>` : "";
       return `
-        <div class="pantry-group drawer-section collapsible-section ${collapsed ? "is-collapsed" : ""}" data-collapse-key="${escapeHtml(secKey)}">
+        <div class="pantry-group drawer-section collapsible-section ${collapsed ? "is-collapsed" : ""}" data-collapse-key="${escapeHtml(secKey)}" data-drag-item="1" data-drag-scope="pantry-cats" data-drag-key="${escapeHtml(cat.key)}">
           <div class="drawer-handle-bar"></div>
           <div class="drawer-header" data-action="toggle-collapse" data-collapse-key="${escapeHtml(secKey)}">
             <span class="collapsible-title-left"><span class="collapse-chevron">▾</span> ${escapeHtml(cat.icon)} ${escapeHtml(cat.key)} (${items.length}) ${nonFoodBadge}</span>
+            <span class="direct-drag-grip" title="Chwyć i przeciągnij, aby zmienić kolejność">⠿</span>
           </div>
           <div class="collapsible-body ${pantryCompactView ? "compact-pantry-list" : "cards-grid"}">
             ${items.map(pantryCompactView ? renderCompactProductRow : renderProductCard).join("")}
@@ -2336,9 +2340,10 @@
       const secKey = `shop:${cat.key}`;
       const collapsed = isSectionCollapsed(secKey);
       return `
-        <div class="shop-group collapsible-section ${collapsed ? "is-collapsed" : ""}" data-collapse-key="${escapeHtml(secKey)}">
+        <div class="shop-group collapsible-section ${collapsed ? "is-collapsed" : ""}" data-collapse-key="${escapeHtml(secKey)}" data-drag-item="1" data-drag-scope="shopping-cats" data-drag-key="${escapeHtml(cat.key)}">
           <div class="collapsible-header shop-group-title" data-action="toggle-collapse" data-collapse-key="${escapeHtml(secKey)}">
             <span class="collapsible-title-left"><span class="collapse-chevron">▾</span> ${escapeHtml(cat.icon)} ${escapeHtml(cat.key)} (${items.length})</span>
+            <span class="direct-drag-grip" title="Chwyć i przeciągnij, aby ustawić kolejność działów w sklepie">⠿</span>
           </div>
           <div class="collapsible-body">
             ${items.map(renderShopItem).join("")}
@@ -3177,6 +3182,7 @@
 
   // Pantry card actions
   document.getElementById("pantry-list").addEventListener("click", (e) => {
+    if (e.target.closest(".direct-drag-grip")) return;
     const shelfTile = e.target.closest("[data-action='select-shelf-tile']");
     if (shelfTile) {
       const id = shelfTile.dataset.shelfId;
@@ -4685,7 +4691,7 @@ Zwróć WYŁĄCZNIE poprawny JSON:
 
   // Collapsible toggle on Shopping List + Collapse/Expand All buttons
   document.getElementById("shopping-list")?.addEventListener("click", (e) => {
-    if (e.target.id === "btn-restock-all-checked") return;
+    if (e.target.id === "btn-restock-all-checked" || e.target.closest(".direct-drag-grip")) return;
     const collapseHdr = e.target.closest("[data-action='toggle-collapse']");
     if (collapseHdr && collapseHdr.dataset.collapseKey) {
       toggleSectionCollapsed(collapseHdr.dataset.collapseKey);
@@ -6530,72 +6536,94 @@ ${customQuestion}`;
     }
   }
 
+  function applyDirectReorderByKey(scope, fromKey, toKey) {
+    if (!fromKey || !toKey || fromKey === toKey) return;
+    if (scope === "pantry-shelves") {
+      const fromIdx = state.shelves.findIndex((s) => s.id === fromKey);
+      const toIdx = state.shelves.findIndex((s) => s.id === toKey);
+      if (fromIdx === -1 || toIdx === -1) return;
+      state.shelves = moveItemInArray(state.shelves, fromIdx, toIdx);
+      saveState();
+      populateShelfSelect();
+      renderPantry();
+      showToast("Zmieniono kolejność półek");
+    } else if (scope === "pantry-cats") {
+      const keys = getOrderedPantryCategories().map((c) => c.key);
+      const fromIdx = keys.indexOf(fromKey);
+      const toIdx = keys.indexOf(toKey);
+      if (fromIdx === -1 || toIdx === -1) return;
+      state.pantryCategoryOrder = moveItemInArray(keys, fromIdx, toIdx);
+      saveState();
+      renderPantry();
+      showToast("Zmieniono kolejność kategorii");
+    } else if (scope === "shopping-cats") {
+      const keys = getOrderedShoppingCategories(activeShoppingListId).map((c) => c.key);
+      const fromIdx = keys.indexOf(fromKey);
+      const toIdx = keys.indexOf(toKey);
+      if (fromIdx === -1 || toIdx === -1) return;
+      if (!state.shoppingCategoryOrders || typeof state.shoppingCategoryOrders !== "object") {
+        state.shoppingCategoryOrders = {};
+      }
+      state.shoppingCategoryOrders[activeShoppingListId] = moveItemInArray(keys, fromIdx, toIdx);
+      saveState();
+      renderShopping();
+      showToast("Zmieniono kolejność działów dla tej listy");
+    }
+  }
+
   function attachReorderInteractions(containerId) {
     const container = document.getElementById(containerId);
     if (!container) return;
 
-    // 1. Click ▲ / ▼ buttons
-    container.addEventListener("click", (e) => {
-      const moveBtn = e.target.closest("[data-move]");
-      if (!moveBtn) return;
-      const list = moveBtn.closest(".reorder-list");
-      if (!list) return;
-      const scope = list.dataset.reorderScope;
-      const idx = Number(moveBtn.dataset.idx);
-      const delta = moveBtn.dataset.move === "up" ? -1 : 1;
-      applyReorderMove(scope, idx, idx + delta);
-    });
-
-    // 2. Smooth Pointer Events drag-and-drop (works on both touchscreens and mouse!)
+    // Smooth direct Pointer Events drag-and-drop on ⠿ handle (works in 1D lists and 2D shelf grid, touch + mouse)
     let dragState = null;
 
     container.addEventListener("pointerdown", (e) => {
-      const grip = e.target.closest(".drag-grip");
+      const grip = e.target.closest(".direct-drag-grip");
       if (!grip) return;
-      const row = grip.closest(".reorder-row");
-      const list = row?.closest(".reorder-list");
-      if (!row || !list) return;
+      const itemEl = grip.closest("[data-drag-item]");
+      if (!itemEl) return;
       e.preventDefault();
+      e.stopPropagation();
       try {
         grip.setPointerCapture(e.pointerId);
       } catch {}
-      row.classList.add("is-dragging");
+      itemEl.classList.add("is-dragging");
       dragState = {
-        scope: list.dataset.reorderScope,
-        fromIdx: Number(row.dataset.reorderIdx),
-        overIdx: Number(row.dataset.reorderIdx),
-        list
+        scope: itemEl.dataset.dragScope,
+        fromKey: itemEl.dataset.dragKey,
+        overKey: itemEl.dataset.dragKey
       };
     });
 
     container.addEventListener("pointermove", (e) => {
       if (!dragState) return;
       e.preventDefault();
-      const rows = Array.from(dragState.list.querySelectorAll(".reorder-row"));
-      rows.forEach((r) => r.classList.remove("drop-target"));
-      let targetIdx = dragState.fromIdx;
-      for (const r of rows) {
-        const rect = r.getBoundingClientRect();
-        if (e.clientY >= rect.top && e.clientY <= rect.bottom) {
-          targetIdx = Number(r.dataset.reorderIdx);
-          if (targetIdx !== dragState.fromIdx) {
-            r.classList.add("drop-target");
+      const items = Array.from(container.querySelectorAll(`[data-drag-item][data-drag-scope="${dragState.scope}"]`));
+      items.forEach((el) => el.classList.remove("drop-target"));
+      let targetKey = dragState.fromKey;
+      for (const el of items) {
+        const rect = el.getBoundingClientRect();
+        if (e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom) {
+          targetKey = el.dataset.dragKey;
+          if (targetKey !== dragState.fromKey) {
+            el.classList.add("drop-target");
           }
           break;
         }
       }
-      dragState.overIdx = targetIdx;
+      dragState.overKey = targetKey;
     });
 
     const finishDrag = () => {
       if (!dragState) return;
-      const { scope, fromIdx, overIdx, list } = dragState;
-      list.querySelectorAll(".reorder-row").forEach((r) => {
-        r.classList.remove("is-dragging", "drop-target");
+      const { scope, fromKey, overKey } = dragState;
+      container.querySelectorAll("[data-drag-item]").forEach((el) => {
+        el.classList.remove("is-dragging", "drop-target");
       });
       dragState = null;
-      if (fromIdx !== overIdx) {
-        applyReorderMove(scope, fromIdx, overIdx);
+      if (fromKey !== overKey) {
+        applyDirectReorderByKey(scope, fromKey, overKey);
       }
     };
 

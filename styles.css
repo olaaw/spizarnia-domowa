@@ -2718,3 +2718,48 @@ body {
   font-size: 1rem;
   font-weight: 700;
 }
+
+/* Direct always-available drag handle (⠿) */
+.direct-drag-grip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.05rem;
+  line-height: 1;
+  color: var(--muted);
+  padding: 4px 6px;
+  border-radius: 7px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+.direct-drag-grip:hover,
+.direct-drag-grip:active {
+  color: var(--primary);
+  background: rgba(82, 183, 136, 0.15);
+}
+.direct-drag-grip:active {
+  cursor: grabbing;
+}
+.shelf-tile .direct-drag-grip {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  padding: 3px 5px;
+  font-size: 0.95rem;
+  z-index: 2;
+}
+.shelf-tile-top {
+  padding-right: 22px;
+}
+[data-drag-item].is-dragging {
+  opacity: 0.45;
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+[data-drag-item].drop-target {
+  outline: 2px dashed var(--primary);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(82, 183, 136, 0.18);
+}

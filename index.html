@@ -71,7 +71,6 @@
               <span class="search-icon">🔍</span>
               <input type="search" id="pantry-search" placeholder="Szukaj produktu (np. mleko, mąka)..." />
             </div>
-            <button type="button" class="btn btn-secondary" id="btn-reorder-pantry" title="Zmień kolejność półek lub kategorii (przeciągnij za ⠿)">↕️ Kolejność</button>
             <button type="button" class="btn btn-secondary" id="btn-collapse-pantry" title="Zwiń lub rozwiń wszystkie sekcje">▾ Zwiń</button>
             <button type="button" class="btn btn-secondary" id="btn-toggle-pantry-view" title="Przełącz widok">📋 Lista</button>
           </div>
@@ -81,10 +80,6 @@
               <button type="button" class="seg-btn" data-gmode="shelves">🗄️ Półki i szuflady</button>
             </div>
             <button type="button" class="btn btn-sm btn-primary hidden" id="btn-add-shelf">+ Nowa półka / szuflada</button>
-          </div>
-          <div id="pantry-reorder-banner" class="reorder-banner hidden">
-            <span>↕️ <strong>Tryb układania kolejności:</strong> chwyć za kropeczki <code>⠿</code> i przeciągnij w wybrane miejsce</span>
-            <button type="button" class="btn btn-sm btn-primary" id="btn-reorder-pantry-done">✅ Gotowe</button>
           </div>
           <div class="filter-chips" id="pantry-scope-filters">
             <button class="chip active" data-scope="all">📦 Wszystko</button>
@@ -157,7 +152,6 @@
             <p class="muted">Braki z przepisów, kończące się zapasy i szybkie dopiski</p>
           </div>
           <div class="header-btn-group">
-            <button type="button" class="btn btn-secondary" id="btn-reorder-shopping" title="Ułóż kolejność działów pod trasę w tym sklepie">↕️ Kolejność</button>
             <button type="button" class="btn btn-secondary" id="btn-collapse-shopping" title="Zwiń lub rozwiń sekcje">▾ Zwiń</button>
             <button class="btn btn-secondary" id="btn-clear-checked">Usuń kupione</button>
           </div>
@@ -165,11 +159,6 @@
 
         <!-- Shopping lists (stores) bar -->
         <div id="shopping-lists-bar" class="shopping-lists-bar"></div>
-
-        <div id="shopping-reorder-banner" class="reorder-banner hidden">
-          <span>↕️ <strong>Układasz kolejność działów dla tej listy:</strong> chwyć za kropeczki <code>⠿</code> i przeciągnij w wybrane miejsce</span>
-          <button type="button" class="btn btn-sm btn-primary" id="btn-reorder-shopping-done">✅ Gotowe</button>
-        </div>
 
         <!-- Low stock suggestions banner -->
         <div id="low-stock-banner" class="alert-banner hidden"></div>
