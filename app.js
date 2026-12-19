@@ -660,6 +660,7 @@
   let locationFilter = "all";
   let pantryScopeFilter = "all"; // all | food | nonfood
   let pantryGroupMode = "categories"; // categories | shelves
+  let activeOpenShelfId = null; // currently slid-out drawer in Shelves cabinet view
   let pantryReorderMode = false;
   let shoppingReorderMode = false;
   let pantrySearch = "";
@@ -1443,69 +1444,114 @@
     if (pantryGroupMode === "shelves") {
       const shelves = state.shelves || [];
       const validShelfIds = new Set(shelves.map((s) => s.id));
-      const shelfGroupsHtml = shelves
-        .map((sh) => {
-          const items = filtered.filter((p) => p.shelfId === sh.id);
-          const secKey = `shelf:${sh.id}`;
-          const collapsed = isSectionCollapsed(secKey);
-          const locObj = LOCATIONS.find((l) => l.id === sh.location);
-          const locPill = locObj ? `<span class="drawer-meta-pill">${locObj.icon} ${locObj.label}</span>` : "";
-          const bodyContent =
-            items.length > 0
-              ? items.map(pantryCompactView ? renderCompactProductRow : renderProductCard).join("")
-              : `<div class="muted" style="font-size:0.84rem; padding:6px 4px;">Pusta półka — kliknij „+ Dodaj tu”, aby schować tu produkt.</div>`;
+      const unassigned = filtered.filter((p) => !p.shelfId || !validShelfIds.has(p.shelfId));
+
+      const allDrawers = [
+        ...shelves.map((sh) => ({
+          id: sh.id,
+          icon: sh.icon || "🗄️",
+          name: sh.name,
+          location: sh.location || "",
+          isCustom: true,
+          items: filtered.filter((p) => p.shelfId === sh.id)
+        })),
+        ...(unassigned.length > 0
+          ? [
+              {
+                id: "__unassigned__",
+                icon: "📦",
+                name: "Bez przypisanej półki",
+                location: "",
+                isCustom: false,
+                items: unassigned
+              }
+            ]
+          : [])
+      ];
+
+      if (activeOpenShelfId && !allDrawers.some((d) => d.id === activeOpenShelfId)) {
+        activeOpenShelfId = null;
+      }
+
+      const tilesHtml = allDrawers
+        .map((dr) => {
+          const isOpen = activeOpenShelfId === dr.id;
+          const locObj = LOCATIONS.find((l) => l.id === dr.location);
+          const lowCnt = dr.items.filter(isProductLow).length;
+          const expCnt = dr.items.filter((p) => Boolean(getExpiryStatus(p)?.urgent)).length;
+          const openCnt = dr.items.filter((p) => Boolean(p.isOpened)).length;
+          const previewNames = dr.items.slice(0, 3).map((p) => p.name).join(", ");
+          const dots = [
+            locObj ? `<span class="shelf-dot-pill">${locObj.icon} ${locObj.label}</span>` : "",
+            expCnt > 0 ? `<span class="shelf-dot-pill danger">⏰ ${expCnt}</span>` : "",
+            lowCnt > 0 ? `<span class="shelf-dot-pill warn">⚠️ ${lowCnt}</span>` : "",
+            openCnt > 0 ? `<span class="shelf-dot-pill opened">🔓 ${openCnt}</span>` : ""
+          ]
+            .filter(Boolean)
+            .join("");
+
           return `
-            <div class="pantry-group drawer-section collapsible-section ${collapsed ? "is-collapsed" : ""}" data-collapse-key="${escapeHtml(secKey)}">
-              <div class="drawer-handle-bar"></div>
-              <div class="drawer-header" data-action="toggle-collapse" data-collapse-key="${escapeHtml(secKey)}">
-                <span class="collapsible-title-left">
-                  <span class="collapse-chevron">▾</span>
-                  ${escapeHtml(sh.icon || "🗄️")} ${escapeHtml(sh.name)} (${items.length})
-                  ${locPill}
-                </span>
-                <div class="drawer-header-actions">
-                  <button type="button" class="btn btn-sm btn-ghost" data-action="add-prod-to-shelf" data-shelf-id="${escapeHtml(sh.id)}" title="Dodaj produkt na tę półkę">+ Dodaj tu</button>
-                  <button type="button" class="icon-btn" data-action="edit-shelf" data-shelf-id="${escapeHtml(sh.id)}" title="Edytuj nazwę półki">✏️</button>
-                </div>
+            <button type="button" class="shelf-tile ${isOpen ? "is-open" : ""}" data-action="select-shelf-tile" data-shelf-id="${escapeHtml(dr.id)}">
+              <div class="shelf-tile-handle"></div>
+              <div class="shelf-tile-top">
+                <span class="shelf-tile-icon">${escapeHtml(dr.icon)}</span>
+                <span class="shelf-tile-count">${dr.items.length}</span>
               </div>
-              <div class="collapsible-body ${pantryCompactView ? "compact-pantry-list" : "cards-grid"}">
-                ${bodyContent}
-              </div>
-            </div>
+              <div class="shelf-tile-name">${escapeHtml(dr.name)}</div>
+              <div class="shelf-tile-preview">${previewNames ? escapeHtml(previewNames) : "Pusta szuflada"}</div>
+              ${dots ? `<div class="shelf-tile-dots">${dots}</div>` : ""}
+            </button>
           `;
         })
         .join("");
 
-      const unassigned = filtered.filter((p) => !p.shelfId || !validShelfIds.has(p.shelfId));
-      const unassignedSecKey = "shelf:__unassigned__";
-      const unassignedCollapsed = isSectionCollapsed(unassignedSecKey);
-      const unassignedHtml =
-        unassigned.length > 0
-          ? `
-            <div class="pantry-group drawer-section collapsible-section ${unassignedCollapsed ? "is-collapsed" : ""}" data-collapse-key="${unassignedSecKey}">
-              <div class="drawer-handle-bar"></div>
-              <div class="drawer-header" data-action="toggle-collapse" data-collapse-key="${unassignedSecKey}">
-                <span class="collapsible-title-left">
-                  <span class="collapse-chevron">▾</span>
-                  📦 Bez przypisanej półki (${unassigned.length})
-                </span>
+      const addTileHtml = `
+        <button type="button" class="shelf-tile shelf-tile-add" data-action="open-new-shelf">
+          <span style="font-size:1.5rem; line-height:1;">＋</span>
+          <span style="font-weight:700; font-size:0.86rem;">Nowa półka / szuflada</span>
+        </button>
+      `;
+
+      let openTrayHtml = "";
+      if (activeOpenShelfId) {
+        const dr = allDrawers.find((d) => d.id === activeOpenShelfId);
+        if (dr) {
+          const locObj = LOCATIONS.find((l) => l.id === dr.location);
+          const locPill = locObj ? `<span class="drawer-meta-pill">${locObj.icon} ${locObj.label}</span>` : "";
+          const trayBody =
+            dr.items.length > 0
+              ? `<div class="${pantryCompactView ? "compact-pantry-list" : "cards-grid"}">
+                  ${dr.items.map(pantryCompactView ? renderCompactProductRow : renderProductCard).join("")}
+                </div>`
+              : `<div class="muted" style="font-size:0.88rem; padding:10px 2px;">Ta szuflada jest jeszcze pusta — kliknij „+ Dodaj tu”, aby włożyć pierwszy produkt.</div>`;
+          openTrayHtml = `
+            <div class="shelf-open-tray" id="shelf-open-tray">
+              <div class="shelf-tray-header">
+                <div class="shelf-tray-title">
+                  <span>${escapeHtml(dr.icon)}</span>
+                  <span>${escapeHtml(dr.name)}</span>
+                  <span class="muted" style="font-weight:500; font-size:0.86rem;">(${dr.items.length})</span>
+                  ${locPill}
+                </div>
+                <div class="drawer-header-actions">
+                  ${
+                    dr.isCustom
+                      ? `<button type="button" class="btn btn-sm btn-primary" data-action="add-prod-to-shelf" data-shelf-id="${escapeHtml(dr.id)}">+ Dodaj tu</button>
+                         <button type="button" class="btn btn-sm btn-secondary" data-action="edit-shelf" data-shelf-id="${escapeHtml(dr.id)}" title="Edytuj półkę">✏️</button>`
+                      : ""
+                  }
+                  <button type="button" class="icon-btn" data-action="close-shelf-tray" title="Wsuń szufladę">✕</button>
+                </div>
               </div>
-              <div class="collapsible-body ${pantryCompactView ? "compact-pantry-list" : "cards-grid"}">
-                ${unassigned.map(pantryCompactView ? renderCompactProductRow : renderProductCard).join("")}
-              </div>
+              ${trayBody}
             </div>
-          `
-          : "";
+          `;
+        }
+      } else if (allDrawers.length > 0) {
+        openTrayHtml = `<div class="muted" style="text-align:center; font-size:0.85rem; padding:4px 0;">👆 Kliknij dowolną szufladę powyżej, aby ją wysunąć i zobaczyć zawartość.</div>`;
+      }
 
-      const introHint =
-        shelves.length === 0
-          ? `<div class="alert-banner" style="margin-bottom:10px;">
-              <div><strong>🗄️ Ułóż swoje półki i szuflady!</strong><span> Kliknij „+ Nowa półka / szuflada”, nazwij je (np. „Szuflada z przyprawami”, „Regał 1 — Sypkie”) i przypisz produkty.</span></div>
-              <button type="button" class="btn btn-sm btn-primary" data-action="open-new-shelf">+ Dodaj pierwszą półkę</button>
-            </div>`
-          : "";
-
-      listEl.innerHTML = introHint + shelfGroupsHtml + unassignedHtml;
+      listEl.innerHTML = `<div class="shelf-cabinet-grid">${tilesHtml}${addTileHtml}</div>${openTrayHtml}`;
       return;
     }
 
@@ -3131,6 +3177,24 @@
 
   // Pantry card actions
   document.getElementById("pantry-list").addEventListener("click", (e) => {
+    const shelfTile = e.target.closest("[data-action='select-shelf-tile']");
+    if (shelfTile) {
+      const id = shelfTile.dataset.shelfId;
+      activeOpenShelfId = activeOpenShelfId === id ? null : id;
+      renderPantry();
+      if (activeOpenShelfId) {
+        setTimeout(() => {
+          document.getElementById("shelf-open-tray")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }, 40);
+      }
+      return;
+    }
+    const closeTrayBtn = e.target.closest("[data-action='close-shelf-tray']");
+    if (closeTrayBtn) {
+      activeOpenShelfId = null;
+      renderPantry();
+      return;
+    }
     const addToShelfBtn = e.target.closest("[data-action='add-prod-to-shelf']");
     if (addToShelfBtn) {
       e.stopPropagation();
