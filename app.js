@@ -512,7 +512,10 @@
       customCategories: [],
       categoryRecipeFlags: { Apteczka: false, Chemia: false },
       customRecipeCategories: [],
-      pantryStaples: [...DEFAULT_PANTRY_STAPLES]
+      pantryStaples: [...DEFAULT_PANTRY_STAPLES],
+      shelves: [],
+      pantryCategoryOrder: [],
+      shoppingCategoryOrders: {}
     };
   }
 
@@ -528,7 +531,10 @@
       customCategories: [],
       categoryRecipeFlags: { Apteczka: false, Chemia: false },
       customRecipeCategories: [],
-      pantryStaples: [...DEFAULT_PANTRY_STAPLES]
+      pantryStaples: [...DEFAULT_PANTRY_STAPLES],
+      shelves: [],
+      pantryCategoryOrder: [],
+      shoppingCategoryOrders: {}
     };
   }
 
@@ -549,6 +555,9 @@
     }
     if (!Array.isArray(s.customRecipeCategories)) s.customRecipeCategories = [];
     if (!Array.isArray(s.pantryStaples)) s.pantryStaples = [...DEFAULT_PANTRY_STAPLES];
+    if (!Array.isArray(s.shelves)) s.shelves = [];
+    if (!Array.isArray(s.pantryCategoryOrder)) s.pantryCategoryOrder = [];
+    if (!s.shoppingCategoryOrders || typeof s.shoppingCategoryOrders !== "object") s.shoppingCategoryOrders = {};
 
     if (!Array.isArray(s.shoppingLists) || s.shoppingLists.length === 0) {
       s.shoppingLists = [{ ...DEFAULT_SHOPPING_LIST }];
@@ -650,6 +659,9 @@
   let activeTab = "pantry";
   let locationFilter = "all";
   let pantryScopeFilter = "all"; // all | food | nonfood
+  let pantryGroupMode = "categories"; // categories | shelves
+  let pantryReorderMode = false;
+  let shoppingReorderMode = false;
   let pantrySearch = "";
   let recipeSearch = "";
   let recipeFilter = "all";
@@ -688,7 +700,62 @@
     return prod.imageDataUrl || "";
   }
 
+  function getOrderedCategoriesByKeys(orderKeys) {
+    const all = getAllCategories();
+    if (!Array.isArray(orderKeys) || orderKeys.length === 0) return all;
+    const byKey = new Map(all.map((c) => [c.key, c]));
+    const ordered = [];
+    const used = new Set();
+    orderKeys.forEach((k) => {
+      if (byKey.has(k) && !used.has(k)) {
+        ordered.push(byKey.get(k));
+        used.add(k);
+      }
+    });
+    all.forEach((c) => {
+      if (!used.has(c.key)) ordered.push(c);
+    });
+    return ordered;
+  }
+
+  function getOrderedPantryCategories() {
+    return getOrderedCategoriesByKeys(state?.pantryCategoryOrder);
+  }
+
+  function getOrderedShoppingCategories(listId = activeShoppingListId) {
+    const orders = state?.shoppingCategoryOrders || {};
+    const listOrder = orders[listId] || orders[DEFAULT_SHOPPING_LIST.id] || state?.pantryCategoryOrder || [];
+    return getOrderedCategoriesByKeys(listOrder);
+  }
+
+  function moveItemInArray(arr, fromIdx, toIdx) {
+    if (fromIdx < 0 || toIdx < 0 || fromIdx >= arr.length || toIdx >= arr.length || fromIdx === toIdx) return arr;
+    const copy = [...arr];
+    const [moved] = copy.splice(fromIdx, 1);
+    copy.splice(toIdx, 0, moved);
+    return copy;
+  }
+
+  function populateShelfSelect() {
+    const sel = document.getElementById("prod-shelf");
+    if (!sel) return;
+    const prev = sel.value;
+    const shelves = Array.isArray(state?.shelves) ? state.shelves : [];
+    sel.innerHTML = [
+      `<option value="">— Bez przypisanej półki —</option>`,
+      ...shelves.map((s) => {
+        const locObj = LOCATIONS.find((l) => l.id === s.location);
+        const locStr = locObj ? ` (${locObj.label})` : "";
+        return `<option value="${escapeHtml(s.id)}">${escapeHtml(s.icon || "🗄️")} ${escapeHtml(s.name)}${locStr}</option>`;
+      })
+    ].join("");
+    if (prev && shelves.some((s) => s.id === prev)) {
+      sel.value = prev;
+    }
+  }
+
   function populateCategorySelects() {
+    populateShelfSelect();
     const cats = getAllCategories();
     const html = cats
       .map((c) => {
@@ -1114,6 +1181,74 @@
     }
 
     const listEl = document.getElementById("pantry-list");
+    const addShelfBtn = document.getElementById("btn-add-shelf");
+    if (addShelfBtn) addShelfBtn.classList.toggle("hidden", pantryGroupMode !== "shelves");
+    const reorderBanner = document.getElementById("pantry-reorder-banner");
+    if (reorderBanner) reorderBanner.classList.toggle("hidden", !pantryReorderMode);
+    const reorderBtn = document.getElementById("btn-reorder-pantry");
+    if (reorderBtn) reorderBtn.textContent = pantryReorderMode ? "✅ Gotowe" : "↕️ Kolejność";
+
+    if (pantryReorderMode) {
+      if (pantryGroupMode === "shelves") {
+        const shelves = state.shelves || [];
+        if (shelves.length === 0) {
+          listEl.innerHTML = `<div class="empty-state">Dodaj najpierw półki lub szuflady przyciskiem „+ Nowa półka / szuflada”, aby ustawić ich kolejność.</div>`;
+          return;
+        }
+        listEl.innerHTML = `
+          <div class="reorder-list" data-reorder-scope="pantry-shelves">
+            ${shelves
+              .map((sh, idx) => {
+                const cnt = state.products.filter((p) => p.shelfId === sh.id).length;
+                const locObj = LOCATIONS.find((l) => l.id === sh.location);
+                const locPill = locObj ? `<span class="drawer-meta-pill">${locObj.icon} ${locObj.label}</span>` : "";
+                return `
+                  <div class="reorder-row" data-reorder-id="${escapeHtml(sh.id)}" data-reorder-idx="${idx}">
+                    <div class="reorder-row-left">
+                      <span class="drag-grip" title="Przeciągnij, aby zmienić kolejność">⠿</span>
+                      <strong>${escapeHtml(sh.icon || "🗄️")} ${escapeHtml(sh.name)}</strong>
+                      <span class="muted">(${cnt})</span>
+                      ${locPill}
+                    </div>
+                    <div class="reorder-arrows">
+                      <button type="button" class="btn btn-sm btn-secondary" data-move="up" data-idx="${idx}" ${idx === 0 ? "disabled" : ""} title="Wyżej">▲</button>
+                      <button type="button" class="btn btn-sm btn-secondary" data-move="down" data-idx="${idx}" ${idx === shelves.length - 1 ? "disabled" : ""} title="Niżej">▼</button>
+                    </div>
+                  </div>
+                `;
+              })
+              .join("")}
+          </div>
+        `;
+        return;
+      }
+
+      const orderedCats = getOrderedPantryCategories();
+      listEl.innerHTML = `
+        <div class="reorder-list" data-reorder-scope="pantry-cats">
+          ${orderedCats
+            .map((cat, idx) => {
+              const cnt = state.products.filter((p) => p.category === cat.key).length;
+              return `
+                <div class="reorder-row" data-reorder-id="${escapeHtml(cat.key)}" data-reorder-idx="${idx}">
+                  <div class="reorder-row-left">
+                    <span class="drag-grip" title="Przeciągnij, aby zmienić kolejność">⠿</span>
+                    <strong>${escapeHtml(cat.icon)} ${escapeHtml(cat.key)}</strong>
+                    <span class="muted">(${cnt})</span>
+                  </div>
+                  <div class="reorder-arrows">
+                    <button type="button" class="btn btn-sm btn-secondary" data-move="up" data-idx="${idx}" ${idx === 0 ? "disabled" : ""} title="Wyżej">▲</button>
+                    <button type="button" class="btn btn-sm btn-secondary" data-move="down" data-idx="${idx}" ${idx === orderedCats.length - 1 ? "disabled" : ""} title="Niżej">▼</button>
+                  </div>
+                </div>
+              `;
+            })
+            .join("")}
+        </div>
+      `;
+      return;
+    }
+
     const q = pantrySearch.trim().toLowerCase();
 
     const filtered = state.products.filter((p) => {
@@ -1313,7 +1448,76 @@
       `;
     };
 
-    const allCats = getAllCategories();
+    if (pantryGroupMode === "shelves") {
+      const shelves = state.shelves || [];
+      const validShelfIds = new Set(shelves.map((s) => s.id));
+      const shelfGroupsHtml = shelves
+        .map((sh) => {
+          const items = filtered.filter((p) => p.shelfId === sh.id);
+          const secKey = `shelf:${sh.id}`;
+          const collapsed = isSectionCollapsed(secKey);
+          const locObj = LOCATIONS.find((l) => l.id === sh.location);
+          const locPill = locObj ? `<span class="drawer-meta-pill">${locObj.icon} ${locObj.label}</span>` : "";
+          const bodyContent =
+            items.length > 0
+              ? items.map(pantryCompactView ? renderCompactProductRow : renderProductCard).join("")
+              : `<div class="muted" style="font-size:0.84rem; padding:6px 4px;">Pusta półka — kliknij „+ Dodaj tu”, aby schować tu produkt.</div>`;
+          return `
+            <div class="pantry-group drawer-section collapsible-section ${collapsed ? "is-collapsed" : ""}" data-collapse-key="${escapeHtml(secKey)}">
+              <div class="drawer-handle-bar"></div>
+              <div class="drawer-header" data-action="toggle-collapse" data-collapse-key="${escapeHtml(secKey)}">
+                <span class="collapsible-title-left">
+                  <span class="collapse-chevron">▾</span>
+                  ${escapeHtml(sh.icon || "🗄️")} ${escapeHtml(sh.name)} (${items.length})
+                  ${locPill}
+                </span>
+                <div class="drawer-header-actions">
+                  <button type="button" class="btn btn-sm btn-ghost" data-action="add-prod-to-shelf" data-shelf-id="${escapeHtml(sh.id)}" title="Dodaj produkt na tę półkę">+ Dodaj tu</button>
+                  <button type="button" class="icon-btn" data-action="edit-shelf" data-shelf-id="${escapeHtml(sh.id)}" title="Edytuj nazwę półki">✏️</button>
+                </div>
+              </div>
+              <div class="collapsible-body ${pantryCompactView ? "compact-pantry-list" : "cards-grid"}">
+                ${bodyContent}
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+
+      const unassigned = filtered.filter((p) => !p.shelfId || !validShelfIds.has(p.shelfId));
+      const unassignedSecKey = "shelf:__unassigned__";
+      const unassignedCollapsed = isSectionCollapsed(unassignedSecKey);
+      const unassignedHtml =
+        unassigned.length > 0
+          ? `
+            <div class="pantry-group drawer-section collapsible-section ${unassignedCollapsed ? "is-collapsed" : ""}" data-collapse-key="${unassignedSecKey}">
+              <div class="drawer-handle-bar"></div>
+              <div class="drawer-header" data-action="toggle-collapse" data-collapse-key="${unassignedSecKey}">
+                <span class="collapsible-title-left">
+                  <span class="collapse-chevron">▾</span>
+                  📦 Bez przypisanej półki (${unassigned.length})
+                </span>
+              </div>
+              <div class="collapsible-body ${pantryCompactView ? "compact-pantry-list" : "cards-grid"}">
+                ${unassigned.map(pantryCompactView ? renderCompactProductRow : renderProductCard).join("")}
+              </div>
+            </div>
+          `
+          : "";
+
+      const introHint =
+        shelves.length === 0
+          ? `<div class="alert-banner" style="margin-bottom:10px;">
+              <div><strong>🗄️ Ułóż swoje półki i szuflady!</strong><span> Kliknij „+ Nowa półka / szuflada”, nazwij je (np. „Szuflada z przyprawami”, „Regał 1 — Sypkie”) i przypisz produkty.</span></div>
+              <button type="button" class="btn btn-sm btn-primary" data-action="open-new-shelf">+ Dodaj pierwszą półkę</button>
+            </div>`
+          : "";
+
+      listEl.innerHTML = introHint + shelfGroupsHtml + unassignedHtml;
+      return;
+    }
+
+    const allCats = getOrderedPantryCategories();
     const knownKeys = new Set(allCats.map((c) => c.key));
     const groupsHtml = allCats.map((cat) => {
       const items = filtered.filter((p) =>
@@ -1325,8 +1529,9 @@
       const nonFoodBadge =
         cat.includeInRecipes === false ? `<span class="alert-pill nonfood">poza przepisami</span>` : "";
       return `
-        <div class="pantry-group collapsible-section ${collapsed ? "is-collapsed" : ""}" data-collapse-key="${escapeHtml(secKey)}">
-          <div class="collapsible-header shop-group-title" data-action="toggle-collapse" data-collapse-key="${escapeHtml(secKey)}">
+        <div class="pantry-group drawer-section collapsible-section ${collapsed ? "is-collapsed" : ""}" data-collapse-key="${escapeHtml(secKey)}">
+          <div class="drawer-handle-bar"></div>
+          <div class="drawer-header" data-action="toggle-collapse" data-collapse-key="${escapeHtml(secKey)}">
             <span class="collapsible-title-left"><span class="collapse-chevron">▾</span> ${escapeHtml(cat.icon)} ${escapeHtml(cat.key)} (${items.length}) ${nonFoodBadge}</span>
           </div>
           <div class="collapsible-body ${pantryCompactView ? "compact-pantry-list" : "cards-grid"}">
@@ -1959,6 +2164,46 @@
 
     const bannerEl = document.getElementById("low-stock-banner");
     const listEl = document.getElementById("shopping-list");
+    const shopReorderBanner = document.getElementById("shopping-reorder-banner");
+    if (shopReorderBanner) shopReorderBanner.classList.toggle("hidden", !shoppingReorderMode);
+    const shopReorderBtn = document.getElementById("btn-reorder-shopping");
+    if (shopReorderBtn) shopReorderBtn.textContent = shoppingReorderMode ? "✅ Gotowe" : "↕️ Kolejność";
+
+    if (shoppingReorderMode) {
+      bannerEl.classList.add("hidden");
+      const orderedCats = getOrderedShoppingCategories(activeShoppingListId);
+      const visibleItemsForCnt =
+        activeShoppingListId === "all"
+          ? state.shoppingList
+          : state.shoppingList.filter((i) => (i.listId || DEFAULT_SHOPPING_LIST.id) === activeShoppingListId);
+      listEl.innerHTML = `
+        <div class="reorder-list" data-reorder-scope="shopping-cats">
+          ${orderedCats
+            .map((cat, idx) => {
+              const cnt = visibleItemsForCnt.filter((item) => {
+                if (item.checked) return false;
+                const rawCat = item.category || getProductById(item.productId)?.category || "Inne";
+                return migrateCategoryName(rawCat, item.name) === cat.key;
+              }).length;
+              return `
+                <div class="reorder-row" data-reorder-id="${escapeHtml(cat.key)}" data-reorder-idx="${idx}">
+                  <div class="reorder-row-left">
+                    <span class="drag-grip" title="Przeciągnij, aby ustawić kolejność działów w sklepie">⠿</span>
+                    <strong>${escapeHtml(cat.icon)} ${escapeHtml(cat.key)}</strong>
+                    ${cnt > 0 ? `<span class="alert-pill ok">${cnt} do kupienia</span>` : `<span class="muted">(0)</span>`}
+                  </div>
+                  <div class="reorder-arrows">
+                    <button type="button" class="btn btn-sm btn-secondary" data-move="up" data-idx="${idx}" ${idx === 0 ? "disabled" : ""} title="Wyżej">▲</button>
+                    <button type="button" class="btn btn-sm btn-secondary" data-move="down" data-idx="${idx}" ${idx === orderedCats.length - 1 ? "disabled" : ""} title="Niżej">▼</button>
+                  </div>
+                </div>
+              `;
+            })
+            .join("")}
+        </div>
+      `;
+      return;
+    }
 
     const openProductIds = new Set(
       state.shoppingList.filter((i) => !i.checked && i.productId).map((i) => i.productId)
@@ -2045,7 +2290,7 @@
     const unchecked = visibleItems.filter((i) => !i.checked);
     const checked = visibleItems.filter((i) => i.checked);
 
-    const allCats = getAllCategories();
+    const allCats = getOrderedShoppingCategories(activeShoppingListId);
     const knownKeys = new Set(allCats.map((c) => c.key));
     const groupsHtml = allCats.map((cat) => {
       const items = unchecked.filter((item) => {
@@ -2161,6 +2406,9 @@
       document.getElementById("prod-name").value = p.name;
       document.getElementById("prod-category").value = migrateCategoryName(p.category, p.name);
       document.getElementById("prod-mode").value = p.mode;
+      if (document.getElementById("prod-shelf")) {
+        document.getElementById("prod-shelf").value = p.shelfId || "";
+      }
       deleteBtn.classList.remove("hidden");
 
       const existingImg = getProductImageSrc(p);
@@ -2218,6 +2466,9 @@
       if (prefill) {
         if (prefill.name) document.getElementById("prod-name").value = prefill.name;
         if (prefill.category) document.getElementById("prod-category").value = migrateCategoryName(prefill.category, prefill.name);
+        if (prefill.shelfId && document.getElementById("prod-shelf")) {
+          document.getElementById("prod-shelf").value = prefill.shelfId;
+        }
         if (prefill.unit) document.getElementById("prod-unit").value = prefill.unit;
         if (prefill.packageAmount) document.getElementById("prod-pkg-amt").value = prefill.packageAmount;
         if (prefill.packageUnit) document.getElementById("prod-pkg-unit").value = prefill.packageUnit;
@@ -2789,6 +3040,7 @@
       id: prodId,
       name: document.getElementById("prod-name").value.trim(),
       category: document.getElementById("prod-category").value,
+      shelfId: document.getElementById("prod-shelf")?.value || "",
       mode
     };
     if (mode === "quantity") {
@@ -2891,6 +3143,24 @@
 
   // Pantry card actions
   document.getElementById("pantry-list").addEventListener("click", (e) => {
+    const addToShelfBtn = e.target.closest("[data-action='add-prod-to-shelf']");
+    if (addToShelfBtn) {
+      e.stopPropagation();
+      const shelfId = addToShelfBtn.dataset.shelfId;
+      openProductModal(null, false, { shelfId });
+      return;
+    }
+    const editShelfBtn = e.target.closest("[data-action='edit-shelf']");
+    if (editShelfBtn) {
+      e.stopPropagation();
+      openShelfModal(editShelfBtn.dataset.shelfId);
+      return;
+    }
+    const newShelfBtn = e.target.closest("[data-action='open-new-shelf']");
+    if (newShelfBtn) {
+      openShelfModal();
+      return;
+    }
     const collapseHdr = e.target.closest("[data-action='toggle-collapse']");
     if (collapseHdr && collapseHdr.dataset.collapseKey) {
       toggleSectionCollapsed(collapseHdr.dataset.collapseKey);
@@ -6064,6 +6334,225 @@ ${customQuestion}`;
         .finally(() => setAiButtonsDisabled(false));
     }
   });
+
+  // Shelves & Drawers + Reorder Mode (Drag & Drop + ▲/▼)
+  function openShelfModal(shelfId = null) {
+    const form = document.getElementById("form-shelf");
+    if (!form) return;
+    form.reset();
+    const delBtn = document.getElementById("btn-delete-shelf");
+    if (shelfId) {
+      const sh = (state.shelves || []).find((s) => s.id === shelfId);
+      if (!sh) return;
+      document.getElementById("modal-shelf-title").textContent = "🗄️ Edytuj półkę / szufladę";
+      document.getElementById("shelf-id").value = sh.id;
+      document.getElementById("shelf-icon").value = sh.icon || "🗄️";
+      document.getElementById("shelf-name").value = sh.name || "";
+      document.getElementById("shelf-location").value = sh.location || "";
+      delBtn?.classList.remove("hidden");
+    } else {
+      document.getElementById("modal-shelf-title").textContent = "🗄️ Nowa półka / szuflada";
+      document.getElementById("shelf-id").value = "";
+      document.getElementById("shelf-icon").value = "🗄️";
+      document.getElementById("shelf-location").value = "";
+      delBtn?.classList.add("hidden");
+    }
+    openModal("modal-shelf");
+  }
+
+  document.getElementById("pantry-group-mode")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-gmode]");
+    if (!btn) return;
+    pantryGroupMode = btn.dataset.gmode;
+    document.querySelectorAll("#pantry-group-mode .seg-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.gmode === pantryGroupMode);
+    });
+    renderPantry();
+  });
+
+  document.getElementById("btn-add-shelf")?.addEventListener("click", () => openShelfModal());
+
+  document.getElementById("btn-quick-add-shelf")?.addEventListener("click", () => {
+    const name = prompt("Nazwa nowej półki / szuflady (np. Szuflada z przyprawami, Regał 1 — Sypkie):");
+    if (!name || !name.trim()) return;
+    const clean = name.trim();
+    const newShelf = { id: uid("sh"), name: clean, icon: "🗄️", location: "" };
+    state.shelves.push(newShelf);
+    saveState();
+    populateShelfSelect();
+    document.getElementById("prod-shelf").value = newShelf.id;
+    showToast(`Dodano półkę „${clean}”`);
+  });
+
+  document.getElementById("shelf-presets")?.addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-shelf-preset]");
+    if (!chip) return;
+    const [icon, name, loc] = chip.dataset.shelfPreset.split("|");
+    document.getElementById("shelf-icon").value = icon || "🗄️";
+    document.getElementById("shelf-name").value = name || "";
+    document.getElementById("shelf-location").value = loc || "";
+  });
+
+  document.getElementById("form-shelf")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const id = document.getElementById("shelf-id").value;
+    const icon = (document.getElementById("shelf-icon").value || "").trim() || "🗄️";
+    const name = document.getElementById("shelf-name").value.trim();
+    const location = document.getElementById("shelf-location").value || "";
+    if (!name) return;
+
+    if (id) {
+      const sh = state.shelves.find((s) => s.id === id);
+      if (sh) {
+        sh.icon = icon;
+        sh.name = name;
+        sh.location = location;
+      }
+      showToast(`Zaktualizowano półkę „${name}”`);
+    } else {
+      state.shelves.push({ id: uid("sh"), icon, name, location });
+      showToast(`Dodano półkę „${name}”`);
+    }
+    saveState();
+    populateShelfSelect();
+    closeModal("modal-shelf");
+    renderPantry();
+  });
+
+  document.getElementById("btn-delete-shelf")?.addEventListener("click", () => {
+    const id = document.getElementById("shelf-id").value;
+    if (!id) return;
+    const sh = state.shelves.find((s) => s.id === id);
+    if (!confirm(`Usunąć półkę „${sh?.name || ""}”? Produkty z niej pozostaną w Spiżarni (bez przypisanej półki).`)) return;
+    state.shelves = state.shelves.filter((s) => s.id !== id);
+    state.products.forEach((p) => {
+      if (p.shelfId === id) p.shelfId = "";
+    });
+    saveState();
+    populateShelfSelect();
+    closeModal("modal-shelf");
+    renderPantry();
+    showToast("Usunięto półkę");
+  });
+
+  document.getElementById("btn-reorder-pantry")?.addEventListener("click", () => {
+    pantryReorderMode = !pantryReorderMode;
+    renderPantry();
+  });
+  document.getElementById("btn-reorder-pantry-done")?.addEventListener("click", () => {
+    pantryReorderMode = false;
+    renderPantry();
+    showToast("Zapisano kolejność w Spiżarni");
+  });
+
+  document.getElementById("btn-reorder-shopping")?.addEventListener("click", () => {
+    shoppingReorderMode = !shoppingReorderMode;
+    renderShopping();
+  });
+  document.getElementById("btn-reorder-shopping-done")?.addEventListener("click", () => {
+    shoppingReorderMode = false;
+    renderShopping();
+    showToast("Zapisano kolejność działów dla tej listy");
+  });
+
+  function applyReorderMove(scope, fromIdx, toIdx) {
+    if (fromIdx === toIdx || fromIdx < 0 || toIdx < 0) return;
+    if (scope === "pantry-shelves") {
+      state.shelves = moveItemInArray(state.shelves, fromIdx, toIdx);
+      saveState();
+      populateShelfSelect();
+      renderPantry();
+    } else if (scope === "pantry-cats") {
+      const keys = getOrderedPantryCategories().map((c) => c.key);
+      state.pantryCategoryOrder = moveItemInArray(keys, fromIdx, toIdx);
+      saveState();
+      renderPantry();
+    } else if (scope === "shopping-cats") {
+      const keys = getOrderedShoppingCategories(activeShoppingListId).map((c) => c.key);
+      if (!state.shoppingCategoryOrders || typeof state.shoppingCategoryOrders !== "object") {
+        state.shoppingCategoryOrders = {};
+      }
+      state.shoppingCategoryOrders[activeShoppingListId] = moveItemInArray(keys, fromIdx, toIdx);
+      saveState();
+      renderShopping();
+    }
+  }
+
+  function attachReorderInteractions(containerId) {
+    const container = document.getElementById(containerId);
+    if (!container) return;
+
+    // 1. Click ▲ / ▼ buttons
+    container.addEventListener("click", (e) => {
+      const moveBtn = e.target.closest("[data-move]");
+      if (!moveBtn) return;
+      const list = moveBtn.closest(".reorder-list");
+      if (!list) return;
+      const scope = list.dataset.reorderScope;
+      const idx = Number(moveBtn.dataset.idx);
+      const delta = moveBtn.dataset.move === "up" ? -1 : 1;
+      applyReorderMove(scope, idx, idx + delta);
+    });
+
+    // 2. Smooth Pointer Events drag-and-drop (works on both touchscreens and mouse!)
+    let dragState = null;
+
+    container.addEventListener("pointerdown", (e) => {
+      const grip = e.target.closest(".drag-grip");
+      if (!grip) return;
+      const row = grip.closest(".reorder-row");
+      const list = row?.closest(".reorder-list");
+      if (!row || !list) return;
+      e.preventDefault();
+      try {
+        grip.setPointerCapture(e.pointerId);
+      } catch {}
+      row.classList.add("is-dragging");
+      dragState = {
+        scope: list.dataset.reorderScope,
+        fromIdx: Number(row.dataset.reorderIdx),
+        overIdx: Number(row.dataset.reorderIdx),
+        list
+      };
+    });
+
+    container.addEventListener("pointermove", (e) => {
+      if (!dragState) return;
+      e.preventDefault();
+      const rows = Array.from(dragState.list.querySelectorAll(".reorder-row"));
+      rows.forEach((r) => r.classList.remove("drop-target"));
+      let targetIdx = dragState.fromIdx;
+      for (const r of rows) {
+        const rect = r.getBoundingClientRect();
+        if (e.clientY >= rect.top && e.clientY <= rect.bottom) {
+          targetIdx = Number(r.dataset.reorderIdx);
+          if (targetIdx !== dragState.fromIdx) {
+            r.classList.add("drop-target");
+          }
+          break;
+        }
+      }
+      dragState.overIdx = targetIdx;
+    });
+
+    const finishDrag = () => {
+      if (!dragState) return;
+      const { scope, fromIdx, overIdx, list } = dragState;
+      list.querySelectorAll(".reorder-row").forEach((r) => {
+        r.classList.remove("is-dragging", "drop-target");
+      });
+      dragState = null;
+      if (fromIdx !== overIdx) {
+        applyReorderMove(scope, fromIdx, overIdx);
+      }
+    };
+
+    container.addEventListener("pointerup", finishDrag);
+    container.addEventListener("pointercancel", finishDrag);
+  }
+
+  attachReorderInteractions("pantry-list");
+  attachReorderInteractions("shopping-list");
 
   // Register Service Worker for PWA installability & offline shell
   if ("serviceWorker" in navigator) {

@@ -15,7 +15,7 @@
     <!-- Top Header -->
     <header class="top-bar">
       <div class="brand">
-        <span class="brand-icon" aria-hidden="true">🧺</span>
+        <img src="icons/icon-192.png" alt="Spiżarnia Domowa" class="brand-logo-img" />
         <div>
           <h1>Spiżarnia Domowa</h1>
           <p class="subtitle">Zapasy, przepisy i szybkie zakupy</p>
@@ -71,8 +71,20 @@
               <span class="search-icon">🔍</span>
               <input type="search" id="pantry-search" placeholder="Szukaj produktu (np. mleko, mąka)..." />
             </div>
+            <button type="button" class="btn btn-secondary" id="btn-reorder-pantry" title="Zmień kolejność półek lub kategorii (przeciągnij lub ▲/▼)">↕️ Kolejność</button>
             <button type="button" class="btn btn-secondary" id="btn-collapse-pantry" title="Zwiń lub rozwiń wszystkie sekcje">▾ Zwiń</button>
             <button type="button" class="btn btn-secondary" id="btn-toggle-pantry-view" title="Przełącz widok">📋 Lista</button>
+          </div>
+          <div class="pantry-mode-row">
+            <div class="segmented-control" id="pantry-group-mode">
+              <button type="button" class="seg-btn active" data-gmode="categories">📂 Kategorie</button>
+              <button type="button" class="seg-btn" data-gmode="shelves">🗄️ Półki i szuflady</button>
+            </div>
+            <button type="button" class="btn btn-sm btn-primary hidden" id="btn-add-shelf">+ Nowa półka / szuflada</button>
+          </div>
+          <div id="pantry-reorder-banner" class="reorder-banner hidden">
+            <span>↕️ <strong>Tryb układania kolejności:</strong> przeciągnij za uchwyt <code>⠿</code> albo użyj strzałek <code>▲ ▼</code></span>
+            <button type="button" class="btn btn-sm btn-primary" id="btn-reorder-pantry-done">✅ Gotowe</button>
           </div>
           <div class="filter-chips" id="pantry-scope-filters">
             <button class="chip active" data-scope="all">📦 Wszystko</button>
@@ -145,6 +157,7 @@
             <p class="muted">Braki z przepisów, kończące się zapasy i szybkie dopiski</p>
           </div>
           <div class="header-btn-group">
+            <button type="button" class="btn btn-secondary" id="btn-reorder-shopping" title="Ułóż kolejność działów pod trasę w tym sklepie">↕️ Kolejność</button>
             <button type="button" class="btn btn-secondary" id="btn-collapse-shopping" title="Zwiń lub rozwiń sekcje">▾ Zwiń</button>
             <button class="btn btn-secondary" id="btn-clear-checked">Usuń kupione</button>
           </div>
@@ -152,6 +165,11 @@
 
         <!-- Shopping lists (stores) bar -->
         <div id="shopping-lists-bar" class="shopping-lists-bar"></div>
+
+        <div id="shopping-reorder-banner" class="reorder-banner hidden">
+          <span>↕️ <strong>Układasz kolejność działów dla tej listy:</strong> przeciągnij za <code>⠿</code> albo użyj <code>▲ ▼</code></span>
+          <button type="button" class="btn btn-sm btn-primary" id="btn-reorder-shopping-done">✅ Gotowe</button>
+        </div>
 
         <!-- Low stock suggestions banner -->
         <div id="low-stock-banner" class="alert-banner hidden"></div>
@@ -237,6 +255,14 @@
             </select>
           </label>
         </div>
+
+        <label class="field">
+          <span style="display:flex; justify-content:space-between; align-items:center;">
+            <span>🗄️ Półka / szuflada (opcjonalnie)</span>
+            <button type="button" class="link-mini-btn" id="btn-quick-add-shelf">+ Nowa półka</button>
+          </span>
+          <select id="prod-shelf"></select>
+        </label>
 
         <!-- Quantity fields -->
         <div id="prod-quantity-fields">
@@ -1021,6 +1047,58 @@
           <div class="spacer"></div>
           <button type="button" class="btn btn-secondary modal-close">Anuluj</button>
           <button type="submit" class="btn btn-primary">Zapisz stan</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: Add / Edit Shelf or Drawer -->
+  <div id="modal-shelf" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-shelf-title">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h3 id="modal-shelf-title">🗄️ Nowa półka / szuflada</h3>
+        <button class="icon-btn modal-close" aria-label="Zamknij">✕</button>
+      </div>
+      <form id="form-shelf" class="modal-body">
+        <input type="hidden" id="shelf-id" />
+        <div class="field-row">
+          <label class="field" style="flex:0 0 72px;">
+            <span>Ikona</span>
+            <input type="text" id="shelf-icon" value="🗄️" maxlength="4" style="text-align:center;" />
+          </label>
+          <label class="field" style="flex:1;">
+            <span>Nazwa półki / szuflady</span>
+            <input type="text" id="shelf-name" required placeholder="np. Szuflada z przyprawami, Regał 1 — Sypkie..." />
+          </label>
+        </div>
+        <label class="field">
+          <span>Gdzie się znajduje? (opcjonalnie)</span>
+          <select id="shelf-location">
+            <option value="">Dowolne miejsce</option>
+            <option value="spizarnia">📦 Spiżarnia</option>
+            <option value="kuchnia">🥣 Kuchnia</option>
+            <option value="lodowka">❄️ Lodówka</option>
+            <option value="zamrazarka">🧊 Zamrażarka</option>
+          </select>
+        </label>
+        <div class="field">
+          <span>Szybkie szablony:</span>
+          <div class="filter-chips" id="shelf-presets">
+            <button type="button" class="chip" data-shelf-preset="🌾|Półka 1 — Sypkie i makarony|spizarnia">🌾 Sypkie</button>
+            <button type="button" class="chip" data-shelf-preset="🥫|Półka 2 — Słoiki i przetwory|spizarnia">🥫 Słoiki</button>
+            <button type="button" class="chip" data-shelf-preset="🧂|Szuflada z przyprawami|kuchnia">🧂 Przyprawy</button>
+            <button type="button" class="chip" data-shelf-preset="🍫|Szuflada — Przekąski|kuchnia">🍫 Przekąski</button>
+            <button type="button" class="chip" data-shelf-preset="❄️|Lodówka — Nabiał|lodowka">❄️ Nabiał</button>
+            <button type="button" class="chip" data-shelf-preset="🧊|Zamrażarka — Szuflada 1|zamrazarka">🧊 Zamrażarka</button>
+            <button type="button" class="chip" data-shelf-preset="💊|Szafka — Apteczka|spizarnia">💊 Apteczka</button>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-danger hidden" id="btn-delete-shelf">Usuń</button>
+          <div class="spacer"></div>
+          <button type="button" class="btn btn-secondary modal-close">Anuluj</button>
+          <button type="submit" class="btn btn-primary">Zapisz półkę</button>
         </div>
       </form>
     </div>

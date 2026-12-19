@@ -2383,3 +2383,168 @@ body {
     min-width: 100%;
   }
 }
+
+
+/* === Nowa ikonka, wysuwane półki/szuflady i zmiana kolejności (drag & drop + ▲/▼) === */
+
+.brand-logo-img {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  object-fit: cover;
+  border: 1px solid rgba(82, 183, 136, 0.35);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  flex-shrink: 0;
+}
+
+.pantry-mode-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.segmented-control {
+  display: inline-flex;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 3px;
+  gap: 3px;
+}
+.seg-btn {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.seg-btn.active {
+  background: var(--primary);
+  color: #0b1410;
+}
+
+/* Drawer / Shelf look for Pantry sections */
+.pantry-group.drawer-section {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.025), rgba(0, 0, 0, 0.06));
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 8px 10px 10px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.pantry-group.drawer-section:not(.is-collapsed) {
+  border-color: rgba(82, 183, 136, 0.28);
+}
+.drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  user-select: none;
+  padding: 6px 6px 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  position: relative;
+}
+.pantry-group.drawer-section.is-collapsed .drawer-header {
+  border-bottom-color: transparent;
+  padding-bottom: 4px;
+}
+.drawer-handle-bar {
+  width: 34px;
+  height: 4px;
+  border-radius: 99px;
+  background: rgba(82, 183, 136, 0.45);
+  margin: 0 auto 6px;
+}
+.drawer-meta-pill {
+  font-size: 0.74rem;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  font-weight: 500;
+}
+.drawer-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Reorder mode (clean compact strips — never covers content!) */
+.reorder-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: rgba(82, 183, 136, 0.13);
+  border: 1px solid var(--primary);
+  font-size: 0.85rem;
+  margin-bottom: 8px;
+}
+.reorder-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.reorder-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  user-select: none;
+  touch-action: none;
+  transition: transform 0.12s ease, border-color 0.12s ease, background 0.12s ease, opacity 0.12s ease;
+}
+.reorder-row.is-dragging {
+  opacity: 0.55;
+  border-color: var(--primary);
+  background: rgba(82, 183, 136, 0.15);
+}
+.reorder-row.drop-target {
+  border-color: var(--primary);
+  box-shadow: 0 -2px 0 0 var(--primary);
+}
+.reorder-row-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+.drag-grip {
+  font-size: 1.15rem;
+  color: var(--primary);
+  cursor: grab;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  line-height: 1;
+}
+.drag-grip:active {
+  cursor: grabbing;
+}
+.reorder-arrows {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.reorder-arrows .btn {
+  padding: 5px 9px;
+  min-width: 34px;
+}

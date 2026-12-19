@@ -231,6 +231,9 @@
       categoryRecipeFlags: stateObj.categoryRecipeFlags || {},
       customRecipeCategories: stateObj.customRecipeCategories || [],
       pantryStaples: Array.isArray(stateObj.pantryStaples) ? stateObj.pantryStaples : null,
+      shelves: stateObj.shelves || [],
+      pantryCategoryOrder: stateObj.pantryCategoryOrder || [],
+      shoppingCategoryOrders: stateObj.shoppingCategoryOrders || {},
       _syncId: syncId
     };
   }
