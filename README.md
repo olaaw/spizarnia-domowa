@@ -12,16 +12,15 @@ Aplikacja webowa (PWA) do domowego zarządzania zapasami, przepisami, planem pos
 - `index.html` — struktura aplikacji (3 zakładki + modale, w tym logowanie do chmury)
 - `styles.css` — elegancki tryb ciemny (mobile-first + desktop)
 - `cloud.js` — integracja z Supabase Auth, Realtime sync i Storage (`recipe-images`)
-- `app.js` — główna logika aplikacji (cache w `localStorage` pod `spizarnia_domowa_v1`, klucz Gemini API osobno pod `spizarnia_gemini_key`)
+- `app.js` + `js/` (`constants.js`, `utils.js`, `domain.js`, `gemini.js`, `voice.js`, `scanner.js`) — modularna logika aplikacji w natywnych modułach ES (bez zależności Node/npm; cache w `localStorage` pod `spizarnia_domowa_v1`, klucz Gemini API osobno pod `spizarnia_gemini_key`)
 - `sw.js` + `manifest.webmanifest` + `icons/` — pełna obsługa PWA (instalacja na ekranie głównym + szybki start offline)
 
 ## Uruchomienie lokalne
-1. Otwórz bezpośrednio `index.html` w przeglądarce **lub**
-2. Uruchom lokalny serwer:
-   ```powershell
-   python -m http.server 8090 --directory "C:\Users\olaw2\.gemini\antigravity\scratch\spizarnia-domowa"
-   ```
-   i wejdź na `http://localhost:8090`.
+Uruchom lokalny serwer HTTP (wymagany dla modułów ES i Service Workera PWA):
+```powershell
+python -m http.server 8090 --directory "C:\Users\olaw2\.gemini\antigravity\scratch\spizarnia-domowa"
+```
+i wejdź na `http://localhost:8090`.
 
 ## Kluczowe założenia użytkowniczki
 - **Czytelny podział na miejsca:** zamiast samej sumy aplikacja pokazuje dokładnie ile i gdzie leży (np. `1 szt. w Lodówce, 3 szt. w Spiżarni`). 4 lokalizacje: `Lodówka`, `Kuchnia`, `Spiżarnia`, `Zamrażarka`.
@@ -44,4 +43,4 @@ Aplikacja webowa (PWA) do domowego zarządzania zapasami, przepisami, planem pos
 
 ## Kolejne planowane kroki i pomysły
 1. **Wspólny dom (osobne konta domowników):** opcjonalne dołączanie drugiego konta (np. męża z własnym e-mailem i hasłem) do wspólnej spiżarni przez kod zaproszenia w Supabase.
-2. **Podział `app.js` na mniejsze moduły ES** (dla jeszcze szybszego rozwoju projektu).
+2. **Dalszy podział warstwy renderowania UI z `app.js`** (widoki zakładek i modali) oraz lekkie testy automatyczne dla `js/domain.js` i `js/utils.js`.

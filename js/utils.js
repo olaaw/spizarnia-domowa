@@ -1,0 +1,379 @@
+import { CATEGORY_KEYWORDS } from "./constants.js";
+
+export function normSimple(s) {
+  return String(s || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/ł/g, "l")
+    .trim();
+}
+
+export function normalizeText(s) {
+  return String(s || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/ł/g, "l")
+    .trim();
+}
+
+export function isFruitName(name) {
+  const n = normSimple(name);
+  if (!n) return false;
+  return CATEGORY_KEYWORDS.Owoce.some((kw) => n.includes(kw));
+}
+
+export function uid(prefix = "id") {
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export function escapeHtml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+export function formatNum(n) {
+  if (n === null || n === undefined || Number.isNaN(Number(n))) return "0";
+  const num = Number(n);
+  return Number.isInteger(num) ? String(num) : String(Number(num.toFixed(2)));
+}
+
+export function convertAmount(amount, fromUnit, toUnit) {
+  if (fromUnit === toUnit) return amount;
+  if (fromUnit === "kg" && toUnit === "g") return amount * 1000;
+  if (fromUnit === "g" && toUnit === "kg") return amount / 1000;
+  if (fromUnit === "l" && toUnit === "ml") return amount * 1000;
+  if (fromUnit === "ml" && toUnit === "l") return amount / 1000;
+  return null;
+}
+
+export function convertForProduct(amount, fromUnit, toUnit, product) {
+  const direct = convertAmount(amount, fromUnit, toUnit);
+  if (direct !== null) return direct;
+  if (product?.unit === "szt." && product?.packageAmount > 0 && product?.packageUnit) {
+    if (fromUnit === "szt.") {
+      return convertAmount(amount * product.packageAmount, product.packageUnit, toUnit);
+    }
+    if (toUnit === "szt.") {
+      const inPkg = convertAmount(amount, fromUnit, product.packageUnit);
+      return inPkg !== null ? inPkg / product.packageAmount : null;
+    }
+  }
+  return null;
+}
+
+export function moveItemInArray(arr, fromIdx, toIdx) {
+  if (fromIdx < 0 || toIdx < 0 || fromIdx >= arr.length || toIdx >= arr.length || fromIdx === toIdx) return arr;
+  const copy = [...arr];
+  const [moved] = copy.splice(fromIdx, 1);
+  copy.splice(toIdx, 0, moved);
+  return copy;
+}
+
+export function getStepForUnit(unit) {
+  if (unit === "g" || unit === "ml") return 50;
+  if (unit === "kg" || unit === "l") return 0.5;
+  return 1;
+}
+
+export function getDefaultLocationForCategory(category) {
+  if (category === "Mrożonki") return "zamrazarka";
+  if (
+    category === "Nabiał" ||
+    category === "Warzywa" ||
+    category === "Owoce" ||
+    category === "Warzywa i owoce" ||
+    category === "Mięso i ryby" ||
+    category === "Wędliny"
+  ) {
+    return "lodowka";
+  }
+  if (category === "Przyprawy") return "kuchnia";
+  return "spizarnia";
+}
+
+export function getDefaultCarbsBasis(unit, packageAmount, packageUnit) {
+  if (unit === "ml" || unit === "l") return "100ml";
+  if (unit === "szt.") {
+    if (Number(packageAmount) > 0 && (packageUnit === "ml" || packageUnit === "l")) return "100ml";
+    if (Number(packageAmount) > 0 && (packageUnit === "g" || packageUnit === "kg")) return "100g";
+    return "1szt";
+  }
+  return "100g";
+}
+
+export function formatPortionWord(n) {
+  if (n === 1) return "porcja";
+  const mod10 = n % 10;
+  const mod100 = n % 100;
+  if (mod10 >= 2 && mod10 <= 4 && !(mod100 >= 12 && mod100 <= 14)) return "porcje";
+  return "porcji";
+}
+
+export function formatDateIsoLocal(d) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+export function getDateStrWithOffset(daysFromToday = 0) {
+  const d = new Date();
+  d.setHours(12, 0, 0, 0);
+  d.setDate(d.getDate() + daysFromToday);
+  return formatDateIsoLocal(d);
+}
+
+export function getPolishDayName(dateStr) {
+  const [y, m, d] = String(dateStr || "").split("-").map(Number);
+  if (!y || !m || !d) return "Dzień";
+  const dt = new Date(y, m - 1, d, 12, 0, 0);
+  const names = ["Niedziela", "Poniedziałek", "Wtorek", "Środa", "Czwartek", "Piątek", "Sobota"];
+  return names[dt.getDay()] || "Dzień";
+}
+
+export function getWeekDays(weekOffset = 0) {
+  const today = new Date();
+  today.setHours(12, 0, 0, 0);
+  const dow = today.getDay(); // 0=Sun, 1=Mon...
+  const diffToMon = dow === 0 ? -6 : 1 - dow;
+  const mon = new Date(today);
+  mon.setDate(today.getDate() + diffToMon + weekOffset * 7);
+  const shortNames = ["Pon", "Wt", "Śr", "Czw", "Pt", "Sob", "Ndz"];
+  const fullNames = ["Poniedziałek", "Wtorek", "Środa", "Czwartek", "Piątek", "Sobota", "Niedziela"];
+  const todayIso = formatDateIsoLocal(today);
+  const days = [];
+  for (let i = 0; i < 7; i++) {
+    const dt = new Date(mon);
+    dt.setDate(mon.getDate() + i);
+    const iso = formatDateIsoLocal(dt);
+    const dd = String(dt.getDate()).padStart(2, "0");
+    const mm = String(dt.getMonth() + 1).padStart(2, "0");
+    days.push({
+      dateStr: iso,
+      shortName: shortNames[i],
+      fullName: fullNames[i],
+      shortDate: `${dd}.${mm}`,
+      isToday: iso === todayIso
+    });
+  }
+  return days;
+}
+
+export function stemPolishWord(w) {
+  return w.replace(/ie(?=[rkln])/g, "").replace(/e(?=k$)/g, "");
+}
+
+export function polishWordsMatch(a, b) {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const minLen = Math.min(a.length, b.length);
+  const maxLen = Math.max(a.length, b.length);
+  if (minLen < 3 || maxLen - minLen > 2) return false;
+
+  let pref = 0;
+  while (pref < minLen && a[pref] === b[pref]) pref++;
+
+  if (minLen === 3) return pref === 3 && maxLen <= 4;
+  if (minLen === 4) return pref >= 3 && maxLen <= 5;
+  if (pref >= minLen - 1) return true;
+
+  const sa = stemPolishWord(a);
+  const sb = stemPolishWord(b);
+  const sMin = Math.min(sa.length, sb.length);
+  let sPref = 0;
+  while (sPref < sMin && sa[sPref] === sb[sPref]) sPref++;
+  return sMin >= 4 && Math.abs(sa.length - sb.length) <= 1 && sPref >= sMin - 1;
+}
+
+export function tokenizeMeaningful(str) {
+  return normalizeText(str)
+    .replace(/[^a-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter((t) => t && !/^\d+$/.test(t));
+}
+
+export function convertCulinaryUnitToExact(amount, rawUnit, ingredientName) {
+  const u = normSimple(rawUnit).replace(/\.$/, "");
+  const n = normSimple(ingredientName);
+  const isLiquid = /wod|mlek|oliw|olej|ocet|smietan|bulion|sok|wino|syrop|miod|sos|passat|kefir|maslank/.test(n);
+  const isFlour = /mak|skrob|kakao|cukier pud|otręb|otreb/.test(n);
+  const isSugarOrSalt = /cukier|erytrytol|ksylitol|sol|soda|proszek/.test(n);
+  const isButterOrFat = /masl|smalec|olej kokos|margaryn|majonez|mascarpone|serek/.test(n);
+
+  if (/^(lyzeczk|lyzecz|tsp)/.test(u)) {
+    if (isLiquid) return { amount: Number((amount * 5).toFixed(1)), unit: "ml" };
+    if (isFlour) return { amount: Number((amount * 3).toFixed(1)), unit: "g" };
+    return { amount: Number((amount * 5).toFixed(1)), unit: "g" };
+  }
+  if (/^(lyzk|lyze|tbsp)/.test(u)) {
+    if (isLiquid) return { amount: Number((amount * 15).toFixed(1)), unit: "ml" };
+    if (isFlour) return { amount: Number((amount * 10).toFixed(1)), unit: "g" };
+    if (isButterOrFat) return { amount: Number((amount * 15).toFixed(1)), unit: "g" };
+    if (isSugarOrSalt) return { amount: Number((amount * 15).toFixed(1)), unit: "g" };
+    return { amount: Number((amount * 15).toFixed(1)), unit: "g" };
+  }
+  if (/^(szklank|szkl|cup)/.test(u)) {
+    if (isLiquid) return { amount: Math.round(amount * 250), unit: "ml" };
+    if (isFlour) return { amount: Math.round(amount * 150), unit: "g" };
+    if (isSugarOrSalt) return { amount: Math.round(amount * 200), unit: "g" };
+    return { amount: Math.round(amount * 180), unit: "g" };
+  }
+  if (/^(garsc|garst)/.test(u)) {
+    return { amount: Math.round(amount * 30), unit: "g" };
+  }
+  if (/^(szczypt)/.test(u)) {
+    return { amount: Math.max(1, Math.round(amount * 1)), unit: "g" };
+  }
+  if (/^(plaster|plastr)/.test(u)) {
+    return { amount: Math.round(amount * 20), unit: "g" };
+  }
+  if (/^(zabek|zabk)/.test(u)) {
+    return { amount: Math.round(amount * 5), unit: "g" };
+  }
+  return null;
+}
+
+export function parseVoiceShoppingInput(raw) {
+  const text = String(raw || "").trim();
+  if (!text) return { name: "", amount: null, unit: null };
+
+  const wordToNum = [
+    ["półtorej", "1.5"],
+    ["półtora", "1.5"],
+    ["pół", "0.5"],
+    ["dwadzieścia", "20"],
+    ["piętnaście", "15"],
+    ["dwanaście", "12"],
+    ["jedenaście", "11"],
+    ["dziesięć", "10"],
+    ["dziewięć", "9"],
+    ["osiem", "8"],
+    ["siedem", "7"],
+    ["sześć", "6"],
+    ["pięć", "5"],
+    ["cztery", "4"],
+    ["trzy", "3"],
+    ["dwie", "2"],
+    ["dwa", "2"],
+    ["jedną", "1"],
+    ["jedna", "1"],
+    ["jedno", "1"],
+    ["jeden", "1"]
+  ];
+
+  let normalized = text;
+  wordToNum.forEach(([word, num]) => {
+    const re = new RegExp(`(^|[\\s,])${word}(?=[\\s,.]|$)`, "gi");
+    normalized = normalized.replace(re, `$1${num}`);
+  });
+
+  const mapUnit = (uRaw) => {
+    const u = normSimple(uRaw).replace(/\.$/, "");
+    if (["szt", "sztuk", "sztuki", "sztuka", "sztuke"].includes(u)) return "szt.";
+    if (["kg", "kilo", "kilogram", "kilograma", "kilogramy", "kilogramow"].includes(u)) return "kg";
+    if (["g", "gram", "grama", "gramy", "gramow"].includes(u)) return "g";
+    if (["ml", "mililitr", "mililitra", "mililitry", "mililitrow"].includes(u)) return "ml";
+    if (["l", "litr", "litra", "litry", "litrow"].includes(u)) return "l";
+    return null;
+  };
+
+  const unitPattern =
+    "(?:sztuk[aię]?|szt\\.?|kilogram(?:ów|y|a)?|kilo|kg|mililitr(?:ów|y|a)?|ml|gram(?:ów|y|a)?|g|litr(?:ów|y|a)?|l)";
+
+  let amount = null;
+  let unit = null;
+  let cleaned = normalized;
+
+  const qtyUnitRe = new RegExp(
+    `(?:^|\\s)(\\d+(?:[.,]\\d+)?)(?!\\s*%)\\s*(${unitPattern})(?=$|[\\s,.])`,
+    "i"
+  );
+  const m1 = cleaned.match(qtyUnitRe);
+  if (m1) {
+    amount = Number(m1[1].replace(",", "."));
+    unit = mapUnit(m1[2]);
+    cleaned = cleaned.replace(m1[0], " ").replace(/\s+/g, " ").trim();
+  } else {
+    const trailRe = /\s+(\d+(?:[.,]\d+)?)(?!\s*%)\s*$/;
+    const m2 = cleaned.match(trailRe);
+    if (m2) {
+      amount = Number(m2[1].replace(",", "."));
+      unit = "szt.";
+      cleaned = cleaned.replace(trailRe, "").trim();
+    } else {
+      const leadRe = /^(\d+(?:[.,]\d+)?)(?!\s*%)\s+(.+)$/;
+      const m3 = cleaned.match(leadRe);
+      if (m3) {
+        amount = Number(m3[1].replace(",", "."));
+        unit = "szt.";
+        cleaned = m3[2].trim();
+      }
+    }
+  }
+
+  cleaned = cleaned.replace(/^[,.\-–]+|[,.\-–]+$/g, "").trim();
+  return {
+    name: cleaned || text,
+    amount: amount && !Number.isNaN(amount) && amount > 0 ? amount : null,
+    unit
+  };
+}
+
+export function compressImage(file, maxWidth = 900) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, maxWidth / img.width);
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL("image/jpeg", 0.68));
+      };
+      img.onerror = reject;
+      img.src = reader.result;
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+export function loadScriptOnce(src, globalCheck) {
+  if (globalCheck()) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const existing = document.querySelector(`script[src="${src}"]`);
+    if (existing) {
+      existing.addEventListener("load", () => resolve(Boolean(globalCheck())), { once: true });
+      existing.addEventListener("error", () => resolve(false), { once: true });
+      return;
+    }
+    const s = document.createElement("script");
+    s.src = src;
+    s.async = true;
+    s.onload = () => resolve(Boolean(globalCheck()));
+    s.onerror = () => resolve(false);
+    document.head.appendChild(s);
+  });
+}
+
+export function captureVideoFrameDataUrl(video) {
+  if (!video || video.readyState < 2 || !video.videoWidth) return null;
+  const canvas = document.createElement("canvas");
+  const scale = Math.min(1, 1024 / video.videoWidth);
+  canvas.width = Math.round(video.videoWidth * scale);
+  canvas.height = Math.round(video.videoHeight * scale);
+  canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/jpeg", 0.82);
+}
+
+export function sleepMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}

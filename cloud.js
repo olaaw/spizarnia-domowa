@@ -2,6 +2,9 @@
   const SUPABASE_URL = "https://dvbynvdipszkgctoxsjn.supabase.co";
   const SUPABASE_KEY = "sb_publishable_igj9_9Et5LbP3kAsqlfl_A_ic0erAq3";
   const BUCKET_NAME = "recipe-images";
+  const PENDING_OFFLINE_KEY = "spizarnia_pending_offline_push_v1";
+  const SIGNED_URL_TTL_SECONDS = 3600;
+  const SIGNED_URL_REFRESH_MS = 50 * 60 * 1000;
 
   let client = null;
   let currentUser = null;
@@ -10,8 +13,27 @@
   let lastSyncAt = null;
   let syncStatus = "local"; // local | syncing | synced | offline | error
   let pendingOfflinePush = false;
+  try {
+    pendingOfflinePush = localStorage.getItem(PENDING_OFFLINE_KEY) === "1";
+  } catch {}
   let lastSentSyncId = null;
-  const signedUrlCache = new Map();
+  const signedUrlCache = new Map(); // imagePath -> { url, expiresAt }
+  const signedUrlInflight = new Map(); // imagePath -> Promise<string>
+  let refreshImagesTimer = null;
+
+  function setPendingOfflinePush(flag) {
+    pendingOfflinePush = Boolean(flag);
+    try {
+      if (pendingOfflinePush) localStorage.setItem(PENDING_OFFLINE_KEY, "1");
+      else localStorage.removeItem(PENDING_OFFLINE_KEY);
+    } catch {}
+  }
+
+  function isSignedUrlFresh(imagePath) {
+    if (!imagePath) return false;
+    const entry = signedUrlCache.get(imagePath);
+    return Boolean(entry && entry.url && entry.expiresAt > Date.now());
+  }
 
   let callbacks = {
     getState: () => null,
@@ -90,15 +112,28 @@
   }
 
   async function fetchRecipeFromUrl(url) {
+    const sb = getClient();
+    if (!sb) {
+      throw new Error("Brak połączenia z chmurą (sprawdź internet)");
+    }
+    const { data: sessionData } = await sb.auth.getSession();
+    const accessToken = sessionData?.session?.access_token;
+    if (!accessToken) {
+      throw new Error("Aby pobierać przepisy z linku URL, zaloguj się najpierw do ☁️ Chmury.");
+    }
     const resp = await fetch(`${SUPABASE_URL}/functions/v1/fetch-recipe-url`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        apikey: SUPABASE_KEY
+        apikey: SUPABASE_KEY,
+        Authorization: `Bearer ${accessToken}`
       },
       body: JSON.stringify({ url })
     });
     const data = await resp.json().catch(() => ({}));
+    if (resp.status === 401) {
+      throw new Error("Sesja w chmurze wygasła — zaloguj się ponownie w ☁️ Chmura.");
+    }
     if (!resp.ok || data.error) {
       throw new Error(data.error || `Nie udało się pobrać strony (${resp.status})`);
     }
@@ -118,25 +153,56 @@
 
   async function getSignedImageUrl(imagePath, forceRefresh = false) {
     if (!imagePath) return "";
-    if (!forceRefresh && signedUrlCache.has(imagePath)) {
-      return signedUrlCache.get(imagePath);
+    if (!forceRefresh && isSignedUrlFresh(imagePath)) {
+      return signedUrlCache.get(imagePath).url;
+    }
+    if (!forceRefresh && signedUrlInflight.has(imagePath)) {
+      return signedUrlInflight.get(imagePath);
     }
     const sb = getClient();
     if (!sb || !currentUser) return "";
-    try {
-      const { data, error } = await sb.storage.from(BUCKET_NAME).createSignedUrl(imagePath, 3600);
-      if (error || !data?.signedUrl) return "";
-      signedUrlCache.set(imagePath, data.signedUrl);
-      return data.signedUrl;
-    } catch {
-      return "";
-    }
+    const req = (async () => {
+      try {
+        const { data, error } = await sb.storage
+          .from(BUCKET_NAME)
+          .createSignedUrl(imagePath, SIGNED_URL_TTL_SECONDS);
+        if (error || !data?.signedUrl) return "";
+        signedUrlCache.set(imagePath, {
+          url: data.signedUrl,
+          expiresAt: Date.now() + SIGNED_URL_REFRESH_MS
+        });
+        return data.signedUrl;
+      } catch {
+        return "";
+      } finally {
+        signedUrlInflight.delete(imagePath);
+      }
+    })();
+    signedUrlInflight.set(imagePath, req);
+    return req;
+  }
+
+  function scheduleExpiredImageRefresh(imagePath) {
+    if (!currentUser || !navigator.onLine || !imagePath) return;
+    getSignedImageUrl(imagePath, true).then((url) => {
+      if (!url) return;
+      clearTimeout(refreshImagesTimer);
+      refreshImagesTimer = setTimeout(() => {
+        callbacks.onImagesResolved();
+      }, 80);
+    });
   }
 
   function getCachedImageUrl(recipe) {
     if (!recipe) return "";
-    if (recipe.imagePath && signedUrlCache.has(recipe.imagePath)) {
-      return signedUrlCache.get(recipe.imagePath);
+    if (recipe.imagePath) {
+      if (isSignedUrlFresh(recipe.imagePath)) {
+        return signedUrlCache.get(recipe.imagePath).url;
+      }
+      if (currentUser && navigator.onLine) {
+        scheduleExpiredImageRefresh(recipe.imagePath);
+      }
+      return "";
     }
     return recipe.imageDataUrl || "";
   }
@@ -144,17 +210,17 @@
   async function resolveRecipeImages(stateObj) {
     if (!currentUser || !stateObj) return;
     const recipePaths = Array.isArray(stateObj.recipes)
-      ? stateObj.recipes.map((r) => r.imagePath).filter((p) => p && !signedUrlCache.has(p))
+      ? stateObj.recipes.map((r) => r.imagePath).filter((p) => p && !isSignedUrlFresh(p))
       : [];
     const shopPaths = Array.isArray(stateObj.shoppingList)
-      ? stateObj.shoppingList.map((i) => i.imagePath).filter((p) => p && !signedUrlCache.has(p))
+      ? stateObj.shoppingList.map((i) => i.imagePath).filter((p) => p && !isSignedUrlFresh(p))
       : [];
     const prodPaths = Array.isArray(stateObj.products)
-      ? stateObj.products.map((p) => p.imagePath).filter((p) => p && !signedUrlCache.has(p))
+      ? stateObj.products.map((p) => p.imagePath).filter((p) => p && !isSignedUrlFresh(p))
       : [];
     const paths = [...new Set([...recipePaths, ...shopPaths, ...prodPaths])];
     if (paths.length === 0) return;
-    await Promise.all(paths.map((p) => getSignedImageUrl(p)));
+    await Promise.all(paths.map((p) => getSignedImageUrl(p, true)));
     callbacks.onImagesResolved();
   }
 
@@ -234,6 +300,11 @@
       shelves: stateObj.shelves || [],
       pantryCategoryOrder: stateObj.pantryCategoryOrder || [],
       shoppingCategoryOrders: stateObj.shoppingCategoryOrders || {},
+      shoppingHistory: Array.isArray(stateObj.shoppingHistory) ? stateObj.shoppingHistory : [],
+      recipeRules:
+        stateObj.recipeRules && typeof stateObj.recipeRules === "object"
+          ? stateObj.recipeRules
+          : null,
       _syncId: syncId
     };
   }
@@ -242,7 +313,7 @@
     const sb = getClient();
     if (!sb || !currentUser) return;
     if (!navigator.onLine) {
-      pendingOfflinePush = true;
+      setPendingOfflinePush(true);
       setStatus("offline");
       return;
     }
@@ -264,12 +335,12 @@
         { onConflict: "user_id" }
       );
       if (error) throw error;
-      pendingOfflinePush = false;
+      setPendingOfflinePush(false);
       lastSyncAt = new Date();
       setStatus("synced");
     } catch (err) {
       console.error("Cloud push error:", err);
-      pendingOfflinePush = true;
+      setPendingOfflinePush(true);
       setStatus("error", err.message || "Błąd synchronizacji");
     }
   }
@@ -277,7 +348,7 @@
   function schedulePush() {
     if (!currentUser) return;
     if (!navigator.onLine) {
-      pendingOfflinePush = true;
+      setPendingOfflinePush(true);
       setStatus("offline");
       return;
     }
@@ -353,7 +424,16 @@
 
   async function handleSignedIn(user) {
     currentUser = user;
-    await pullOrInitCloudState();
+    if (!navigator.onLine) {
+      setStatus("offline");
+      return;
+    }
+    if (pendingOfflinePush) {
+      await pushStateNow();
+      await resolveRecipeImages(callbacks.getState());
+    } else {
+      await pullOrInitCloudState();
+    }
     subscribeRealtime();
   }
 
@@ -361,8 +441,9 @@
     currentUser = null;
     unsubscribeRealtime();
     signedUrlCache.clear();
+    signedUrlInflight.clear();
     lastSyncAt = null;
-    pendingOfflinePush = false;
+    setPendingOfflinePush(false);
     setStatus("local");
   }
 
@@ -374,18 +455,26 @@
       return;
     }
 
-    window.addEventListener("online", () => {
+    window.addEventListener("online", async () => {
       if (currentUser) {
         if (pendingOfflinePush) {
-          pushStateNow();
+          await pushStateNow();
+          await resolveRecipeImages(callbacks.getState());
         } else {
-          pullOrInitCloudState();
+          await pullOrInitCloudState();
         }
+        if (!realtimeChannel) subscribeRealtime();
       }
     });
 
     window.addEventListener("offline", () => {
       if (currentUser) setStatus("offline");
+    });
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible" && currentUser && navigator.onLine) {
+        resolveRecipeImages(callbacks.getState());
+      }
     });
 
     const { data } = await sb.auth.getSession();

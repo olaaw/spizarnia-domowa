@@ -1,0 +1,888 @@
+import {
+  CATEGORY_KEYWORDS,
+  CATEGORY_ORDER,
+  DEFAULT_PANTRY_STAPLES,
+  DEFAULT_RECIPE_CATEGORIES,
+  DEFAULT_RECIPE_RULES,
+  DEFAULT_SHOPPING_LIST,
+  LOCATIONS,
+  SHOPPING_HISTORY_MAX_DAYS,
+  SHOPPING_HISTORY_MAX_ITEMS,
+  STATUS_META
+} from "./constants.js";
+import {
+  convertForProduct,
+  formatNum,
+  getDateStrWithOffset,
+  getDefaultCarbsBasis,
+  getDefaultLocationForCategory,
+  getWeekDays,
+  isFruitName,
+  normalizeText,
+  normSimple,
+  polishWordsMatch,
+  tokenizeMeaningful
+} from "./utils.js";
+
+export function getAllCategories(state) {
+  const flags = state?.categoryRecipeFlags || {};
+  const builtIn = CATEGORY_ORDER.map((c) => ({
+    ...c,
+    builtIn: true,
+    includeInRecipes: flags[c.key] !== undefined ? Boolean(flags[c.key]) : c.includeInRecipes !== false
+  }));
+  const builtInKeys = new Set(builtIn.map((c) => c.key));
+  const custom = (Array.isArray(state?.customCategories) ? state.customCategories : [])
+    .filter((c) => c && c.key && !builtInKeys.has(c.key))
+    .map((c) => ({
+      key: c.key,
+      icon: c.icon || "📦",
+      builtIn: false,
+      includeInRecipes: flags[c.key] !== undefined ? Boolean(flags[c.key]) : c.includeInRecipes !== false
+    }));
+  const inneIdx = builtIn.findIndex((c) => c.key === "Inne");
+  if (inneIdx >= 0 && custom.length > 0) {
+    return [...builtIn.slice(0, inneIdx), ...custom, ...builtIn.slice(inneIdx)];
+  }
+  return [...builtIn, ...custom];
+}
+
+export function isCategoryIncludedInRecipes(state, catKey) {
+  const all = getAllCategories(state);
+  const found = all.find((c) => c.key === catKey);
+  return found ? found.includeInRecipes !== false : true;
+}
+
+export function getAllRecipeCategories(state) {
+  const builtInKeys = new Set(DEFAULT_RECIPE_CATEGORIES.map((c) => c.key));
+  const custom = (Array.isArray(state?.customRecipeCategories) ? state.customRecipeCategories : [])
+    .filter((c) => c && c.key && !builtInKeys.has(c.key))
+    .map((c) => ({ key: c.key, icon: c.icon || "🍽️", builtIn: false }));
+  const inneIdx = DEFAULT_RECIPE_CATEGORIES.findIndex((c) => c.key === "Inne");
+  if (inneIdx >= 0 && custom.length > 0) {
+    return [...DEFAULT_RECIPE_CATEGORIES.slice(0, inneIdx), ...custom, ...DEFAULT_RECIPE_CATEGORIES.slice(inneIdx)];
+  }
+  return [...DEFAULT_RECIPE_CATEGORIES, ...custom];
+}
+
+export function guessRecipeMealCategory(recipe) {
+  if (recipe?.mealCategory) return recipe.mealCategory;
+  const n = normSimple(recipe?.name || "");
+  if (/zupa|zup |rosol|barszcz|zurek|krem z |pomidorow|ogorkow|kapusniak|gulaszow/.test(n)) return "Zupy";
+  if (/jajecznic|omlet|owsiank|kanapk|tost|nalesnik|placki|placuszki|shakshuka|szakszuka|sniadani/.test(n)) return "Śniadania";
+  if (/ciasto|sernik|szarlotk|muffin|brownie|ciastk|deser|lody|tiramisu|panna cotta|mus czekolad|babeczk/.test(n) || (recipe?.tags || []).includes("slodkie")) {
+    return "Desery i wypieki";
+  }
+  if (/sos |pesto|dip |dressing|majonez|ketchup|hummus|pasta do/.test(n)) return "Sosy i dodatki";
+  if (/salatk|sałatk|wrap|tortill|kolacj/.test(n)) return "Kolacje";
+  if (/przekask|chipsy|krakers|paluszk/.test(n)) return "Przekąski";
+  return "Obiady";
+}
+
+export function getPantryStaples(state) {
+  if (Array.isArray(state?.pantryStaples)) return state.pantryStaples;
+  return [...DEFAULT_PANTRY_STAPLES];
+}
+
+export function isPantryStapleName(state, name) {
+  const n = normSimple(name);
+  if (!n) return false;
+  return getPantryStaples(state).some((st) => {
+    const s = normSimple(st);
+    return s && (n === s || n.startsWith(s + " ") || s.startsWith(n + " "));
+  });
+}
+
+export function migrateCategoryName(state, cat, itemName = "") {
+  if (cat === "Warzywa i owoce") {
+    return isFruitName(itemName) ? "Owoce" : "Warzywa";
+  }
+  const valid = new Set(getAllCategories(state).map((c) => c.key));
+  return valid.has(cat) ? cat : "Inne";
+}
+
+export function findMatchingProduct(state, rawName) {
+  const products = Array.isArray(state?.products) ? state.products : [];
+  const target = normalizeText(rawName);
+  if (!target) return null;
+  const exact = products.find((p) => normalizeText(p.name) === target);
+  if (exact) return exact;
+
+  const tTokens = tokenizeMeaningful(rawName);
+  if (tTokens.length === 0) return null;
+
+  let best = products.find((p) => {
+    const pTokens = tokenizeMeaningful(p.name);
+    if (pTokens.length === 0 || !polishWordsMatch(tTokens[0], pTokens[0])) return false;
+    if (tTokens.length >= 2 && pTokens.length >= 2) {
+      return polishWordsMatch(tTokens[1], pTokens[1]);
+    }
+    return tTokens.length === 1 && pTokens.length === 1;
+  });
+  if (best) return best;
+
+  if (tTokens.length === 1) {
+    best = products.find((p) => {
+      const pTokens = tokenizeMeaningful(p.name);
+      return pTokens.length > 0 && polishWordsMatch(tTokens[0], pTokens[0]);
+    });
+    if (best) return best;
+  }
+
+  if (tTokens.length >= 2) {
+    best = products.find((p) => {
+      const pTokens = tokenizeMeaningful(p.name);
+      return pTokens.length === 1 && polishWordsMatch(tTokens[0], pTokens[0]);
+    });
+    if (best) return best;
+  }
+
+  return null;
+}
+
+export function guessCategoryByName(state, name) {
+  const n = normSimple(name);
+  if (!n) return "Inne";
+  if (state?.categoryMemory && state.categoryMemory[n]) {
+    return state.categoryMemory[n];
+  }
+  if (Array.isArray(state?.products)) {
+    const matched = findMatchingProduct(state, name);
+    if (matched?.category) {
+      return migrateCategoryName(state, matched.category, matched.name);
+    }
+  }
+  const checkOrder = [
+    "Apteczka",
+    "Chemia",
+    "Mrożonki",
+    "Pieczywo",
+    "Wędliny",
+    "Słodycze",
+    "Przyprawy",
+    "Przetwory",
+    "Napoje",
+    "Nabiał",
+    "Mięso i ryby",
+    "Sypkie",
+    "Owoce",
+    "Warzywa"
+  ];
+  for (const cat of checkOrder) {
+    const keywords = CATEGORY_KEYWORDS[cat] || [];
+    if (keywords.some((kw) => n.includes(kw))) {
+      return cat;
+    }
+  }
+  return "Inne";
+}
+
+export function createSeedState() {
+  const products = [
+    {
+      id: "p_mleko",
+      name: "Mleko 3,2%",
+      category: "Nabiał",
+      mode: "quantity",
+      unit: "szt.",
+      packageAmount: 1000,
+      packageUnit: "ml",
+      carbsPerBase: 4.8,
+      carbsBasis: "100ml",
+      minThreshold: 2,
+      stock: { lodowka: 1, kuchnia: 0, spizarnia: 3, zamrazarka: 0 }
+    },
+    {
+      id: "p_maka",
+      name: "Mąka pszenna",
+      category: "Sypkie",
+      mode: "quantity",
+      unit: "g",
+      carbsPerBase: 71,
+      carbsBasis: "100g",
+      minThreshold: 500,
+      stock: { lodowka: 0, kuchnia: 400, spizarnia: 1000, zamrazarka: 0 }
+    },
+    {
+      id: "p_jajka",
+      name: "Jajka",
+      category: "Nabiał",
+      mode: "quantity",
+      unit: "szt.",
+      carbsPerBase: 0.6,
+      carbsBasis: "1szt",
+      minThreshold: 4,
+      stock: { lodowka: 6, kuchnia: 0, spizarnia: 0, zamrazarka: 0 }
+    },
+    {
+      id: "p_maslo",
+      name: "Masło",
+      category: "Nabiał",
+      mode: "quantity",
+      unit: "g",
+      carbsPerBase: 0.7,
+      carbsBasis: "100g",
+      minThreshold: 200,
+      expiryDate: new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10),
+      stock: { lodowka: 100, kuchnia: 0, spizarnia: 0, zamrazarka: 0 }
+    },
+    {
+      id: "p_makaron",
+      name: "Makaron spaghetti",
+      category: "Sypkie",
+      mode: "quantity",
+      unit: "g",
+      carbsPerBase: 72,
+      carbsBasis: "100g",
+      minThreshold: 400,
+      stock: { lodowka: 0, kuchnia: 300, spizarnia: 500, zamrazarka: 0 }
+    },
+    {
+      id: "p_passata",
+      name: "Passata pomidorowa",
+      category: "Przetwory",
+      mode: "quantity",
+      unit: "szt.",
+      packageAmount: 700,
+      packageUnit: "g",
+      carbsPerBase: 4.5,
+      carbsBasis: "100g",
+      minThreshold: 2,
+      stock: { lodowka: 0, kuchnia: 0, spizarnia: 1, zamrazarka: 0 }
+    },
+    {
+      id: "p_cukier",
+      name: "Cukier",
+      category: "Sypkie",
+      mode: "quantity",
+      unit: "g",
+      carbsPerBase: 100,
+      carbsBasis: "100g",
+      minThreshold: 300,
+      stock: { lodowka: 0, kuchnia: 450, spizarnia: 1000, zamrazarka: 0 }
+    },
+    {
+      id: "p_kurczak",
+      name: "Pierś z kurczaka",
+      category: "Mięso i ryby",
+      mode: "quantity",
+      unit: "g",
+      carbsPerBase: 0,
+      carbsBasis: "100g",
+      minThreshold: 0,
+      stock: { lodowka: 0, kuchnia: 0, spizarnia: 0, zamrazarka: 500 }
+    },
+    {
+      id: "p_sol",
+      name: "Sól",
+      category: "Przyprawy",
+      mode: "status",
+      location: "kuchnia",
+      status: "ok"
+    },
+    {
+      id: "p_papryka",
+      name: "Papryka słodka",
+      category: "Przyprawy",
+      mode: "status",
+      location: "kuchnia",
+      status: "ok"
+    },
+    {
+      id: "p_oregano",
+      name: "Oregano",
+      category: "Przyprawy",
+      mode: "status",
+      location: "kuchnia",
+      status: "low"
+    }
+  ];
+
+  const familyMembers = [
+    { id: "m_ja", name: "Ja", age: 34, diet: "keto" },
+    { id: "m_partner", name: "Partner", age: 36, diet: "keto" },
+    { id: "m_dzieci", name: "Dzieci", age: 6, diet: "standard" }
+  ];
+
+  const recipes = [
+    {
+      id: "r_nalesniki",
+      name: "Naleśniki klasyczne",
+      portions: 4,
+      prepTime: 15,
+      tags: ["szybkie", "slodkie"],
+      memberIds: ["m_ja", "m_partner", "m_dzieci"],
+      imageDataUrl: "",
+      notes: "Wymieszać mąkę, mleko, jajka i szczyptę soli. Smażyć na maśle po ok. 2 minuty z każdej strony.",
+      ingredients: [
+        { productId: "p_maka", amount: 300, unit: "g" },
+        { productId: "p_mleko", amount: 500, unit: "ml" },
+        { productId: "p_jajka", amount: 3, unit: "szt." },
+        { productId: "p_maslo", amount: 50, unit: "g" },
+        { productId: "p_sol", amount: 1, unit: "status" }
+      ]
+    },
+    {
+      id: "r_spaghetti",
+      name: "Makaron z sosem pomidorowym",
+      portions: 3,
+      prepTime: 20,
+      tags: ["szybkie"],
+      memberIds: ["m_partner", "m_dzieci"],
+      imageDataUrl: "",
+      notes: "Ugotować makaron al dente. Passate podgrzać z oregano, papryką i solą.",
+      ingredients: [
+        { productId: "p_makaron", amount: 350, unit: "g" },
+        { productId: "p_passata", amount: 2, unit: "szt." },
+        { productId: "p_oregano", amount: 1, unit: "status" },
+        { productId: "p_papryka", amount: 1, unit: "status" },
+        { productId: "p_sol", amount: 1, unit: "status" }
+      ]
+    },
+    {
+      id: "r_keto_jajecznica",
+      name: "Jajecznica keto na maśle",
+      portions: 1,
+      prepTime: 10,
+      tags: ["szybkie", "keto"],
+      memberIds: ["m_ja"],
+      imageDataUrl: "",
+      notes: "Rozpuścić masło na patelni, wbić jajka, posypać papryką słodką i solą. Smażyć powoli na małym ogniu.",
+      ingredients: [
+        { productId: "p_jajka", amount: 3, unit: "szt." },
+        { productId: "p_maslo", amount: 30, unit: "g" },
+        { productId: "p_papryka", amount: 1, unit: "status" },
+        { productId: "p_sol", amount: 1, unit: "status" }
+      ]
+    }
+  ];
+
+  const shoppingList = [
+    {
+      id: "s_1",
+      productId: "p_maslo",
+      name: "Masło",
+      category: "Nabiał",
+      listId: DEFAULT_SHOPPING_LIST.id,
+      amount: 200,
+      unit: "g",
+      source: "auto_low",
+      sourceLabel: "Kończy się w domu",
+      checked: false,
+      targetLocation: "lodowka"
+    }
+  ];
+
+  return {
+    products,
+    recipes,
+    shoppingList,
+    shoppingLists: [{ ...DEFAULT_SHOPPING_LIST }],
+    familyMembers,
+    mealPlan: [],
+    categoryMemory: {},
+    customCategories: [],
+    categoryRecipeFlags: { Apteczka: false, Chemia: false },
+    customRecipeCategories: [],
+    pantryStaples: [...DEFAULT_PANTRY_STAPLES],
+    shelves: [],
+    pantryCategoryOrder: [],
+    shoppingCategoryOrders: {},
+    shoppingHistory: [],
+    recipeRules: { ...DEFAULT_RECIPE_RULES, presets: [...DEFAULT_RECIPE_RULES.presets] }
+  };
+}
+
+export function createEmptyState() {
+  return {
+    products: [],
+    recipes: [],
+    shoppingList: [],
+    shoppingLists: [{ ...DEFAULT_SHOPPING_LIST }],
+    familyMembers: [],
+    mealPlan: [],
+    categoryMemory: {},
+    customCategories: [],
+    categoryRecipeFlags: { Apteczka: false, Chemia: false },
+    customRecipeCategories: [],
+    pantryStaples: [...DEFAULT_PANTRY_STAPLES],
+    shelves: [],
+    pantryCategoryOrder: [],
+    shoppingCategoryOrders: {},
+    shoppingHistory: [],
+    recipeRules: { ...DEFAULT_RECIPE_RULES, presets: [...DEFAULT_RECIPE_RULES.presets] }
+  };
+}
+
+export function pruneShoppingHistory(list) {
+  if (!Array.isArray(list)) return [];
+  const cutoff = Date.now() - SHOPPING_HISTORY_MAX_DAYS * 86400000;
+  return list
+    .filter((h) => h && h.name && (!h.archivedAt || Number(h.archivedAt) >= cutoff))
+    .slice(0, SHOPPING_HISTORY_MAX_ITEMS);
+}
+
+export function normalizeState(raw) {
+  const s = raw && typeof raw === "object" ? raw : createEmptyState();
+  if (!Array.isArray(s.products)) s.products = [];
+  if (!Array.isArray(s.recipes)) s.recipes = [];
+  if (!Array.isArray(s.shoppingList)) s.shoppingList = [];
+  if (!Array.isArray(s.familyMembers)) s.familyMembers = [];
+  if (!Array.isArray(s.mealPlan)) s.mealPlan = [];
+  if (!s.categoryMemory || typeof s.categoryMemory !== "object") s.categoryMemory = {};
+  if (!Array.isArray(s.customCategories)) s.customCategories = [];
+  if (!s.categoryRecipeFlags || typeof s.categoryRecipeFlags !== "object") {
+    s.categoryRecipeFlags = { Apteczka: false, Chemia: false };
+  } else {
+    if (s.categoryRecipeFlags.Apteczka === undefined) s.categoryRecipeFlags.Apteczka = false;
+    if (s.categoryRecipeFlags.Chemia === undefined) s.categoryRecipeFlags.Chemia = false;
+  }
+  if (!Array.isArray(s.customRecipeCategories)) s.customRecipeCategories = [];
+  if (!Array.isArray(s.pantryStaples)) s.pantryStaples = [...DEFAULT_PANTRY_STAPLES];
+  if (!Array.isArray(s.shelves)) s.shelves = [];
+  if (!Array.isArray(s.pantryCategoryOrder)) s.pantryCategoryOrder = [];
+  if (!s.shoppingCategoryOrders || typeof s.shoppingCategoryOrders !== "object") s.shoppingCategoryOrders = {};
+  s.shoppingHistory = pruneShoppingHistory(s.shoppingHistory);
+  if (!s.recipeRules || typeof s.recipeRules !== "object") {
+    s.recipeRules = { ...DEFAULT_RECIPE_RULES, presets: [...DEFAULT_RECIPE_RULES.presets] };
+  } else {
+    if (!Array.isArray(s.recipeRules.presets)) s.recipeRules.presets = [];
+    if (typeof s.recipeRules.dislikes !== "string") s.recipeRules.dislikes = "";
+    if (typeof s.recipeRules.customRules !== "string") s.recipeRules.customRules = "";
+  }
+
+  if (!Array.isArray(s.shoppingLists) || s.shoppingLists.length === 0) {
+    s.shoppingLists = [{ ...DEFAULT_SHOPPING_LIST }];
+  } else if (!s.shoppingLists.some((l) => l.id === DEFAULT_SHOPPING_LIST.id)) {
+    s.shoppingLists.unshift({ ...DEFAULT_SHOPPING_LIST });
+  }
+  const validListIds = new Set(s.shoppingLists.map((l) => l.id));
+
+  const validCats = new Set([
+    ...CATEGORY_ORDER.map((c) => c.key),
+    ...s.customCategories.map((c) => c?.key).filter(Boolean)
+  ]);
+
+  s.products.forEach((p) => {
+    if (p.category === "Warzywa i owoce") {
+      p.category = isFruitName(p.name) ? "Owoce" : "Warzywa";
+    } else if (!validCats.has(p.category)) {
+      p.category = "Inne";
+    }
+    if (p.mode === "quantity") {
+      if (!Array.isArray(p.expiryEntries)) {
+        p.expiryEntries = p.expiryDate ? [{ date: p.expiryDate, note: "", location: "" }] : [];
+      } else {
+        p.expiryEntries = p.expiryEntries
+          .filter((e) => e && e.date)
+          .sort((a, b) => a.date.localeCompare(b.date));
+        p.expiryDate = p.expiryEntries[0]?.date || "";
+      }
+    }
+  });
+
+  s.recipes.forEach((r) => {
+    if (!r.mealCategory) {
+      r.mealCategory = guessRecipeMealCategory(r);
+    }
+  });
+
+  s.shoppingList.forEach((item) => {
+    if (item.category) {
+      if (item.category === "Warzywa i owoce") {
+        item.category = isFruitName(item.name) ? "Owoce" : "Warzywa";
+      } else if (!validCats.has(item.category)) {
+        item.category = "Inne";
+      }
+    }
+    if (!item.listId || !validListIds.has(item.listId)) {
+      item.listId = DEFAULT_SHOPPING_LIST.id;
+    }
+  });
+
+  s.familyMembers.forEach((m) => {
+    if (m.age === undefined) m.age = null;
+    if (!m.diet) m.diet = "standard";
+  });
+
+  return s;
+}
+
+export function isUntouchedSeedState(s) {
+  const seed = createSeedState();
+  const seedProdIds = new Set(seed.products.map((p) => p.id));
+  const seedRecIds = new Set(seed.recipes.map((r) => r.id));
+  const seedShopIds = new Set(seed.shoppingList.map((i) => i.id));
+  return (
+    s.products.length > 0 &&
+    s.products.every((p) => seedProdIds.has(p.id)) &&
+    s.recipes.every((r) => seedRecIds.has(r.id)) &&
+    s.shoppingList.every((i) => seedShopIds.has(i.id))
+  );
+}
+
+export function getOrderedCategoriesByKeys(state, orderKeys) {
+  const all = getAllCategories(state);
+  if (!Array.isArray(orderKeys) || orderKeys.length === 0) return all;
+  const byKey = new Map(all.map((c) => [c.key, c]));
+  const ordered = [];
+  const used = new Set();
+  orderKeys.forEach((k) => {
+    if (byKey.has(k) && !used.has(k)) {
+      ordered.push(byKey.get(k));
+      used.add(k);
+    }
+  });
+  all.forEach((c) => {
+    if (!used.has(c.key)) ordered.push(c);
+  });
+  return ordered;
+}
+
+export function isChildMember(m) {
+  return m && m.age !== null && m.age !== undefined && m.age !== "" && Number(m.age) < 18;
+}
+
+export function getMemberPortionWeight(m) {
+  if (!m || m.age === null || m.age === undefined || m.age === "") return 1;
+  const age = Number(m.age);
+  if (Number.isNaN(age)) return 1;
+  if (age < 3) return 0.3;
+  if (age <= 6) return 0.5;
+  if (age <= 12) return 0.7;
+  if (age < 18) return 0.9;
+  return 1;
+}
+
+export function calculatePortionsForMembers(state, memberIds) {
+  const members = (state?.familyMembers || []).filter((m) => memberIds.includes(m.id));
+  if (members.length === 0) return 1;
+  const raw = members.reduce((sum, m) => sum + getMemberPortionWeight(m), 0);
+  return Math.max(1, Math.round(raw * 2) / 2);
+}
+
+export function getPreferredLocation(prod) {
+  if (!prod) return "spizarnia";
+  if (prod.mode === "status") return prod.location || "kuchnia";
+  const bestLoc = LOCATIONS.reduce((best, loc) => {
+    const val = Number(prod.stock?.[loc.id]) || 0;
+    if (!best || val > best.val) return { id: loc.id, val };
+    return best;
+  }, null);
+  if (bestLoc && bestLoc.val > 0) return bestLoc.id;
+  return getDefaultLocationForCategory(prod.category);
+}
+
+export function getTotalStock(product) {
+  if (product.mode === "status") return 0;
+  return LOCATIONS.reduce((sum, loc) => sum + (Number(product.stock?.[loc.id]) || 0), 0);
+}
+
+export function isProductLow(product) {
+  if (product.mode === "status") {
+    return product.status === "low" || product.status === "out";
+  }
+  const total = getTotalStock(product);
+  if (total <= 0) return true;
+  return product.minThreshold > 0 && total <= product.minThreshold;
+}
+
+export function isProductOut(product) {
+  if (product.mode === "status") return product.status === "out";
+  return getTotalStock(product) <= 0;
+}
+
+export function formatStockValue(val, prod) {
+  const base = `${formatNum(val)} ${prod.unit}`;
+  if (prod?.unit === "szt." && prod?.packageAmount > 0 && prod?.packageUnit && !Number.isInteger(val) && val > 0) {
+    const approx = Math.round(val * prod.packageAmount);
+    return `${base} (~${approx} ${prod.packageUnit})`;
+  }
+  return base;
+}
+
+export function getProductExpiryEntries(prod) {
+  if (!prod || prod.mode === "status") return [];
+  if (Array.isArray(prod.expiryEntries) && prod.expiryEntries.length > 0) {
+    return prod.expiryEntries
+      .filter((e) => e && e.date)
+      .slice()
+      .sort((a, b) => a.date.localeCompare(b.date));
+  }
+  if (prod.expiryDate) {
+    return [{ date: prod.expiryDate, note: "", location: "" }];
+  }
+  return [];
+}
+
+export function getExpiryStatus(prod) {
+  const entries = getProductExpiryEntries(prod);
+  if (entries.length === 0) return null;
+  const nearest = entries[0].date;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const exp = new Date(`${nearest}T00:00:00`);
+  const diffDays = Math.round((exp - today) / 86400000);
+  const extra = entries.length > 1 ? ` (+${entries.length - 1})` : "";
+  if (diffDays < 0) return { cls: "danger", label: `⏰ Przeterminowane${extra}`, urgent: true, entries };
+  if (diffDays === 0) return { cls: "warn", label: `⏰ Ważne do dziś${extra}`, urgent: true, entries };
+  if (diffDays <= 3) return { cls: "warn", label: `⏰ Ważne ${diffDays} dn.${extra}`, urgent: true, entries };
+  return { cls: "ok", label: `📅 Do ${nearest}${extra}`, urgent: false, entries };
+}
+
+export function formatLocationBreakdown(product) {
+  if (product.mode === "status") {
+    const loc = LOCATIONS.find((l) => l.id === product.location);
+    return `${STATUS_META[product.status].label} (${loc ? loc.label : "Kuchnia"})`;
+  }
+  const parts = LOCATIONS
+    .map((loc) => {
+      const val = Number(product.stock?.[loc.id]) || 0;
+      if (val <= 0) return null;
+      return `${formatStockValue(val, product)} w: ${loc.label}`;
+    })
+    .filter(Boolean);
+  if (parts.length === 0) return "Brak w domu";
+  return parts.join(", ");
+}
+
+export function calculateIngredientCarbs(prod, amount, unit) {
+  if (!prod) return null;
+  if (prod.mode === "status") return 0;
+  if (prod.carbsPerBase === null || prod.carbsPerBase === undefined || prod.carbsPerBase === "") return null;
+  const carbsVal = Number(prod.carbsPerBase);
+  if (Number.isNaN(carbsVal) || carbsVal < 0) return null;
+
+  const basis = prod.carbsBasis || getDefaultCarbsBasis(prod.unit, prod.packageAmount, prod.packageUnit);
+  if (basis === "100g") {
+    const grams = convertForProduct(amount, unit, "g", prod);
+    return grams !== null ? Number(((grams / 100) * carbsVal).toFixed(1)) : null;
+  }
+  if (basis === "100ml") {
+    const ml = convertForProduct(amount, unit, "ml", prod);
+    return ml !== null ? Number(((ml / 100) * carbsVal).toFixed(1)) : null;
+  }
+  if (basis === "1szt") {
+    const pcs = convertForProduct(amount, unit, "szt.", prod);
+    return pcs !== null ? Number((pcs * carbsVal).toFixed(1)) : null;
+  }
+  return null;
+}
+
+export function calculateRecipeCarbs(state, recipe, targetPortions = null) {
+  const basePortions = recipe.portions || 1;
+  const portions = targetPortions || basePortions;
+  const scale = portions / basePortions;
+  let totalCarbs = 0;
+  let hasAny = false;
+  const missingProds = [];
+  const perIngredient = [];
+  const products = state?.products || [];
+
+  recipe.ingredients.forEach((ing) => {
+    const prod = products.find((p) => p.id === ing.productId) || null;
+    if (!prod || prod.mode === "status") {
+      perIngredient.push(null);
+      return;
+    }
+    const scaledAmount = Number(((ing.amount || 1) * scale).toFixed(2));
+    const c = calculateIngredientCarbs(prod, scaledAmount, ing.unit);
+    perIngredient.push(c);
+    if (c === null) {
+      if (!missingProds.some((p) => p.id === prod.id)) missingProds.push(prod);
+    } else {
+      hasAny = true;
+      totalCarbs += c;
+    }
+  });
+
+  totalCarbs = Number(totalCarbs.toFixed(1));
+  const perPortion = Number((totalCarbs / portions).toFixed(1));
+  return { totalCarbs, perPortion, portions, hasAny, missingProds, perIngredient };
+}
+
+export function evaluateRecipe(state, recipe, targetPortions = null) {
+  const basePortions = recipe.portions || 1;
+  const scale = targetPortions ? targetPortions / basePortions : 1;
+  const products = state?.products || [];
+
+  const details = recipe.ingredients.map((ing) => {
+    const scaledAmount = ing.unit === "status" ? 1 : Number(((ing.amount || 1) * scale).toFixed(2));
+    const prod = products.find((p) => p.id === ing.productId) || null;
+    if (!prod) {
+      return {
+        ing,
+        scaledAmount,
+        prod: null,
+        status: "out",
+        missingAmount: scaledAmount,
+        missingUnit: ing.unit || "szt.",
+        haveText: "Nieznany produkt"
+      };
+    }
+    if (prod.mode === "status") {
+      const isStaple = isPantryStapleName(state, prod.name);
+      if (prod.status === "out" && isStaple && !prod.explicitOut) {
+        return {
+          ing,
+          scaledAmount: 1,
+          prod,
+          isStaple: true,
+          status: "ok",
+          missingAmount: 0,
+          missingUnit: "status",
+          haveText: "🧂 Baza kuchenna (zakładam, że masz)"
+        };
+      }
+      const st = prod.status === "ok" ? "ok" : prod.status === "low" ? "warn" : "out";
+      return {
+        ing,
+        scaledAmount: 1,
+        prod,
+        status: st,
+        missingAmount: prod.status === "out" ? 1 : 0,
+        missingUnit: "status",
+        haveText: formatLocationBreakdown(prod)
+      };
+    }
+    const totalInProdUnit = getTotalStock(prod);
+    if (totalInProdUnit <= 0 && isPantryStapleName(state, prod.name) && !prod.explicitOut) {
+      return {
+        ing,
+        scaledAmount,
+        prod,
+        isStaple: true,
+        status: "ok",
+        missingAmount: 0,
+        missingUnit: ing.unit,
+        haveText: "🧂 Baza kuchenna (zakładam, że masz)"
+      };
+    }
+    const convertedTotal = convertForProduct(totalInProdUnit, prod.unit, ing.unit, prod);
+    if (convertedTotal === null) {
+      return {
+        ing,
+        scaledAmount,
+        prod,
+        status: "warn",
+        missingAmount: scaledAmount,
+        missingUnit: ing.unit,
+        haveText: `Inna jednostka w domu (${formatNum(totalInProdUnit)} ${prod.unit})`
+      };
+    }
+    const diff = scaledAmount - convertedTotal;
+    if (diff <= 0.0001) {
+      return {
+        ing,
+        scaledAmount,
+        prod,
+        status: "ok",
+        missingAmount: 0,
+        missingUnit: ing.unit,
+        haveText: `${formatLocationBreakdown(prod)} (łącznie ${formatNum(totalInProdUnit)} ${prod.unit})`
+      };
+    }
+    return {
+      ing,
+      scaledAmount,
+      prod,
+      status: convertedTotal > 0 ? "warn" : "out",
+      missingAmount: Number(diff.toFixed(2)),
+      missingUnit: ing.unit,
+      haveText:
+        convertedTotal > 0
+          ? `${formatLocationBreakdown(prod)} — brakuje ${formatNum(diff)} ${ing.unit}`
+          : `Brak w domu — brakuje ${formatNum(scaledAmount)} ${ing.unit}`
+    };
+  });
+
+  const missingCount = details.filter((d) => d.status === "out" || d.missingAmount > 0).length;
+  const warnCount = details.filter((d) => d.status === "warn").length;
+  return { details, missingCount, warnCount };
+}
+
+export function doesRecipeMatchAudience(state, r, audienceKey) {
+  if (!audienceKey || audienceKey === "all" || audienceKey === "diet_standard") return true;
+  const isKetoRec = Array.isArray(r.tags) && r.tags.includes("keto");
+  if (audienceKey === "diet_keto" || audienceKey === "diet_shared") {
+    return isKetoRec;
+  }
+  const member = (state?.familyMembers || []).find((m) => m.id === audienceKey);
+  if (!member) return true;
+  if (!isChildMember(member) && member.diet === "keto") {
+    return isKetoRec;
+  }
+  return true;
+}
+
+export function getMealPlanItemDateStr(item) {
+  if (item.dateStr && /^\d{4}-\d{2}-\d{2}$/.test(item.dateStr)) return item.dateStr;
+  const day = String(item.day || "").trim();
+  if (day === "Dziś") return getDateStrWithOffset(0);
+  if (day === "Jutro") return getDateStrWithOffset(1);
+  const curWeek = getWeekDays(0);
+  const found = curWeek.find((d) => d.fullName === day);
+  return found ? found.dateStr : getDateStrWithOffset(0);
+}
+
+export function evaluateMealPlan(state, items = null) {
+  const list = Array.isArray(items) ? items : state?.mealPlan || [];
+  const products = state?.products || [];
+  const recipes = state?.recipes || [];
+  const getProd = (id) => products.find((p) => p.id === id) || null;
+
+  const totalsByProd = new Map();
+  const statusOutIds = new Set();
+
+  list.forEach((item) => {
+    if (!item.recipeId) return;
+    const rec = recipes.find((r) => r.id === item.recipeId);
+    if (!rec) return;
+    rec.ingredients.forEach((ing) => {
+      const prod = getProd(ing.productId);
+      if (!prod) return;
+      if (prod.mode === "status") {
+        if (prod.status === "out") statusOutIds.add(prod.id);
+        return;
+      }
+      const amtInProdUnit = convertForProduct(ing.amount || 1, ing.unit, prod.unit, prod);
+      if (amtInProdUnit === null) return;
+      totalsByProd.set(prod.id, (totalsByProd.get(prod.id) || 0) + amtInProdUnit);
+    });
+  });
+
+  const missing = [];
+  totalsByProd.forEach((needed, prodId) => {
+    const prod = getProd(prodId);
+    if (!prod) return;
+    const have = getTotalStock(prod);
+    const diff = needed - have;
+    if (diff > 0.0001) {
+      const buyAmount = prod.unit === "szt." ? Math.ceil(diff) : Number(diff.toFixed(2));
+      missing.push({ prod, amount: buyAmount, unit: prod.unit });
+    }
+  });
+  statusOutIds.forEach((prodId) => {
+    const prod = getProd(prodId);
+    if (prod) missing.push({ prod, amount: null, unit: "status" });
+  });
+
+  return missing;
+}
+
+export function getRecipeRulesSummaryText(state) {
+  const r = state?.recipeRules || { presets: [], dislikes: "", customRules: "" };
+  const lines = [];
+  if (Array.isArray(r.presets) && r.presets.length > 0) {
+    lines.push(`- Preferencje i sprzęt: ${r.presets.join("; ")}`);
+  }
+  if (r.dislikes && r.dislikes.trim()) {
+    lines.push(`- UNIKAJ / ALERGIE / NIE LUBIMY: ${r.dislikes.trim()}`);
+  }
+  if (r.customRules && r.customRules.trim()) {
+    lines.push(`- Własne zasady domu: ${r.customRules.trim()}`);
+  }
+  return lines.length > 0
+    ? lines.join("\n")
+    : "- brak dodatkowych reguł (stosuj standard: konkretne miary g/ml/szt., krótkie numerowane kroki)";
+}

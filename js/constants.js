@@ -1,0 +1,161 @@
+export const STORAGE_KEY = "spizarnia_domowa_v1";
+export const GEMINI_KEY_STORAGE = "spizarnia_gemini_key";
+export const GEMINI_MODEL_STORAGE = "spizarnia_gemini_model";
+export const GEMINI_FALLBACK_MODELS = [
+  "gemini-2.5-flash",
+  "gemini-2.5-flash-lite",
+  "gemini-2.0-flash",
+  "gemini-flash-latest"
+];
+
+export const DEFAULT_PANTRY_STAPLES = ["Sól", "Pieprz", "Woda", "Olej", "Oliwa"];
+
+export const DEFAULT_RECIPE_RULES = {
+  presets: ["Opis przygotowania zawsze w ponumerowanych krokach 1. 2. 3."],
+  dislikes: "",
+  customRules: ""
+};
+
+export const DEFAULT_RECIPE_CATEGORIES = [
+  { key: "Śniadania", icon: "🍳" },
+  { key: "Obiady", icon: "🍲" },
+  { key: "Zupy", icon: "🥣" },
+  { key: "Kolacje", icon: "🥗" },
+  { key: "Przekąski", icon: "🥪" },
+  { key: "Desery i wypieki", icon: "🍰" },
+  { key: "Sosy i dodatki", icon: "🥫" },
+  { key: "Inne", icon: "🍽️" }
+];
+
+export const LOCATIONS = [
+  { id: "lodowka", label: "Lodówka", icon: "❄️" },
+  { id: "kuchnia", label: "Kuchnia", icon: "🥣" },
+  { id: "spizarnia", label: "Spiżarnia", icon: "📦" },
+  { id: "zamrazarka", label: "Zamrażarka", icon: "🧊" }
+];
+
+export const DEDUCT_ORDER = ["kuchnia", "lodowka", "spizarnia", "zamrazarka"];
+
+export const STATUS_META = {
+  ok: { label: "🟢 Mam", short: "Mam", cls: "ok" },
+  low: { label: "🟡 Kończy się", short: "Kończy się", cls: "warn" },
+  out: { label: "🔴 Brak", short: "Brak", cls: "danger" }
+};
+
+export const TAG_META = {
+  szybkie: { label: "⚡ Szybkie", cls: "tag-szybkie" },
+  czasochlonne: { label: "🍲 Czasochłonne", cls: "tag-czasochlonne" },
+  keto: { label: "🥑 Keto", cls: "tag-keto" },
+  slodkie: { label: "🍰 Na słodko", cls: "" }
+};
+
+export const CATEGORY_ORDER = [
+  { key: "Warzywa", icon: "🥦", includeInRecipes: true },
+  { key: "Owoce", icon: "🍎", includeInRecipes: true },
+  { key: "Pieczywo", icon: "🥖", includeInRecipes: true },
+  { key: "Wędliny", icon: "🥓", includeInRecipes: true },
+  { key: "Nabiał", icon: "🥛", includeInRecipes: true },
+  { key: "Mięso i ryby", icon: "🥩", includeInRecipes: true },
+  { key: "Mrożonki", icon: "❄️", includeInRecipes: true },
+  { key: "Sypkie", icon: "🌾", includeInRecipes: true },
+  { key: "Przetwory", icon: "🥫", includeInRecipes: true },
+  { key: "Przyprawy", icon: "🧂", includeInRecipes: true },
+  { key: "Napoje", icon: "🥤", includeInRecipes: true },
+  { key: "Słodycze", icon: "🍫", includeInRecipes: true },
+  { key: "Apteczka", icon: "💊", includeInRecipes: false },
+  { key: "Chemia", icon: "🧴", includeInRecipes: false },
+  { key: "Inne", icon: "🛍️", includeInRecipes: true }
+];
+
+export const DEFAULT_SHOPPING_LIST = { id: "list_default", name: "Ogólna", icon: "🛒" };
+
+export const SHOPPING_HISTORY_MAX_DAYS = 30;
+export const SHOPPING_HISTORY_MAX_ITEMS = 100;
+
+export const CATEGORY_KEYWORDS = {
+  Apteczka: [
+    "ibuprom", "apap", "paracetamol", "ibuprofen", "nurofen", "syrop na", "tabletki na",
+    "witamina", "witaminy", "magnez", "plaster", "plastry", "bandaz", "bandaż", "gaza",
+    "octenisept", "termometr", "krople do", "spray do nosa", "rutinoscorbin", "gripex",
+    "theraflu", "stoperan", "smecta", "elektrolit", "probiotyk", "suplement", "masc", "maść",
+    "lek ", "leki", "apteczk", "aspiryna", "no-spa", "nospa", "xylometazolin", "panthenol"
+  ],
+  Chemia: [
+    "plyn do", "proszek do", "kapsulk", "papier toalet", "recznik papier", "mydlo", "szampon",
+    "odzywka do wlos", "pasta do zeb", "szczoteczk", "zel pod prysznic", "domestos", "kostka wc",
+    "gabk", "zmywak", "worki na smieci", "folia alumini", "folia spozyw", "papier do piecz",
+    "chusteczk", "pieluch", "pampers", "dezodorant", "krem do", "balsam", "plyn do pluk",
+    "odplamiacz", "wybielacz", "tabletki do zmywark", "sol do zmywark", "nablys", "cif", "ajax",
+    "mleczko do czysz", "odswiezacz", "wacik", "patyczki higien", "podpask", "tampon", "chemia"
+  ],
+  Pieczywo: [
+    "chleb", "bulki", "bulka", "bagietk", "kajzerk", "grahamk", "ciabatt", "focacci",
+    "tortill", "pita", "pieczyw", "tosty", "tostowy", "chałk", "chalk", "rogal ", "precel", "brioszk"
+  ],
+  Wędliny: [
+    "szynk", "kielbas", "parowk", "kabanos", "salami", "poledwic", "wedlin", "pasztet",
+    "boczek wedz", "boczek plast", "baleron", "schab wedz", "szynka", "mortadel", "metk", "frankfurterk", "krupniok", "kaszank"
+  ],
+  Słodycze: [
+    "czekolad", "ciastk", "ciasto", "zelk", "baton", "cukierk", "wafel", "wafelk", "lody",
+    "chips", "chrupk", "paluszk", "krakers", "biszkopt", "herbatnik", "piernik", "krowk",
+    "ptasie mleczko", "nutella", "krem czekolad", "chalwa", "sezamk", "lizak", "landrynk",
+    "draze", "orzeszki w", "slodycz", "paczek", "paczki", "drozdzowk", "rogalik", "babeczk",
+    "muffin", "brownie", "sernik", "szarlotk", "pralink", "trufel", "pianki", "marshmallow"
+  ],
+  Owoce: [
+    "jablk", "banan", "gruszk", "pomarancz", "mandarynk", "cytryn", "limonk", "grejpfrut",
+    "truskawk", "malin", "borowk", "jagod", "jezyn", "porzeczk", "agrest", "czeresni",
+    "wisni", "sliwk", "brzoskwini", "nektarynk", "morel", "winogron", "arbuz", "melon",
+    "ananas", "mango", "kiwi", "granat", "awokado", "figa", "figi", "daktyl", "rodzynk",
+    "zurawin", "kokos", "marakuj", "liczi", "kaki", "papaj", "owoc"
+  ],
+  Warzywa: [
+    "pomidor", "ogorek", "ogork", "marchew", "pietruszk", "seler", "por", "cebul", "czosnek",
+    "ziemniak", "batat", "papryk", "cukini", "baklazan", "brokul", "kalafior", "kapust",
+    "salat", "szpinak", "rukol", "roszponk", "jarmuz", "rzodkiew", "burak", "dynia", "dyni",
+    "fasolk", "groszek", "kukurydz", "pieczark", "grzyb", "szparag", "kalarep", "szczypior",
+    "koperek", "koper", "bazyli", "mieta", "natka", "boczniak", "warzyw", "wlosczyzn", "rzepa"
+  ],
+  Nabiał: [
+    "mleko", "maslo", "jajk", "jaja", "ser ", "ser zolty", "ser bialy", "twarog", "twarozek",
+    "jogurt", "kefir", "maslank", "smietan", "serek", "mozzarell", "parmezan", "feta", "ricott",
+    "mascarpone", "cheddar", "gouda", "camembert", "brie", "halloumi", "skyr", "oscypek", "nabial"
+  ],
+  "Mięso i ryby": [
+    "kurczak", "indyk", "wolowin", "wieprzowin", "schab", "karkowk", "mielon", "boczek",
+    "zelberk", "udk", "skrzydelk", "piers z", "watrobk", "kaczka", "losos", "dorsz",
+    "tunczyk", "makrel", "sledz", "pstrag", "krewetk", "ryba", "ryby", "filet", "mieso"
+  ],
+  Mrożonki: [
+    "mrozon", "mrozony", "mrozona", "mrozone", "zamraz", "pierogi", "uszka", "kopytk",
+    "kluski slask", "pyzy", "frytki", "lody", "pizza mroz", "warzywa na patelni",
+    "mieszanka warzywn", "mieszanka chinsk", "nuggets", "paluszki ryb", "zapiekank",
+    "szpinak mroz", "truskawki mroz", "maliny mroz", "borowki mroz", "groszek mroz",
+    "brokuly mroz", "kalafior mroz", "fasolka mroz", "owoce mroz", "sorbet"
+  ],
+  Sypkie: [
+    "maka", "ryz", "makaron", "kasza", "platki", "owsian", "cukier", "erytrytol", "ksylitol",
+    "bulka tarta", "drozdze", "proszek do piecz", "soda", "kakao", "skrobia", "budyn", "kisiel",
+    "galaretk", "otręb", "otreb", "siemie", "chia", "orzech", "migdal", "pestki", "slonecznik",
+    "sezam", "wiorki", "kuskus", "quinoa", "soczewic", "ciecierzyc", "fasola sucha", "groch"
+  ],
+  Przetwory: [
+    "passat", "koncentrat", "przecier", "pomidory z puszki", "pomidory krojone", "ketchup",
+    "musztard", "majonez", "sos ", "pesto", "dzem", "konfitur", "miod", "oliwk", "kapar",
+    "ogorki kiszon", "ogorki konserwow", "kapusta kiszon", "fasola w puszce", "kukurydza w puszce",
+    "groszek w puszce", "tunczyk w puszce", "mleczko kokosowe", "oliwa", "olej", "ocet", "sloik"
+  ],
+  Przyprawy: [
+    "sol", "pieprz", "oregano", "tymianek", "rozmaryn", "majeranek", "curry", "kurkum",
+    "cynamon", "imbir", "kminek", "kmin", "kolendr", "lisc laurow", "ziele angiel", "galka muszk",
+    "chili", "chilli", "cayenne", "przypraw", "ziola", "vegeta", "kostka rosol", "bulion",
+    "wanili", "kardamon", "gozdzik", "gorczyc", "czarnuszk", "papryka slodka", "papryka ostra",
+    "papryka wedzona", "czosnek granul"
+  ],
+  Napoje: [
+    "woda", "sok ", "nektar", "cola", "pepsi", "sprite", "fanta", "herbata", "herbat", "kawa",
+    "kawy", "napoj", "mleko roslinne", "napoj owsiany", "napoj migdal", "piwo", "wino",
+    "kompot", "lemoniad", "izotonik", "energetyk", "syrop do wody"
+  ]
+};

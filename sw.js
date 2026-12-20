@@ -1,10 +1,16 @@
-const CACHE_NAME = "spizarnia-shell-v17";
+const CACHE_NAME = "spizarnia-shell-v19";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
   "./styles.css",
   "./cloud.js",
   "./app.js",
+  "./js/constants.js",
+  "./js/utils.js",
+  "./js/domain.js",
+  "./js/gemini.js",
+  "./js/voice.js",
+  "./js/scanner.js",
   "./manifest.webmanifest",
   "./icons/icon-192.png",
   "./icons/icon-512.png"
