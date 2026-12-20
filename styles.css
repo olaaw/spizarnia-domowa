@@ -1467,6 +1467,120 @@ body {
   border-top: 1px solid var(--border);
 }
 
+/* Clean Pantry Toolbar & Collapsible Filter Drawer */
+.pantry-toolbar-clean {
+  gap: 8px;
+}
+
+.pantry-filter-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.pantry-filter-toggle.has-active {
+  border-color: rgba(82, 183, 136, 0.55);
+  color: var(--primary);
+  background: rgba(82, 183, 136, 0.1);
+}
+
+.filter-count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: #0b1410;
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+.pantry-quick-alerts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.quick-alert-pill {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 5px 11px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.quick-alert-pill:hover {
+  border-color: rgba(244, 162, 97, 0.45);
+  color: var(--text);
+}
+
+.quick-alert-pill.active {
+  background: rgba(244, 162, 97, 0.16);
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.pantry-filters-drawer {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.filter-drawer-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.filter-drawer-label {
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  min-width: 62px;
+}
+
+.pantry-active-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.active-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(82, 183, 136, 0.14);
+  border: 1px solid rgba(82, 183, 136, 0.4);
+  color: var(--primary);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.active-filter-pill:hover {
+  background: rgba(82, 183, 136, 0.24);
+}
+
 /* Weekly Dinner Calendar */
 .calendar-header-row {
   display: flex;

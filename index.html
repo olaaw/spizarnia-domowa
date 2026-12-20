@@ -65,36 +65,53 @@
         <div id="pantry-prep-reminders" class="prep-reminders-bar hidden"></div>
 
         <!-- Search & Filters -->
-        <div class="toolbar">
+        <div class="toolbar pantry-toolbar-clean">
           <div class="toolbar-top-row">
             <div class="search-box" style="flex:1">
               <span class="search-icon">🔍</span>
               <input type="search" id="pantry-search" placeholder="Szukaj produktu (np. mleko, mąka)..." />
             </div>
+            <button type="button" class="btn btn-secondary pantry-filter-toggle" id="btn-pantry-filters" aria-expanded="false" title="Filtruj po miejscu i zakresie">
+              🎛️ Filtry <span id="pantry-filter-badge" class="filter-count-badge hidden">0</span>
+            </button>
             <button type="button" class="btn btn-secondary" id="btn-collapse-pantry" title="Zwiń lub rozwiń wszystkie sekcje">▾ Zwiń</button>
             <button type="button" class="btn btn-secondary" id="btn-toggle-pantry-view" title="Przełącz widok">📋 Lista</button>
           </div>
+
           <div class="pantry-mode-row">
             <div class="segmented-control" id="pantry-group-mode">
               <button type="button" class="seg-btn active" data-gmode="categories">📂 Kategorie</button>
               <button type="button" class="seg-btn" data-gmode="shelves">🗄️ Półki i szuflady</button>
             </div>
+            <div class="pantry-quick-alerts" id="pantry-quick-alerts">
+              <button type="button" class="quick-alert-pill" data-quick-loc="opened">🔓 Otwarte</button>
+              <button type="button" class="quick-alert-pill" data-quick-loc="low">⚠️ Kończy się</button>
+              <button type="button" class="quick-alert-pill" data-quick-loc="expiring">⏰ Krótki termin</button>
+            </div>
             <button type="button" class="btn btn-sm btn-primary hidden" id="btn-add-shelf">+ Nowa półka / szuflada</button>
           </div>
-          <div class="filter-chips" id="pantry-scope-filters">
-            <button class="chip active" data-scope="all">📦 Wszystko</button>
-            <button class="chip" data-scope="food">🍳 Jedzenie (do przepisów)</button>
-            <button class="chip" data-scope="nonfood">🧴 Dom i Apteczka</button>
-          </div>
-          <div class="filter-chips" id="location-filters">
-            <button class="chip active" data-loc="all">Wszystkie miejsca</button>
-            <button class="chip" data-loc="lodowka">❄️ Lodówka</button>
-            <button class="chip" data-loc="kuchnia">🥣 Kuchnia</button>
-            <button class="chip" data-loc="spizarnia">📦 Spiżarnia</button>
-            <button class="chip" data-loc="zamrazarka">🧊 Zamrażarka</button>
-            <button class="chip chip-warn" data-loc="opened">🔓 Otwarte</button>
-            <button class="chip chip-warn" data-loc="low">⚠️ Kończy się</button>
-            <button class="chip chip-warn" data-loc="expiring">⏰ Krótki termin</button>
+
+          <div id="pantry-active-filters" class="pantry-active-filters hidden"></div>
+
+          <div id="pantry-filters-drawer" class="pantry-filters-drawer hidden">
+            <div class="filter-drawer-row">
+              <span class="filter-drawer-label">Zakres</span>
+              <div class="filter-chips" id="pantry-scope-filters">
+                <button type="button" class="chip active" data-scope="all">📦 Wszystko</button>
+                <button type="button" class="chip" data-scope="food">🍳 Jedzenie</button>
+                <button type="button" class="chip" data-scope="nonfood">🧴 Dom i Apteczka</button>
+              </div>
+            </div>
+            <div class="filter-drawer-row">
+              <span class="filter-drawer-label">Miejsce</span>
+              <div class="filter-chips" id="location-filters">
+                <button type="button" class="chip active" data-loc="all">Wszystkie</button>
+                <button type="button" class="chip" data-loc="lodowka">❄️ Lodówka</button>
+                <button type="button" class="chip" data-loc="kuchnia">🥣 Kuchnia</button>
+                <button type="button" class="chip" data-loc="spizarnia">📦 Spiżarnia</button>
+                <button type="button" class="chip" data-loc="zamrazarka">🧊 Zamrażarka</button>
+              </div>
+            </div>
           </div>
         </div>
 

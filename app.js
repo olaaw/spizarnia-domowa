@@ -3192,12 +3192,89 @@
     renderPantry();
   });
 
+  function syncPantryFilterUI() {
+    document.querySelectorAll("#pantry-scope-filters .chip").forEach((c) => {
+      c.classList.toggle("active", c.dataset.scope === pantryScopeFilter);
+    });
+    const locOnly = ["lodowka", "kuchnia", "spizarnia", "zamrazarka"].includes(locationFilter) ? locationFilter : "all";
+    document.querySelectorAll("#location-filters .chip").forEach((c) => {
+      c.classList.toggle("active", c.dataset.loc === locOnly);
+    });
+    document.querySelectorAll("#pantry-quick-alerts .quick-alert-pill").forEach((b) => {
+      b.classList.toggle("active", b.dataset.quickLoc === locationFilter);
+    });
+
+    const activePills = [];
+    if (pantryScopeFilter === "food") activePills.push({ type: "scope", label: "🍳 Jedzenie" });
+    else if (pantryScopeFilter === "nonfood") activePills.push({ type: "scope", label: "🧴 Dom i Apteczka" });
+
+    const locLabels = {
+      lodowka: "❄️ Lodówka",
+      kuchnia: "🥣 Kuchnia",
+      spizarnia: "📦 Spiżarnia",
+      zamrazarka: "🧊 Zamrażarka"
+    };
+    if (locLabels[locationFilter]) activePills.push({ type: "loc", label: locLabels[locationFilter] });
+
+    const toggleBtn = document.getElementById("btn-pantry-filters");
+    const badge = document.getElementById("pantry-filter-badge");
+    if (badge) {
+      badge.textContent = String(activePills.length);
+      badge.classList.toggle("hidden", activePills.length === 0);
+    }
+    toggleBtn?.classList.toggle("has-active", activePills.length > 0);
+
+    const activeBar = document.getElementById("pantry-active-filters");
+    if (activeBar) {
+      if (activePills.length === 0) {
+        activeBar.classList.add("hidden");
+        activeBar.innerHTML = "";
+      } else {
+        activeBar.classList.remove("hidden");
+        activeBar.innerHTML = `
+          ${activePills
+            .map(
+              (p) =>
+                `<button type="button" class="active-filter-pill" data-clear-filter="${p.type}" title="Usuń filtr">${p.label} ✕</button>`
+            )
+            .join("")}
+          ${activePills.length > 1 ? `<button type="button" class="link-mini-btn" data-clear-filter="all">Wyczyść filtry</button>` : ""}
+        `;
+      }
+    }
+  }
+
+  document.getElementById("btn-pantry-filters")?.addEventListener("click", (e) => {
+    const drawer = document.getElementById("pantry-filters-drawer");
+    if (!drawer) return;
+    const isHidden = drawer.classList.toggle("hidden");
+    e.currentTarget.setAttribute("aria-expanded", String(!isHidden));
+  });
+
+  document.getElementById("pantry-quick-alerts")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-quick-loc]");
+    if (!btn) return;
+    const target = btn.dataset.quickLoc;
+    locationFilter = locationFilter === target ? "all" : target;
+    syncPantryFilterUI();
+    renderPantry();
+  });
+
+  document.getElementById("pantry-active-filters")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-clear-filter]");
+    if (!btn) return;
+    const type = btn.dataset.clearFilter;
+    if (type === "scope" || type === "all") pantryScopeFilter = "all";
+    if (type === "loc" || type === "all") locationFilter = "all";
+    syncPantryFilterUI();
+    renderPantry();
+  });
+
   document.getElementById("pantry-scope-filters")?.addEventListener("click", (e) => {
     const chip = e.target.closest(".chip");
     if (!chip) return;
     pantryScopeFilter = chip.dataset.scope;
-    document.querySelectorAll("#pantry-scope-filters .chip").forEach((c) => c.classList.remove("active"));
-    chip.classList.add("active");
+    syncPantryFilterUI();
     renderPantry();
   });
 
@@ -3205,8 +3282,7 @@
     const chip = e.target.closest(".chip");
     if (!chip) return;
     locationFilter = chip.dataset.loc;
-    document.querySelectorAll("#location-filters .chip").forEach((c) => c.classList.remove("active"));
-    chip.classList.add("active");
+    syncPantryFilterUI();
     renderPantry();
   });
 
