@@ -561,10 +561,14 @@
           <input type="text" id="rec-kids-side" placeholder="np. Dla dzieci ugotować makaron, ryż lub ziemniaki" />
         </label>
 
-        <label class="field">
-          <span>Krótki opis / notatki (opcjonalnie)</span>
-          <textarea id="rec-notes" rows="3" placeholder="np. Wymieszać wszystko, smażyć po 2 minuty z każdej strony..."></textarea>
-        </label>
+        <div class="field">
+          <div class="ingredients-header" style="margin-bottom:4px;">
+            <span>📝 Przygotowanie krok po kroku / notatki</span>
+            <button type="button" class="btn btn-sm btn-secondary" id="btn-rec-steps-template">📋 Szablon 1. 2. 3.</button>
+          </div>
+          <textarea id="rec-notes" rows="4" placeholder="1. Przygotuj składniki...&#10;2. Smaż / piecz...&#10;3. Podawaj z..."></textarea>
+          <p id="rec-active-rules-hint" class="field-hint hidden" style="margin:4px 0 0"></p>
+        </div>
 
         <div class="modal-footer">
           <button type="button" class="btn btn-danger hidden" id="btn-delete-recipe">Usuń</button>
@@ -682,6 +686,30 @@
           </form>
         </div>
         <hr class="divider" />
+        <div class="family-settings-box">
+          <h4>📜 Reguły kuchni i tworzenia przepisów (AI)</h4>
+          <p class="field-hint">Zaznacz styl, sprzęt i zasady — Analityk AI zawsze będzie się do nich stosował przy wymyślaniu, przerabianiu i planowaniu dań.</p>
+          <div class="filter-chips" id="recipe-rules-presets" style="margin-bottom:10px;">
+            <button type="button" class="chip" data-rule-preset="Mam Airfryer (frytkownica beztłuszczowa)">🔥 Airfryer</button>
+            <button type="button" class="chip" data-rule-preset="Lubię dania z piekarnika">🥘 Piekarnik</button>
+            <button type="button" class="chip" data-rule-preset="Preferuję dania jednogarnkowe (mniej zmywania)">🍲 Jednogarnkowe</button>
+            <button type="button" class="chip" data-rule-preset="Czas przygotowania maksymalnie 30 minut">⏱️ Max 30 min</button>
+            <button type="button" class="chip" data-rule-preset="Opis przygotowania zawsze w ponumerowanych krokach 1. 2. 3.">📝 Krok po kroku (1. 2. 3.)</button>
+            <button type="button" class="chip" data-rule-preset="Łagodne przyprawianie, bez bardzo ostrych przypraw">🌶️ Łagodne / bez ostrego</button>
+            <button type="button" class="chip" data-rule-preset="Smaki przyjazne dzieciom">👶 Przyjazne dzieciom</button>
+            <button type="button" class="chip" data-rule-preset="Proste, codzienne składniki bez egzotycznych dodatków">💰 Proste składniki</button>
+          </div>
+          <label class="field" style="margin-bottom:8px;">
+            <span>🚫 Czego nie lubicie / alergie</span>
+            <input type="text" id="rules-dislikes" placeholder="np. bez kolendry, bez owoców morza, bez selera..." />
+          </label>
+          <label class="field" style="margin-bottom:8px;">
+            <span>✨ Własne reguły dla AI i przepisów</span>
+            <textarea id="rules-custom" rows="2" placeholder="np. Zawsze podawaj temperaturę i czas pieczenia; najpierw zużywaj otwarte produkty..."></textarea>
+          </label>
+          <button type="button" class="btn btn-sm btn-primary" id="btn-save-recipe-rules">💾 Zapisz reguły kuchni</button>
+        </div>
+        <hr class="divider" />
         <p class="muted">Dane są obecnie zapisywane lokalnie w tej przeglądarce. Możesz zrobić kopię zapasową lub przywrócić dane przykładowe.</p>
         <div class="settings-actions">
           <button type="button" class="btn btn-secondary" id="btn-export-json">⬇️ Pobierz kopię (JSON)</button>
@@ -696,31 +724,46 @@
     </div>
   </div>
 
-  <!-- MODAL: Plan a meal -->
+  <!-- MODAL: Plan a meal / Dinner Calendar -->
   <div id="modal-plan" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-backdrop"></div>
     <div class="modal-card modal-sm">
       <div class="modal-header">
-        <h3>📅 Zaplanuj posiłek</h3>
+        <h3 id="modal-plan-title">📅 Zaplanuj obiad</h3>
         <button class="icon-btn modal-close" aria-label="Zamknij">✕</button>
       </div>
       <form id="form-plan" class="modal-body">
-        <input type="hidden" id="plan-rec-id" />
-        <p id="plan-rec-name" class="strong-text"></p>
-        <label class="field">
-          <span>Kiedy?</span>
-          <select id="plan-day">
-            <option value="Dziś">Dziś</option>
-            <option value="Jutro">Jutro</option>
-            <option value="Poniedziałek">Poniedziałek</option>
-            <option value="Wtorek">Wtorek</option>
-            <option value="Środa">Środa</option>
-            <option value="Czwartek">Czwartek</option>
-            <option value="Piątek">Piątek</option>
-            <option value="Sobota">Sobota</option>
-            <option value="Niedziela">Niedziela</option>
-          </select>
-        </label>
+        <input type="hidden" id="plan-mode" value="idea" />
+        <div class="plan-mode-switch" id="plan-mode-switch">
+          <button type="button" class="chip active" data-plan-mode="idea">💡 Własny pomysł</button>
+          <button type="button" class="chip" data-plan-mode="recipe">📖 Zapisany przepis</button>
+        </div>
+
+        <div id="plan-idea-fields">
+          <label class="field">
+            <span>Pomysł na obiad (bez zakładania przepisu)</span>
+            <input type="text" id="plan-custom-title" placeholder="np. Zupa pomidorowa z makaronem, kurczak z airfryera..." />
+          </label>
+          <button type="button" class="btn btn-sm btn-secondary" id="btn-plan-ai-suggest" style="margin-top:6px; width:100%;">✨ Podpowiedź AI z zapasów na ten dzień</button>
+        </div>
+
+        <div id="plan-recipe-fields" class="hidden">
+          <label class="field">
+            <span>Wybierz przepis z bazy</span>
+            <select id="plan-recipe-select"></select>
+          </label>
+        </div>
+
+        <div class="field">
+          <span>Data</span>
+          <input type="date" id="plan-date" required />
+          <div class="filter-chips" id="plan-date-quick" style="margin-top:4px">
+            <button type="button" class="chip" data-date-offset="0">Dziś</button>
+            <button type="button" class="chip" data-date-offset="1">Jutro</button>
+            <button type="button" class="chip" data-date-offset="2">Pojutrze</button>
+          </div>
+        </div>
+
         <label class="field">
           <span>Dla kogo?</span>
           <select id="plan-member"></select>
@@ -737,7 +780,7 @@
         <div class="modal-footer">
           <div class="spacer"></div>
           <button type="button" class="btn btn-secondary modal-close">Anuluj</button>
-          <button type="submit" class="btn btn-primary">Dodaj do planu</button>
+          <button type="submit" class="btn btn-primary">💾 Zapisz w kalendarzu</button>
         </div>
       </form>
     </div>

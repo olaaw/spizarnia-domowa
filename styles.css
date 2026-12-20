@@ -1467,6 +1467,162 @@ body {
   border-top: 1px solid var(--border);
 }
 
+/* Weekly Dinner Calendar */
+.calendar-header-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.calendar-nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.calendar-week-label {
+  font-size: 0.82rem;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 980px) {
+  .calendar-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 520px) {
+  .calendar-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.calendar-day-card {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 76px;
+}
+
+.calendar-day-card.is-today {
+  border-color: rgba(82, 183, 136, 0.55);
+  background: rgba(82, 183, 136, 0.06);
+}
+
+.calendar-day-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.calendar-day-title {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.calendar-today-dot {
+  font-size: 0.68rem;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(82, 183, 136, 0.2);
+  color: var(--primary);
+  font-weight: 700;
+}
+
+.calendar-add-btn {
+  background: transparent;
+  border: 1px dashed var(--border);
+  color: var(--muted);
+  border-radius: 8px;
+  padding: 2px 7px;
+  font-size: 0.74rem;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.calendar-add-btn:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.calendar-meal-item {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.8rem;
+}
+
+.calendar-meal-item.is-idea {
+  border-left: 3px solid var(--warn);
+}
+
+.calendar-meal-item.is-recipe {
+  border-left: 3px solid var(--primary);
+  cursor: pointer;
+}
+
+.calendar-meal-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.calendar-meal-name {
+  font-weight: 600;
+  line-height: 1.25;
+  word-break: break-word;
+}
+
+.calendar-meal-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.plan-mode-switch {
+  display: flex;
+  gap: 6px;
+}
+
+.plan-mode-switch .chip {
+  flex: 1;
+  text-align: center;
+  justify-content: center;
+}
+
+.recipe-notes {
+  white-space: pre-line;
+}
+
 /* Modals */
 .modal {
   position: fixed;
