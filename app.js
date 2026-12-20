@@ -49,6 +49,7 @@
     { key: "Wędliny", icon: "🥓", includeInRecipes: true },
     { key: "Nabiał", icon: "🥛", includeInRecipes: true },
     { key: "Mięso i ryby", icon: "🥩", includeInRecipes: true },
+    { key: "Mrożonki", icon: "❄️", includeInRecipes: true },
     { key: "Sypkie", icon: "🌾", includeInRecipes: true },
     { key: "Przetwory", icon: "🥫", includeInRecipes: true },
     { key: "Przyprawy", icon: "🧂", includeInRecipes: true },
@@ -116,6 +117,13 @@
       "zelberk", "udk", "skrzydelk", "piers z", "watrobk", "kaczka", "losos", "dorsz",
       "tunczyk", "makrel", "sledz", "pstrag", "krewetk", "ryba", "ryby", "filet", "mieso"
     ],
+    Mrożonki: [
+      "mrozon", "mrozony", "mrozona", "mrozone", "zamraz", "pierogi", "uszka", "kopytk",
+      "kluski slask", "pyzy", "frytki", "lody", "pizza mroz", "warzywa na patelni",
+      "mieszanka warzywn", "mieszanka chinsk", "nuggets", "paluszki ryb", "zapiekank",
+      "szpinak mroz", "truskawki mroz", "maliny mroz", "borowki mroz", "groszek mroz",
+      "brokuly mroz", "kalafior mroz", "fasolka mroz", "owoce mroz", "sorbet"
+    ],
     Sypkie: [
       "maka", "ryz", "makaron", "kasza", "platki", "owsian", "cukier", "erytrytol", "ksylitol",
       "bulka tarta", "drozdze", "proszek do piecz", "soda", "kakao", "skrobia", "budyn", "kisiel",
@@ -173,6 +181,7 @@
     const checkOrder = [
       "Apteczka",
       "Chemia",
+      "Mrożonki",
       "Pieczywo",
       "Wędliny",
       "Słodycze",
@@ -515,7 +524,8 @@
       pantryStaples: [...DEFAULT_PANTRY_STAPLES],
       shelves: [],
       pantryCategoryOrder: [],
-      shoppingCategoryOrders: {}
+      shoppingCategoryOrders: {},
+      shoppingHistory: []
     };
   }
 
@@ -534,8 +544,36 @@
       pantryStaples: [...DEFAULT_PANTRY_STAPLES],
       shelves: [],
       pantryCategoryOrder: [],
-      shoppingCategoryOrders: {}
+      shoppingCategoryOrders: {},
+      shoppingHistory: []
     };
+  }
+
+  const SHOPPING_HISTORY_MAX_DAYS = 30;
+  const SHOPPING_HISTORY_MAX_ITEMS = 100;
+
+  function pruneShoppingHistory(list) {
+    if (!Array.isArray(list)) return [];
+    const cutoff = Date.now() - SHOPPING_HISTORY_MAX_DAYS * 86400000;
+    return list
+      .filter((h) => h && h.name && (!h.archivedAt || Number(h.archivedAt) >= cutoff))
+      .slice(0, SHOPPING_HISTORY_MAX_ITEMS);
+  }
+
+  function archiveShoppingItem(item, reason = "removed") {
+    if (!item || !item.name) return;
+    if (!Array.isArray(state.shoppingHistory)) state.shoppingHistory = [];
+    state.shoppingHistory.unshift({
+      id: uid("sh"),
+      name: String(item.name).trim(),
+      category: item.category || getProductById(item.productId)?.category || "Inne",
+      amount: item.amount ?? null,
+      unit: item.unit || null,
+      productId: item.productId || null,
+      reason,
+      archivedAt: Date.now()
+    });
+    state.shoppingHistory = pruneShoppingHistory(state.shoppingHistory);
   }
 
   function normalizeState(raw) {
@@ -558,6 +596,7 @@
     if (!Array.isArray(s.shelves)) s.shelves = [];
     if (!Array.isArray(s.pantryCategoryOrder)) s.pantryCategoryOrder = [];
     if (!s.shoppingCategoryOrders || typeof s.shoppingCategoryOrders !== "object") s.shoppingCategoryOrders = {};
+    s.shoppingHistory = pruneShoppingHistory(s.shoppingHistory);
 
     if (!Array.isArray(s.shoppingLists) || s.shoppingLists.length === 0) {
       s.shoppingLists = [{ ...DEFAULT_SHOPPING_LIST }];
@@ -668,6 +707,7 @@
   let recipeFilter = "all";
   let memberFilter = "all"; // all | diet_keto | diet_standard | diet_shared | memberId
   let activeShoppingListId = "all";
+  let shoppingHistoryExpanded = false;
   let manualCatTouched = false;
   let pantryCompactView = false;
   let recipeCompactView = false;
@@ -681,7 +721,8 @@
   let pendingShopImagePath = "";
   let pendingProductImage = "";
   let pendingProductImagePath = "";
-  let selectedRecipeId = state.recipes[0]?.id || null;
+  let pendingProductEan = "";
+  let selectedRecipeId = window.innerWidth > 900 ? state.recipes[0]?.id || null : null;
   const collapsedSections = new Set(); // session-only collapsible section keys
 
   function isSectionCollapsed(key) {
@@ -870,12 +911,14 @@
   }
 
   function getDefaultLocationForCategory(category) {
+    if (category === "Mrożonki") return "zamrazarka";
     if (
       category === "Nabiał" ||
       category === "Warzywa" ||
       category === "Owoce" ||
       category === "Warzywa i owoce" ||
-      category === "Mięso i ryby"
+      category === "Mięso i ryby" ||
+      category === "Wędliny"
     ) {
       return "lodowka";
     }
@@ -1053,16 +1096,34 @@
 
   let toastTimer = null;
   let toastUndoHandler = null;
-  function showToast(msg, onUndo = null) {
+  function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     const el = document.getElementById("toast");
     const msgEl = document.getElementById("toast-msg");
     const undoBtn = document.getElementById("toast-undo");
     msgEl.textContent = msg;
     toastUndoHandler = onUndo;
+    undoBtn.textContent = actionLabel || "Cofnij";
     undoBtn.classList.toggle("hidden", !onUndo);
     el.classList.remove("hidden");
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.add("hidden"), onUndo ? 5000 : 2800);
+    toastTimer = setTimeout(() => el.classList.add("hidden"), onUndo ? 5500 : 2800);
+  }
+
+  function focusMealPlanBox() {
+    switchTab("recipes");
+    if (window.innerWidth <= 900) {
+      selectedRecipeId = null;
+      renderRecipes();
+    }
+    requestAnimationFrame(() => {
+      const box = document.getElementById("meal-plan-box");
+      if (box) {
+        box.scrollIntoView({ behavior: "smooth", block: "center" });
+        box.classList.remove("meal-plan-pulse");
+        void box.offsetWidth;
+        box.classList.add("meal-plan-pulse");
+      }
+    });
   }
 
   document.getElementById("toast-undo").addEventListener("click", () => {
@@ -1160,24 +1221,31 @@
 
     const prepBar = document.getElementById("pantry-prep-reminders");
     if (prepBar) {
+      const planCount = (state.mealPlan || []).length;
       const notes = (state.mealPlan || []).filter((m) => m.prepNote && m.prepNote.trim());
-      if (notes.length === 0) {
+      if (planCount === 0 && notes.length === 0) {
         prepBar.classList.add("hidden");
         prepBar.innerHTML = "";
       } else {
         prepBar.classList.remove("hidden");
-        prepBar.innerHTML = `
-          <strong>🔔 Do zrobienia w kuchni:</strong>
-          ${notes
-            .map((m) => {
-              const rec = state.recipes.find((r) => r.id === m.recipeId);
-              const title = rec ? rec.name : "Posiłek";
-              return `<span class="prep-reminder-pill">${escapeHtml(m.day)} (${escapeHtml(title)}): ${escapeHtml(
-                m.prepNote
-              )}</span>`;
-            })
-            .join("")}
-        `;
+        const planSummaryBtn =
+          planCount > 0
+            ? `<button type="button" class="prep-plan-jump" id="btn-pantry-jump-plan">📅 Zaplanowane posiłki (${planCount}) — Zobacz plan →</button>`
+            : "";
+        const notesHtml =
+          notes.length > 0
+            ? `<strong>🔔 Do zrobienia w kuchni:</strong>
+               ${notes
+                 .map((m) => {
+                   const rec = state.recipes.find((r) => r.id === m.recipeId);
+                   const title = rec ? rec.name : "Posiłek";
+                   return `<span class="prep-reminder-pill">${escapeHtml(m.day)} (${escapeHtml(title)}): ${escapeHtml(
+                     m.prepNote
+                   )}</span>`;
+                 })
+                 .join("")}`
+            : "";
+        prepBar.innerHTML = `${planSummaryBtn}${notesHtml}`;
       }
     }
 
@@ -1866,8 +1934,8 @@
       return;
     }
 
-    if (!filtered.some((r) => r.id === selectedRecipeId)) {
-      selectedRecipeId = filtered[0].id;
+    if (selectedRecipeId && !filtered.some((r) => r.id === selectedRecipeId)) {
+      selectedRecipeId = window.innerWidth > 900 ? filtered[0].id : null;
     }
 
     const renderRecipeCardItem = (r) => {
@@ -2103,6 +2171,13 @@
 
     detailEl.classList.remove("hidden");
     detailEl.innerHTML = `
+      <div class="recipe-detail-topbar">
+        <button type="button" class="btn btn-sm btn-secondary" data-action="close-recipe-detail">← Wróć do listy</button>
+        <div class="recipe-detail-topbar-right">
+          <button type="button" class="btn btn-sm btn-secondary" data-action="edit-recipe" data-id="${activeRecipe.id}">✏️ Edytuj</button>
+          <button type="button" class="icon-btn" data-action="close-recipe-detail" aria-label="Zamknij przepis" title="Zamknij podgląd przepisu">✕</button>
+        </div>
+      </div>
       <div class="recipe-detail-header">
         <div>
           <h3>${escapeHtml(activeRecipe.name)}</h3>
@@ -2115,7 +2190,6 @@
           </div>
           ${activeTagsHtml || activeMembersHtml ? `<div class="tag-row" style="margin-top:6px">${activeTagsHtml}${activeMembersHtml}</div>` : ""}
         </div>
-        <button class="btn btn-sm btn-secondary" data-action="edit-recipe" data-id="${activeRecipe.id}">✏️ Edytuj</button>
       </div>
 
       ${familyMatchHtml}
@@ -2268,12 +2342,47 @@
         ? state.shoppingList
         : state.shoppingList.filter((i) => (i.listId || DEFAULT_SHOPPING_LIST.id) === activeShoppingListId);
 
+    const buildHistoryHtml = () => {
+      const hist = pruneShoppingHistory(state.shoppingHistory || []);
+      if (hist.length === 0) return "";
+      const rows = hist
+        .map((h) => {
+          const dt = h.archivedAt
+            ? new Date(h.archivedAt).toLocaleDateString("pl-PL", { day: "2-digit", month: "2-digit" })
+            : "";
+          const badge = h.reason === "bought" ? "✅ Kupiono" : "🗑️ Usunięto";
+          const qty = h.amount && h.unit && h.unit !== "status" ? ` · ${formatNum(h.amount)} ${escapeHtml(h.unit)}` : "";
+          return `
+            <div class="shop-history-row" data-hist-id="${h.id}">
+              <div class="shop-history-info">
+                <strong>${escapeHtml(h.name)}</strong>
+                <span class="muted">${badge}${qty}${dt ? ` · ${dt}` : ""}</span>
+              </div>
+              <button type="button" class="btn btn-sm btn-secondary" data-action="restore-history-item" data-hist-id="${h.id}">+ Dodaj</button>
+            </div>
+          `;
+        })
+        .join("");
+      return `
+        <div class="shop-group shop-history-group collapsible-section ${shoppingHistoryExpanded ? "" : "is-collapsed"}">
+          <div class="collapsible-header shop-group-title" data-action="toggle-shop-history">
+            <span class="collapsible-title-left"><span class="collapse-chevron">▾</span> 📜 Historia / Archiwum zakupów (${hist.length})</span>
+            <button type="button" class="btn btn-sm btn-secondary" id="btn-clear-shop-history" title="Usuń całą historię zakupów">🧹 Wyczyść</button>
+          </div>
+          <div class="collapsible-body">
+            <p class="field-hint" style="margin:0 0 8px">Trzyma automatycznie ostatnie 30 dni (maks. 100 pozycji) — starsze same znikają.</p>
+            <div class="shop-history-list">${rows}</div>
+          </div>
+        </div>
+      `;
+    };
+
     if (visibleItems.length === 0) {
       const activeListObj = activeShoppingListId === "all" ? null : getShoppingListById(activeShoppingListId);
       const emptyLabel = activeListObj
         ? `Lista „${escapeHtml(activeListObj.name)}” jest pusta 🎉`
         : "Lista zakupów jest pusta 🎉";
-      listEl.innerHTML = `<div class="empty-state">${emptyLabel}</div>`;
+      listEl.innerHTML = `<div class="empty-state">${emptyLabel}</div>${buildHistoryHtml()}`;
       return;
     }
 
@@ -2374,7 +2483,7 @@
         `
         : "";
 
-    listEl.innerHTML = groupsHtml + checkedHtml;
+    listEl.innerHTML = groupsHtml + checkedHtml + buildHistoryHtml();
   }
 
   function renderAll() {
@@ -2428,6 +2537,7 @@
     const deleteBtn = document.getElementById("btn-delete-product");
     pendingProductImage = "";
     pendingProductImagePath = "";
+    pendingProductEan = "";
     const imgWrap = document.getElementById("prod-image-preview-wrap");
     if (imgWrap) imgWrap.classList.add("hidden");
     const openedCb = document.getElementById("prod-is-opened");
@@ -2440,6 +2550,7 @@
     if (productId) {
       const p = getProductById(productId);
       if (!p) return;
+      pendingProductEan = p.ean || "";
       document.getElementById("modal-product-title").textContent = "Edytuj produkt";
       document.getElementById("prod-id").value = p.id;
       document.getElementById("prod-name").value = p.name;
@@ -2503,6 +2614,7 @@
       document.getElementById("prod-mode").value = "quantity";
       document.getElementById("prod-carbs").value = "";
       if (prefill) {
+        if (prefill.ean) pendingProductEan = String(prefill.ean).replace(/\D/g, "");
         if (prefill.name) document.getElementById("prod-name").value = prefill.name;
         if (prefill.category) document.getElementById("prod-category").value = migrateCategoryName(prefill.category, prefill.name);
         if (prefill.shelfId && document.getElementById("prod-shelf")) {
@@ -3024,6 +3136,7 @@
   document.getElementById("btn-remove-prod-image")?.addEventListener("click", () => {
     pendingProductImage = "";
     pendingProductImagePath = "";
+    pendingProductEan = "";
     document.getElementById("prod-image-preview-wrap")?.classList.add("hidden");
   });
 
@@ -3082,6 +3195,9 @@
       shelfId: document.getElementById("prod-shelf")?.value || "",
       mode
     };
+    if (pendingProductEan || prevProd?.ean) {
+      base.ean = pendingProductEan || prevProd.ean;
+    }
     if (mode === "quantity") {
       base.unit = document.getElementById("prod-unit").value;
       base.minThreshold = Math.max(0, Number(document.getElementById("prod-min").value) || 0);
@@ -3367,21 +3483,22 @@
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
-  async function callGeminiUnified(apiKey, parts, { expectJson = true, temperature = 0.25 } = {}) {
-    const body = {
-      contents: [{ parts }],
-      generationConfig: {
-        temperature,
-        ...(expectJson ? { responseMimeType: "application/json" } : {})
-      }
-    };
-
+  async function callGeminiUnified(apiKey, parts, { expectJson = true, temperature = 0.25, fast = true } = {}) {
     const models = getGeminiModelChain();
     let lastError = "Nie udało się połączyć z Gemini API";
 
     for (let idx = 0; idx < models.length; idx++) {
       const model = models[idx];
+      let useNoThinking = fast && /^gemini-2\.5-/i.test(model);
       for (let attempt = 0; attempt < 2; attempt++) {
+        const body = {
+          contents: [{ parts }],
+          generationConfig: {
+            temperature,
+            ...(expectJson ? { responseMimeType: "application/json" } : {}),
+            ...(useNoThinking ? { thinkingConfig: { thinkingBudget: 0 } } : {})
+          }
+        };
         let resp;
         try {
           resp = await fetch(
@@ -3404,6 +3521,11 @@
 
         const data = await resp.json().catch(() => ({}));
         const apiMsg = data?.error?.message || `Błąd API (${resp.status})`;
+
+        if (resp.status === 400 && useNoThinking && /thinking/i.test(apiMsg)) {
+          useNoThinking = false;
+          continue;
+        }
 
         // On temporary overload / rate limit / server error -> short retry, then fallback to next model!
         if (resp.status === 503 || resp.status === 429 || resp.status >= 500) {
@@ -3948,6 +4070,9 @@ Zwróć WYŁĄCZNIE poprawny JSON:
     if (!card) return;
     selectedRecipeId = card.dataset.recipeId;
     renderRecipes();
+    if (window.innerWidth <= 900) {
+      document.getElementById("recipe-detail")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
   });
 
   document.getElementById("btn-add-recipe").addEventListener("click", () => openRecipeModal());
@@ -4104,6 +4229,12 @@ Zwróć WYŁĄCZNIE poprawny JSON:
     const btn = e.target.closest("[data-action]");
     if (!btn) return;
     const action = btn.dataset.action;
+
+    if (action === "close-recipe-detail") {
+      selectedRecipeId = null;
+      renderRecipes();
+      return;
+    }
 
     if (action === "edit-prod-carbs") {
       const prodId = btn.dataset.prodId;
@@ -4785,16 +4916,46 @@ Zwróć WYŁĄCZNIE poprawny JSON:
     showToast(`Zapisano stan otwartego opakowania: ${prod.name}`);
   });
 
-  // Barcode Scanner (BarcodeDetector + Open Food Facts)
+  // Barcode Scanner (BarcodeDetector + ZXing fallback + Torch + EAN Match + AI Label + Batch Mode)
   let barcodeStream = null;
-  let barcodeScanRaf = null;
+  let barcodeScanTimer = null;
   let barcodeScanning = false;
+  let barcodeTorchOn = false;
+  let barcodeZxingReader = null;
+  let barcodeLastScannedEan = "";
+  let barcodeLastScannedAt = 0;
+  let barcodeBatchItems = [];
+  let barcodeResumeHandler = null;
+
+  function playBarcodeBeep() {
+    try {
+      if (navigator.vibrate) navigator.vibrate(60);
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = 880;
+      gain.gain.value = 0.08;
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.09);
+      setTimeout(() => ctx.close().catch(() => {}), 200);
+    } catch {}
+  }
 
   function stopBarcodeScanner() {
     barcodeScanning = false;
-    if (barcodeScanRaf) {
-      cancelAnimationFrame(barcodeScanRaf);
-      barcodeScanRaf = null;
+    barcodeTorchOn = false;
+    if (barcodeScanTimer) {
+      clearTimeout(barcodeScanTimer);
+      barcodeScanTimer = null;
+    }
+    if (barcodeZxingReader) {
+      try { barcodeZxingReader.reset(); } catch {}
+      barcodeZxingReader = null;
     }
     if (barcodeStream) {
       barcodeStream.getTracks().forEach((t) => t.stop());
@@ -4802,6 +4963,69 @@ Zwróć WYŁĄCZNIE poprawny JSON:
     }
     const video = document.getElementById("barcode-video");
     if (video) video.srcObject = null;
+    const torchBtn = document.getElementById("btn-barcode-torch");
+    if (torchBtn) {
+      torchBtn.classList.add("hidden");
+      torchBtn.classList.remove("active");
+      torchBtn.textContent = "🔦 Latarka";
+    }
+  }
+
+  function renderBarcodeBatchLog() {
+    const logEl = document.getElementById("barcode-batch-log");
+    if (!logEl) return;
+    if (barcodeBatchItems.length === 0) {
+      logEl.classList.add("hidden");
+      logEl.innerHTML = "";
+      return;
+    }
+    logEl.classList.remove("hidden");
+    logEl.innerHTML = `
+      <div class="barcode-batch-header">🔁 Zeskanowano w serii: ${barcodeBatchItems.length}</div>
+      ${barcodeBatchItems
+        .map(
+          (b) => `
+          <div class="barcode-batch-row">
+            <span>✅ <strong>${escapeHtml(b.name)}</strong> <span class="muted">(${escapeHtml(b.note)})</span></span>
+            <button type="button" class="icon-btn" data-batch-edit="${b.productId}" title="Edytuj produkt">✏️</button>
+          </div>`
+        )
+        .join("")}
+    `;
+  }
+
+  function findProductByEan(cleanEan) {
+    if (!cleanEan) return null;
+    return state.products.find((p) => p.ean && String(p.ean).replace(/\D/g, "") === cleanEan) || null;
+  }
+
+  function addOneUnitToExistingProduct(prod) {
+    if (!prod) return "";
+    if (prod.mode === "status") {
+      prod.status = "ok";
+      saveState();
+      renderAll();
+      return "ustawiono 🟢 Mam";
+    }
+    const loc = getPreferredLocation(prod);
+    const step = prod.unit === "szt." ? 1 : getStepForUnit(prod.unit);
+    if (!prod.stock) prod.stock = { lodowka: 0, kuchnia: 0, spizarnia: 0, zamrazarka: 0 };
+    prod.stock[loc] = Number(((Number(prod.stock[loc]) || 0) + step).toFixed(2));
+    saveState();
+    renderAll();
+    const locMeta = LOCATIONS.find((l) => l.id === loc);
+    return `+${formatNum(step)} ${prod.unit} → ${locMeta ? locMeta.label : loc}`;
+  }
+
+  function scheduleBatchResume(statusText) {
+    const statusEl = document.getElementById("barcode-status");
+    if (statusEl && statusText) statusEl.textContent = statusText;
+    setTimeout(() => {
+      const modal = document.getElementById("modal-barcode");
+      if (modal && !modal.classList.contains("hidden") && typeof barcodeResumeHandler === "function") {
+        barcodeResumeHandler();
+      }
+    }, 1300);
   }
 
   async function lookupBarcodeOpenFoodFacts(ean) {
@@ -4810,7 +5034,60 @@ Zwróć WYŁĄCZNIE poprawny JSON:
       showToast("Wpisz poprawny kod kreskowy (min. 6 cyfr)");
       return;
     }
+    const now = Date.now();
+    if (cleanEan === barcodeLastScannedEan && now - barcodeLastScannedAt < 2000) {
+      return;
+    }
+    barcodeLastScannedEan = cleanEan;
+    barcodeLastScannedAt = now;
+    playBarcodeBeep();
+
+    const isBatch = Boolean(document.getElementById("barcode-batch-mode")?.checked);
     const statusEl = document.getElementById("barcode-status");
+    const matchBox = document.getElementById("barcode-match-box");
+    if (matchBox) {
+      matchBox.classList.add("hidden");
+      matchBox.innerHTML = "";
+    }
+
+    // 1. Check if product with this EAN already exists in Pantry!
+    const existing = findProductByEan(cleanEan);
+    if (existing) {
+      if (isBatch) {
+        const note = addOneUnitToExistingProduct(existing);
+        barcodeBatchItems.unshift({ productId: existing.id, name: existing.name, note });
+        renderBarcodeBatchLog();
+        showToast(`✅ ${existing.name} (${note})`);
+        scheduleBatchResume(`✅ Dodano: ${existing.name} — skanuj kolejny kod...`);
+        return;
+      }
+      if (statusEl) statusEl.textContent = `✅ Rozpoznano produkt z Twojej Spiżarni (EAN ${cleanEan})`;
+      if (matchBox) {
+        const loc = getPreferredLocation(existing);
+        const locMeta = LOCATIONS.find((l) => l.id === loc);
+        const addLabel =
+          existing.mode === "status"
+            ? "🟢 Oznacz jako Mam"
+            : `+${formatNum(existing.unit === "szt." ? 1 : getStepForUnit(existing.unit))} ${existing.unit} (${locMeta ? locMeta.label : loc})`;
+        matchBox.classList.remove("hidden");
+        matchBox.innerHTML = `
+          <div class="barcode-match-card">
+            <div>
+              <strong>✅ Masz już w Spiżarni: ${escapeHtml(existing.name)}</strong>
+              <div class="muted" style="font-size:0.8rem">${escapeHtml(existing.category)}</div>
+            </div>
+            <div class="barcode-match-actions">
+              <button type="button" class="btn btn-sm btn-primary" data-barcode-action="add-existing" data-prod-id="${existing.id}">${escapeHtml(addLabel)}</button>
+              <button type="button" class="btn btn-sm btn-secondary" data-barcode-action="edit-existing" data-prod-id="${existing.id}">✏️ Edytuj</button>
+              <button type="button" class="btn btn-sm btn-secondary" data-barcode-action="resume-scan">📷 Skanuj inny</button>
+            </div>
+          </div>
+        `;
+      }
+      return;
+    }
+
+    // 2. Lookup in Open Food Facts
     if (statusEl) statusEl.textContent = `⏳ Szukam kodu ${cleanEan} w Open Food Facts...`;
     try {
       const resp = await fetch(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(cleanEan)}.json`);
@@ -4840,9 +5117,59 @@ Zwróć WYŁĄCZNIE poprawny JSON:
           : null;
 
         const guessedCat = guessCategoryByName(fullName);
+
+        // Also check if a product with matching name already exists -> bind EAN!
+        const byName = findMatchingProduct(fullName);
+        if (byName && isBatch) {
+          byName.ean = cleanEan;
+          const note = addOneUnitToExistingProduct(byName);
+          barcodeBatchItems.unshift({ productId: byName.id, name: byName.name, note });
+          renderBarcodeBatchLog();
+          showToast(`✅ ${byName.name} (${note})`);
+          scheduleBatchResume(`✅ Dodano: ${byName.name} — skanuj kolejny kod...`);
+          return;
+        }
+
+        if (isBatch) {
+          const defLoc = getDefaultLocationForCategory(guessedCat);
+          const newProd = {
+            id: uid("p"),
+            name: fullName,
+            category: guessedCat,
+            ean: cleanEan,
+            mode: "quantity",
+            unit: "szt.",
+            minThreshold: 0,
+            stock: { lodowka: 0, kuchnia: 0, spizarnia: 0, zamrazarka: 0, [defLoc]: 1 },
+            expiryEntries: []
+          };
+          if (pkgAmt) {
+            newProd.packageAmount = pkgAmt;
+            newProd.packageUnit = pkgUnit;
+          }
+          if (carbsVal !== null) {
+            newProd.carbsPerBase = carbsVal;
+            newProd.carbsBasis = pkgUnit === "ml" ? "100ml" : "100g";
+          }
+          state.products.unshift(newProd);
+          saveState();
+          renderAll();
+          const locMeta = LOCATIONS.find((l) => l.id === defLoc);
+          barcodeBatchItems.unshift({
+            productId: newProd.id,
+            name: fullName,
+            note: `nowy · 1 szt. → ${locMeta ? locMeta.label : defLoc}`
+          });
+          renderBarcodeBatchLog();
+          showToast(`📷 Dodano do Spiżarni: ${fullName}`);
+          scheduleBatchResume(`✅ Dodano: ${fullName} — skanuj kolejny kod...`);
+          return;
+        }
+
         stopBarcodeScanner();
         closeModal("modal-barcode");
         openProductModal(null, false, {
+          ean: cleanEan,
           name: fullName,
           category: guessedCat,
           unit: "szt.",
@@ -4853,67 +5180,327 @@ Zwróć WYŁĄCZNIE poprawny JSON:
         });
         showToast(`📷 Rozpoznano: ${fullName}`);
       } else {
-        if (statusEl) statusEl.textContent = `Nie znaleziono kodu ${cleanEan} w bazie Open Food Facts — możesz dodać produkt ręcznie.`;
-        showToast("Nie znaleziono tego kodu w bazie — wpisz nazwę ręcznie");
+        if (statusEl) statusEl.textContent = `Nie znaleziono kodu ${cleanEan} w bazie Open Food Facts.`;
+        if (matchBox) {
+          matchBox.classList.remove("hidden");
+          matchBox.innerHTML = `
+            <div class="barcode-match-card">
+              <div style="font-size:0.84rem">Kod <strong>${escapeHtml(cleanEan)}</strong> nie występuje w Open Food Facts. Możesz odczytać etykietę przez AI lub wpisać produkt ręcznie (zapiszemy kod EAN na przyszłość).</div>
+              <div class="barcode-match-actions">
+                <button type="button" class="btn btn-sm btn-primary" data-barcode-action="ai-photo-ean" data-ean="${escapeHtml(cleanEan)}">📷 Odczytaj z etykiety (AI)</button>
+                <button type="button" class="btn btn-sm btn-secondary" data-barcode-action="manual-add-ean" data-ean="${escapeHtml(cleanEan)}">➕ Dodaj ręcznie</button>
+                <button type="button" class="btn btn-sm btn-secondary" data-barcode-action="resume-scan">🔄 Skanuj dalej</button>
+              </div>
+            </div>
+          `;
+        }
       }
     } catch {
       if (statusEl) statusEl.textContent = "Błąd połączenia z bazą Open Food Facts.";
       showToast("Nie udało się połączyć z bazą kodów kreskowych");
+      if (isBatch) scheduleBatchResume();
     }
+  }
+
+  function loadScriptOnce(src, globalCheck) {
+    if (globalCheck()) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const existing = document.querySelector(`script[src="${src}"]`);
+      if (existing) {
+        existing.addEventListener("load", () => resolve(Boolean(globalCheck())), { once: true });
+        existing.addEventListener("error", () => resolve(false), { once: true });
+        return;
+      }
+      const s = document.createElement("script");
+      s.src = src;
+      s.async = true;
+      s.onload = () => resolve(Boolean(globalCheck()));
+      s.onerror = () => resolve(false);
+      document.head.appendChild(s);
+    });
+  }
+
+  async function scanProductPhotoWithAi(dataUrl, fallbackEan = "") {
+    const apiKey = (localStorage.getItem(GEMINI_KEY_STORAGE) || "").trim();
+    if (!apiKey) {
+      showToast("Wpisz najpierw klucz Gemini API w ⚙️ Ustawieniach, aby odczytywać etykiety przez AI");
+      return;
+    }
+    const statusEl = document.getElementById("barcode-status");
+    if (statusEl) statusEl.textContent = "⏳ AI odczytuje nazwę, gramaturę i węglowodany z etykiety...";
+    const base64 = String(dataUrl || "").split(",")[1];
+    if (!base64) return;
+    const prompt = `Odczytaj produkt spożywczy lub domowy z tego zdjęcia opakowania / etykiety.
+Zwróć WYŁĄCZNIE poprawny JSON po polsku:
+{
+  "name": "Nazwa produktu (krótko i konkretnie, z marką jeśli widać)",
+  "category": "Jedna z: Warzywa, Owoce, Pieczywo, Wędliny, Nabiał, Mięso i ryby, Mrożonki, Sypkie, Przetwory, Przyprawy, Napoje, Słodycze, Apteczka, Chemia, Inne",
+  "packageAmount": 500,
+  "packageUnit": "g lub ml (albo null jeśli nie widać)",
+  "carbsPerBase": 12.5,
+  "carbsBasis": "100g lub 100ml (albo null jeśli nie widać tabeli wartości odżywczych)"
+}`;
+    try {
+      const parsed = await callGeminiUnified(
+        apiKey,
+        [
+          { text: prompt },
+          { inline_data: { mime_type: "image/jpeg", data: base64 } }
+        ],
+        { expectJson: true, temperature: 0.2, fast: true }
+      );
+      const fullName = String(parsed?.name || "").trim();
+      if (!fullName) {
+        showToast("AI nie rozpoznało produktu na zdjęciu — spróbuj bliżej etykiety");
+        if (statusEl) statusEl.textContent = "Nie udało się odczytać etykiety — spróbuj ponownie.";
+        return;
+      }
+      const guessedCat = migrateCategoryName(parsed.category || guessCategoryByName(fullName), fullName);
+      const pkgAmt = parsed.packageAmount > 0 ? Number(parsed.packageAmount) : null;
+      const pkgUnit = parsed.packageUnit === "ml" ? "ml" : "g";
+      const carbsVal =
+        parsed.carbsPerBase !== null && parsed.carbsPerBase !== undefined && !Number.isNaN(Number(parsed.carbsPerBase))
+          ? Number(Number(parsed.carbsPerBase).toFixed(1))
+          : null;
+
+      stopBarcodeScanner();
+      closeModal("modal-barcode");
+      openProductModal(null, false, {
+        ean: fallbackEan,
+        name: fullName,
+        category: guessedCat,
+        unit: "szt.",
+        packageAmount: pkgAmt,
+        packageUnit: pkgUnit,
+        carbsPerBase: carbsVal,
+        carbsBasis: parsed.carbsBasis === "100ml" || pkgUnit === "ml" ? "100ml" : "100g"
+      });
+      showToast(`✨ AI odczytało etykietę: ${fullName}`);
+    } catch (err) {
+      if (statusEl) statusEl.textContent = `⚠️ Błąd odczytu AI: ${err.message || "spróbuj ponownie"}`;
+      showToast("Nie udało się odczytać etykiety przez AI");
+    }
+  }
+
+  function captureVideoFrameDataUrl(video) {
+    if (!video || video.readyState < 2 || !video.videoWidth) return null;
+    const canvas = document.createElement("canvas");
+    const scale = Math.min(1, 1024 / video.videoWidth);
+    canvas.width = Math.round(video.videoWidth * scale);
+    canvas.height = Math.round(video.videoHeight * scale);
+    canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/jpeg", 0.82);
   }
 
   async function openBarcodeScannerModal() {
     openModal("modal-barcode");
     const statusEl = document.getElementById("barcode-status");
     const manualInput = document.getElementById("barcode-manual-input");
+    const matchBox = document.getElementById("barcode-match-box");
+    const torchBtn = document.getElementById("btn-barcode-torch");
     if (manualInput) manualInput.value = "";
+    if (matchBox) {
+      matchBox.classList.add("hidden");
+      matchBox.innerHTML = "";
+    }
+    barcodeBatchItems = [];
+    barcodeLastScannedEan = "";
+    barcodeLastScannedAt = 0;
+    renderBarcodeBatchLog();
+
     const video = document.getElementById("barcode-video");
 
     if (!navigator.mediaDevices?.getUserMedia) {
-      if (statusEl) statusEl.textContent = "Brak dostępu do aparatu w tej przeglądarce — wpisz kod EAN ręcznie poniżej.";
+      if (statusEl) statusEl.textContent = "Brak dostępu do aparatu w tej przeglądarce — wpisz kod EAN ręcznie lub użyj zdjęcia z etykiety (AI).";
       return;
     }
 
     try {
       barcodeStream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: "environment" } },
+        video: {
+          facingMode: { ideal: "environment" },
+          width: { ideal: 1280 },
+          height: { ideal: 720 }
+        },
         audio: false
       });
       video.srcObject = barcodeStream;
       await video.play();
+
+      const track = barcodeStream.getVideoTracks()[0];
+      if (track) {
+        const caps = typeof track.getCapabilities === "function" ? track.getCapabilities() : {};
+        if (caps.focusMode && caps.focusMode.includes("continuous")) {
+          track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(() => {});
+        }
+        if (caps.torch && torchBtn) {
+          torchBtn.classList.remove("hidden");
+          torchBtn.classList.remove("active");
+          torchBtn.textContent = "🔦 Latarka";
+        }
+      }
     } catch {
-      if (statusEl) statusEl.textContent = "Nie udało się uruchomić aparatu (sprawdź uprawnienia) — możesz wpisać kod EAN ręcznie.";
+      if (statusEl) statusEl.textContent = "Nie udało się uruchomić aparatu (sprawdź uprawnienia) — wpisz kod EAN ręcznie lub użyj „Z etykiety (AI)”.";
       return;
     }
 
-    if ("BarcodeDetector" in window) {
+    const startNativeDetector = () => {
       try {
         const detector = new window.BarcodeDetector({ formats: ["ean_13", "ean_8", "upc_a", "upc_e", "code_128"] });
-        barcodeScanning = true;
-        if (statusEl) statusEl.textContent = "📷 Nakieruj zieloną linię na kod kreskowy...";
-        const scanFrame = async () => {
-          if (!barcodeScanning || !video || video.readyState < 2) {
-            if (barcodeScanning) barcodeScanRaf = requestAnimationFrame(scanFrame);
-            return;
-          }
-          try {
-            const codes = await detector.detect(video);
-            if (codes && codes.length > 0 && codes[0].rawValue) {
-              barcodeScanning = false;
-              await lookupBarcodeOpenFoodFacts(codes[0].rawValue);
-              return;
+        const runLoop = () => {
+          barcodeScanning = true;
+          if (statusEl) statusEl.textContent = "📷 Nakieruj zieloną linię na kod kreskowy...";
+          const tick = async () => {
+            if (!barcodeScanning) return;
+            if (video && video.readyState >= 2) {
+              try {
+                const codes = await detector.detect(video);
+                if (codes && codes.length > 0 && codes[0].rawValue) {
+                  barcodeScanning = false;
+                  await lookupBarcodeOpenFoodFacts(codes[0].rawValue);
+                  return;
+                }
+              } catch {}
             }
-          } catch {}
-          if (barcodeScanning) barcodeScanRaf = requestAnimationFrame(scanFrame);
+            if (barcodeScanning) barcodeScanTimer = setTimeout(tick, 180);
+          };
+          barcodeScanTimer = setTimeout(tick, 180);
         };
-        barcodeScanRaf = requestAnimationFrame(scanFrame);
+        barcodeResumeHandler = runLoop;
+        runLoop();
+        return true;
       } catch {
-        if (statusEl) statusEl.textContent = "Podgląd aparatu aktywny — jeśli automatyczny odczyt nie zadziała, wpisz cyfry kodu poniżej.";
+        return false;
+      }
+    };
+
+    const startZxingFallback = async () => {
+      if (statusEl) statusEl.textContent = "⏳ Ładuję zapasowy dekoder kodów kreskowych...";
+      const loaded = await loadScriptOnce(
+        "https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js",
+        () => Boolean(window.ZXing?.BrowserMultiFormatReader)
+      );
+      if (!loaded || !barcodeStream) {
+        if (statusEl) statusEl.textContent = "Podgląd aparatu aktywny — wpisz cyfry kodu poniżej lub kliknij „📷 Z etykiety (AI)”.";
+        return;
+      }
+      try {
+        barcodeZxingReader = new window.ZXing.BrowserMultiFormatReader();
+        const runZxing = () => {
+          barcodeScanning = true;
+          if (statusEl) statusEl.textContent = "📷 Nakieruj zieloną linię na kod kreskowy (tryb uniwersalny)...";
+          barcodeZxingReader.decodeFromVideoElementContinuously(video, (result) => {
+            if (barcodeScanning && result && result.getText) {
+              const code = result.getText();
+              if (code) {
+                barcodeScanning = false;
+                lookupBarcodeOpenFoodFacts(code);
+              }
+            }
+          });
+        };
+        barcodeResumeHandler = runZxing;
+        runZxing();
+      } catch {
+        if (statusEl) statusEl.textContent = "Wpisz cyfry kodu ręcznie poniżej lub użyj „📷 Z etykiety (AI)”.";
+      }
+    };
+
+    if ("BarcodeDetector" in window) {
+      if (!startNativeDetector()) {
+        await startZxingFallback();
       }
     } else {
-      if (statusEl) statusEl.textContent = "Twoja przeglądarka nie wspiera jeszcze automatycznego dekodera kodów — wpisz cyfry spod kodu kreskowego poniżej (na Chrome Android działa automatycznie).";
+      await startZxingFallback();
     }
   }
+
+  document.getElementById("btn-barcode-torch")?.addEventListener("click", async () => {
+    const track = barcodeStream?.getVideoTracks()?.[0];
+    if (!track) return;
+    barcodeTorchOn = !barcodeTorchOn;
+    try {
+      await track.applyConstraints({ advanced: [{ torch: barcodeTorchOn }] });
+      const btn = document.getElementById("btn-barcode-torch");
+      if (btn) {
+        btn.classList.toggle("active", barcodeTorchOn);
+        btn.textContent = barcodeTorchOn ? "🔦 Latarka: WŁ" : "🔦 Latarka";
+      }
+    } catch {
+      barcodeTorchOn = false;
+      showToast("Latarka nie jest obsługiwana w tej przeglądarce");
+    }
+  });
+
+  document.getElementById("btn-barcode-ai-photo")?.addEventListener("click", () => {
+    const video = document.getElementById("barcode-video");
+    const frame = captureVideoFrameDataUrl(video);
+    if (frame) {
+      barcodeScanning = false;
+      scanProductPhotoWithAi(frame);
+    } else {
+      document.getElementById("barcode-ai-file")?.click();
+    }
+  });
+
+  document.getElementById("barcode-ai-file")?.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    const dataUrl = await compressImage(file, 1024);
+    scanProductPhotoWithAi(dataUrl);
+  });
+
+  document.getElementById("barcode-match-box")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-barcode-action]");
+    if (!btn) return;
+    const act = btn.dataset.barcodeAction;
+    if (act === "add-existing") {
+      const prod = getProductById(btn.dataset.prodId);
+      if (prod) {
+        const note = addOneUnitToExistingProduct(prod);
+        showToast(`✅ ${prod.name} (${note})`);
+        stopBarcodeScanner();
+        closeModal("modal-barcode");
+      }
+    } else if (act === "edit-existing") {
+      const prodId = btn.dataset.prodId;
+      stopBarcodeScanner();
+      closeModal("modal-barcode");
+      if (prodId) openProductModal(prodId);
+    } else if (act === "ai-photo-ean") {
+      const ean = btn.dataset.ean || "";
+      const video = document.getElementById("barcode-video");
+      const frame = captureVideoFrameDataUrl(video);
+      if (frame) {
+        scanProductPhotoWithAi(frame, ean);
+      } else {
+        document.getElementById("barcode-ai-file")?.click();
+      }
+    } else if (act === "manual-add-ean") {
+      const ean = btn.dataset.ean || "";
+      stopBarcodeScanner();
+      closeModal("modal-barcode");
+      openProductModal(null, false, { ean, unit: "szt." });
+    } else if (act === "resume-scan") {
+      const matchBox = document.getElementById("barcode-match-box");
+      if (matchBox) {
+        matchBox.classList.add("hidden");
+        matchBox.innerHTML = "";
+      }
+      barcodeLastScannedEan = "";
+      if (typeof barcodeResumeHandler === "function") barcodeResumeHandler();
+    }
+  });
+
+  document.getElementById("barcode-batch-log")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-batch-edit]");
+    if (!btn) return;
+    const prodId = btn.dataset.batchEdit;
+    stopBarcodeScanner();
+    closeModal("modal-barcode");
+    if (prodId) openProductModal(prodId);
+  });
 
   document.getElementById("btn-scan-barcode")?.addEventListener("click", openBarcodeScannerModal);
   document.getElementById("btn-prod-scan-barcode")?.addEventListener("click", () => {
@@ -4990,11 +5577,13 @@ Zwróć WYŁĄCZNIE poprawny JSON:
     if (item?.imagePath && window.SpizarniaCloud?.getUser()) {
       window.SpizarniaCloud.deleteRecipeImage(item.imagePath);
     }
+    const itemToDel = state.shoppingList.find((s) => s.id === id);
+    if (itemToDel) archiveShoppingItem(itemToDel, itemToDel.checked ? "bought" : "removed");
     state.shoppingList = state.shoppingList.filter((s) => s.id !== id);
     saveState();
     closeModal("modal-shop-item");
     renderAll();
-    showToast("Usunięto z listy zakupów");
+    showToast("Usunięto z listy zakupów (zapisano w Historii)");
   });
 
   // Shopping lists bar events
@@ -5150,6 +5739,47 @@ Zwróć WYŁĄCZNIE poprawny JSON:
   });
 
   document.getElementById("shopping-list").addEventListener("click", (e) => {
+    if (e.target.id === "btn-clear-shop-history") {
+      e.stopPropagation();
+      if (!confirm("Wyczyścić całą historię zakupów?")) return;
+      state.shoppingHistory = [];
+      saveState();
+      renderShopping();
+      showToast("Wyczyszczono historię zakupów");
+      return;
+    }
+
+    if (e.target.closest("[data-action='toggle-shop-history']")) {
+      shoppingHistoryExpanded = !shoppingHistoryExpanded;
+      renderShopping();
+      return;
+    }
+
+    const restoreBtn = e.target.closest("[data-action='restore-history-item']");
+    if (restoreBtn) {
+      const h = (state.shoppingHistory || []).find((x) => x.id === restoreBtn.dataset.histId);
+      if (!h) return;
+      const matched = h.productId ? getProductById(h.productId) : findMatchingProduct(h.name);
+      const cat = migrateCategoryName(h.category || matched?.category || guessCategoryByName(h.name), h.name);
+      state.shoppingList.unshift({
+        id: uid("s"),
+        productId: matched ? matched.id : null,
+        name: h.name,
+        category: cat,
+        listId: getTargetShoppingListId(),
+        amount: h.amount ?? 1,
+        unit: h.unit || (matched?.mode === "status" ? "status" : matched?.unit || "szt."),
+        source: "manual",
+        sourceLabel: "Z historii zakupów",
+        checked: false,
+        targetLocation: matched ? getPreferredLocation(matched) : getDefaultLocationForCategory(cat)
+      });
+      saveState();
+      renderAll();
+      showToast(`Dodano „${h.name}” z powrotem na listę zakupów`);
+      return;
+    }
+
     if (e.target.id === "btn-restock-all-checked") {
       const snapshotProducts = JSON.parse(JSON.stringify(state.products));
       const snapshotShopping = JSON.parse(JSON.stringify(state.shoppingList));
@@ -5169,6 +5799,7 @@ Zwróć WYŁĄCZNIE poprawny JSON:
               const loc = item.targetLocation || getPreferredLocation(prod);
               prod.stock[loc] = Number(((Number(prod.stock?.[loc]) || 0) + amt).toFixed(2));
             }
+            archiveShoppingItem(item, "bought");
             restocked++;
             return; // remove restocked item from shopping list
           }
@@ -5224,9 +5855,11 @@ Zwróć WYŁĄCZNIE poprawny JSON:
       if (item.imagePath && window.SpizarniaCloud?.getUser()) {
         window.SpizarniaCloud.deleteRecipeImage(item.imagePath);
       }
+      archiveShoppingItem(item, item.checked ? "bought" : "removed");
       state.shoppingList = state.shoppingList.filter((s) => s.id !== item.id);
       saveState();
       renderAll();
+      showToast(`Usunięto „${item.name}” (zapisano w Historii)`);
     } else if (action === "restock-item") {
       const prod = ensureProductForShoppingItem(item);
       if (!prod) return;
@@ -5263,6 +5896,7 @@ Zwróć WYŁĄCZNIE poprawny JSON:
       const loc = document.getElementById("restock-location").value;
       prod.stock[loc] = Number(((Number(prod.stock?.[loc]) || 0) + amt).toFixed(2));
     }
+    archiveShoppingItem(item, "bought");
     state.shoppingList = state.shoppingList.filter((s) => s.id !== shopId);
     saveState();
     closeModal("modal-restock");
@@ -5280,11 +5914,15 @@ Zwróć WYŁĄCZNIE poprawny JSON:
     state.shoppingList = state.shoppingList.filter((i) => {
       const inActiveView =
         activeShoppingListId === "all" || (i.listId || DEFAULT_SHOPPING_LIST.id) === activeShoppingListId;
-      return !(inActiveView && i.checked);
+      if (inActiveView && i.checked) {
+        archiveShoppingItem(i, "bought");
+        return false;
+      }
+      return true;
     });
     saveState();
     renderAll();
-    showToast("Wyczyszczono kupione pozycje");
+    showToast("Wyczyszczono kupione pozycje (zapisano w Historii)");
   });
 
   // Family filters & Meal plan events
@@ -5299,17 +5937,28 @@ Zwróć WYŁĄCZNIE poprawny JSON:
     document.getElementById("plan-note").value = chip.dataset.preset;
   });
 
+  document.getElementById("pantry-prep-reminders")?.addEventListener("click", (e) => {
+    if (e.target.closest("#btn-pantry-jump-plan")) {
+      focusMealPlanBox();
+    }
+  });
+
   document.getElementById("form-plan").addEventListener("submit", (e) => {
     e.preventDefault();
     const recipeId = document.getElementById("plan-rec-id").value;
     const day = document.getElementById("plan-day").value;
     const memberName = document.getElementById("plan-member").value;
     const prepNote = document.getElementById("plan-note").value.trim();
+    const rec = state.recipes.find((r) => r.id === recipeId);
     state.mealPlan.push({ id: uid("mp"), recipeId, day, memberName, prepNote });
     saveState();
     closeModal("modal-plan");
     renderAll();
-    showToast(`Zaplanowano na: ${day}`);
+    showToast(
+      `📅 Zaplanowano „${rec ? rec.name : "Posiłek"}” (${day}) — dodano na górę zakładki Przepisy`,
+      () => focusMealPlanBox(),
+      "Zobacz plan"
+    );
   });
 
   document.getElementById("meal-plan-box").addEventListener("click", (e) => {
@@ -5940,6 +6589,20 @@ ${recipeNames.length ? recipeNames.join(", ") : "brak"}`;
     return hasKey;
   }
 
+  function setAiModalScreen(screen, titleText = "✨ Analityk AI") {
+    const menuEl = document.getElementById("ai-menu-screen");
+    const outEl = document.getElementById("ai-analyst-output");
+    const backBtn = document.getElementById("btn-ai-back");
+    const titleEl = document.getElementById("modal-ai-title");
+    const card = document.querySelector("#modal-ai-analyst .modal-card");
+    const isResult = screen === "result";
+    menuEl?.classList.toggle("hidden", isResult);
+    outEl?.classList.toggle("hidden", !isResult);
+    backBtn?.classList.toggle("hidden", !isResult);
+    if (titleEl) titleEl.textContent = titleText;
+    if (card) card.scrollTop = 0;
+  }
+
   function setAiButtonsDisabled(disabled) {
     document.querySelectorAll("#modal-ai-analyst .ai-action-card, #btn-ai-custom-send").forEach((b) => {
       b.disabled = disabled;
@@ -6000,6 +6663,7 @@ ${recipeNames.length ? recipeNames.join(", ") : "brak"}`;
           ? `<button type="button" class="btn btn-primary" data-ai-action="add-plan-missing">🛒 Dodaj brakujące składniki na zakupy (${allMissing.length})</button>`
           : ""
       }
+      <button type="button" class="btn btn-secondary" data-ai-action="back-to-menu" style="margin-top:4px;">← Wróć do menu Analityka AI</button>
     `;
   }
 
@@ -6052,7 +6716,10 @@ ${recipeNames.length ? recipeNames.join(", ") : "brak"}`;
             <button type="button" class="btn btn-sm btn-secondary" data-ai-action="modify-ai-recipe-custom">✨ Zmień</button>
           </div>
         </div>
-        <button type="button" class="btn btn-primary" data-ai-action="save-ai-recipe">💾 Zapisz ten przepis do Przepisów</button>
+        <div class="ai-recipe-footer-actions">
+          <button type="button" class="btn btn-primary" data-ai-action="save-ai-recipe">💾 Zapisz do Przepisów</button>
+          <button type="button" class="btn btn-secondary" data-ai-action="reject-ai-recipe">🔄 Odrzuć / Wymyśl inny</button>
+        </div>
       </div>
     `;
   }
@@ -6112,8 +6779,11 @@ ${recipeNames.length ? recipeNames.join(", ") : "brak"}`;
       ${dupesHtml}
       ${restockHtml}
       ${!urgent.length && !dupes.length && !restock.length ? `<div class="muted">Wszystko wygląda świetnie — brak pilnych uwag! ✅</div>` : ""}
+      <button type="button" class="btn btn-secondary" data-ai-action="back-to-menu" style="margin-top:6px;">← Wróć do menu Analityka AI</button>
     `;
   }
+
+  let rejectedAiRecipeNames = [];
 
   async function runAiAnalyst(mode, customQuestion = "") {
     const apiKey = (localStorage.getItem(GEMINI_KEY_STORAGE) || "").trim();
@@ -6123,8 +6793,15 @@ ${recipeNames.length ? recipeNames.join(", ") : "brak"}`;
       return;
     }
 
+    const screenTitles = {
+      plan: "📅 Plan obiadów AI",
+      recipe: "🍳 Przepis z zapasów",
+      audit: "📊 Raport spiżarni",
+      custom: "💬 Odpowiedź AI"
+    };
+    setAiModalScreen("result", screenTitles[mode] || "✨ Analityk AI");
+
     const out = document.getElementById("ai-analyst-output");
-    out.classList.remove("hidden");
     out.innerHTML = `<div class="ai-loading">⏳ Analityk AI sprawdza Twoją spiżarnię, daty ważności i rodzinę...</div>`;
     setAiButtonsDisabled(true);
 
@@ -6146,7 +6823,7 @@ Zwróć WYŁĄCZNIE poprawny JSON po polsku:
     }
   ]
 }
-Dozwolone kategorie: "Warzywa", "Owoce", "Nabiał", "Mięso i ryby", "Sypkie", "Przetwory", "Przyprawy", "Napoje", "Słodycze", "Chemia", "Inne".
+Dozwolone kategorie: "Warzywa", "Owoce", "Pieczywo", "Wędliny", "Nabiał", "Mięso i ryby", "Mrożonki", "Sypkie", "Przetwory", "Przyprawy", "Napoje", "Słodycze", "Inne".
 Dozwolone jednostki: "g", "kg", "ml", "l", "szt.".
 
 DANE DOMU:
@@ -6154,6 +6831,9 @@ ${ctx}`;
         const res = await callGeminiTextOrJson(apiKey, prompt, true, 0.4);
         renderAiPlanResult(res);
       } else if (mode === "recipe") {
+        const avoidStr = rejectedAiRecipeNames.length
+          ? `\n- NIE proponuj ponownie tych odrzuconych dań: ${rejectedAiRecipeNames.slice(-5).join(", ")}. Wymyśl coś zupełnie innego!`
+          : "";
         const prompt = `Jesteś domowym szefem kuchni. Wymyśl 1 konkretny, smaczny przepis, który najlepiej wykorzystuje obecne zapasy (zwłaszcza produkty z krótkim terminem ważności). Jeśli dorośli są na KETO a w rodzinie są dzieci bez keto, zrób bazę keto ("tags" z "keto") i wpisz konkretny dodatek dla dzieci w "kidsSideNote".
 Zwróć WYŁĄCZNIE poprawny JSON po polsku:
 {
@@ -6171,12 +6851,12 @@ Zwróć WYŁĄCZNIE poprawny JSON po polsku:
 Zasady:
 - Tagi tylko z: ["szybkie", "czasochlonne", "keto", "slodkie"].
 - Jednostki dla mode="quantity" WYŁĄCZNIE: "g", "kg", "ml", "l", "szt." (bez szklanek i łyżek!).
-- Kategorie tylko z: "Warzywa", "Owoce", "Nabiał", "Mięso i ryby", "Sypkie", "Przetwory", "Przyprawy", "Napoje", "Słodycze", "Chemia", "Inne".
-- Używaj dokładnych nazw produktów z listy ZAPASY W DOMU, jeśli pasują.
+- Kategorie tylko z: "Warzywa", "Owoce", "Pieczywo", "Wędliny", "Nabiał", "Mięso i ryby", "Mrożonki", "Sypkie", "Przetwory", "Przyprawy", "Napoje", "Słodycze", "Inne".
+- Używaj dokładnych nazw produktów z listy ZAPASY W DOMU, jeśli pasują.${avoidStr}
 
 DANE DOMU:
 ${ctx}`;
-        const res = await callGeminiTextOrJson(apiKey, prompt, true, 0.5);
+        const res = await callGeminiTextOrJson(apiKey, prompt, true, 0.55);
         renderAiRecipeResult(res);
       } else if (mode === "audit") {
         const prompt = `Jesteś analitykiem domowej spiżarni i zakupów. Przeanalizuj poniższe dane i przygotuj krótki, konkretny raport:
@@ -6190,7 +6870,7 @@ Zwróć WYŁĄCZNIE poprawny JSON po polsku:
   "shoppingDuplicates": [{ "item": "Nazwa z zakupów", "reason": "Masz już X w Spiżarni" }],
   "restockSuggestions": [{ "name": "Nazwa", "reason": "Kończy się", "category": "Nabiał" }]
 }
-Dozwolone kategorie: "Warzywa", "Owoce", "Nabiał", "Mięso i ryby", "Sypkie", "Przetwory", "Przyprawy", "Napoje", "Słodycze", "Chemia", "Inne".
+Dozwolone kategorie: "Warzywa", "Owoce", "Pieczywo", "Wędliny", "Nabiał", "Mięso i ryby", "Mrożonki", "Sypkie", "Przetwory", "Przyprawy", "Napoje", "Słodycze", "Inne".
 
 DANE DOMU:
 ${ctx}`;
@@ -6208,12 +6888,16 @@ ${customQuestion}`;
         out.innerHTML = `
           <div class="ai-section-title">💬 Odpowiedź Analityka AI</div>
           <div class="ai-answer-text">${escapeHtml(answer)}</div>
+          <button type="button" class="btn btn-secondary" data-ai-action="back-to-menu" style="margin-top:6px;">← Zadaj inne pytanie</button>
         `;
       }
     } catch (err) {
-      out.innerHTML = `<div class="ai-report-row warn"><strong>⚠️ Błąd AI</strong><span>${escapeHtml(
-        err.message || "Nie udało się uzyskać odpowiedzi"
-      )}</span></div>`;
+      out.innerHTML = `
+        <div class="ai-report-row warn"><strong>⚠️ Błąd AI</strong><span>${escapeHtml(
+          err.message || "Nie udało się uzyskać odpowiedzi"
+        )}</span></div>
+        <button type="button" class="btn btn-secondary" data-ai-action="back-to-menu" style="margin-top:6px;">← Wróć do menu AI</button>
+      `;
     } finally {
       setAiButtonsDisabled(false);
     }
@@ -6222,7 +6906,13 @@ ${customQuestion}`;
   document.getElementById("btn-ai-analyst")?.addEventListener("click", () => {
     populateAiDietTargetSelect();
     updateAiModalKeyBanner();
+    rejectedAiRecipeNames = [];
+    setAiModalScreen("menu", "✨ Analityk AI");
     openModal("modal-ai-analyst");
+  });
+
+  document.getElementById("btn-ai-back")?.addEventListener("click", () => {
+    setAiModalScreen("menu", "✨ Analityk AI");
   });
 
   document.getElementById("btn-ai-open-settings")?.addEventListener("click", () => {
@@ -6250,6 +6940,19 @@ ${customQuestion}`;
     const btn = e.target.closest("[data-ai-action]");
     if (!btn) return;
     const action = btn.dataset.aiAction;
+
+    if (action === "back-to-menu") {
+      setAiModalScreen("menu", "✨ Analityk AI");
+      return;
+    }
+
+    if (action === "reject-ai-recipe") {
+      if (lastAiGeneratedRecipe?.name) {
+        rejectedAiRecipeNames.push(lastAiGeneratedRecipe.name);
+      }
+      runAiAnalyst("recipe");
+      return;
+    }
 
     if (action === "add-plan-missing") {
       let added = 0;

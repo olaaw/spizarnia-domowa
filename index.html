@@ -870,55 +870,60 @@
     <div class="modal-backdrop"></div>
     <div class="modal-card">
       <div class="modal-header">
-        <h3 id="modal-ai-title">✨ Analityk AI</h3>
+        <div class="modal-header-left">
+          <button type="button" class="btn btn-sm btn-secondary hidden" id="btn-ai-back" aria-label="Wróć do menu AI">← Wróć</button>
+          <h3 id="modal-ai-title">✨ Analityk AI</h3>
+        </div>
         <button class="icon-btn modal-close" aria-label="Zamknij">✕</button>
       </div>
       <div class="modal-body">
-        <p class="field-hint" style="margin-top:0">
-          Analizuje wyłącznie kategorie kulinarne, daty ważności, otwarte opakowania, Bazę kuchenną i dietę wybranych osób.
-        </p>
+        <div id="ai-menu-screen">
+          <p class="field-hint" style="margin-top:0">
+            Analizuje wyłącznie kategorie kulinarne, daty ważności, otwarte opakowania, Bazę kuchenną i dietę wybranych osób.
+          </p>
 
-        <label class="field" style="margin-bottom:10px;">
-          <span>👥 Dla kogo teraz analizujemy / szukamy dań?</span>
-          <select id="ai-diet-target"></select>
-        </label>
+          <label class="field" style="margin-bottom:10px;">
+            <span>👥 Dla kogo teraz analizujemy / szukamy dań?</span>
+            <select id="ai-diet-target"></select>
+          </label>
 
-        <div id="ai-key-warning" class="alert-banner hidden" style="margin-bottom:10px">
-          <div>
-            <strong>🔑 Brak klucza Gemini API</strong>
-            <span>Wklej darmowy klucz w Ustawieniach, aby korzystać z Analityka AI.</span>
+          <div id="ai-key-warning" class="alert-banner hidden" style="margin-bottom:10px">
+            <div>
+              <strong>🔑 Brak klucza Gemini API</strong>
+              <span>Wklej darmowy klucz w Ustawieniach, aby korzystać z Analityka AI.</span>
+            </div>
+            <button type="button" class="btn btn-sm btn-primary" id="btn-ai-open-settings">⚙️ Ustawienia</button>
           </div>
-          <button type="button" class="btn btn-sm btn-primary" id="btn-ai-open-settings">⚙️ Ustawienia</button>
-        </div>
 
-        <div class="ai-actions-grid">
-          <button type="button" class="ai-action-card" data-ai-mode="plan">
-            <span class="ai-action-icon">📅</span>
-            <div>
-              <strong>Plan obiadów na 3–5 dni</strong>
-              <span class="muted">Zero marnowania + Keto i dodatek dla dzieci</span>
-            </div>
-          </button>
-          <button type="button" class="ai-action-card" data-ai-mode="recipe">
-            <span class="ai-action-icon">🍳</span>
-            <div>
-              <strong>Wymyśl przepis z zapasów</strong>
-              <span class="muted">Konkretne miary (g/ml/szt.) + zapis 1 klikiem</span>
-            </div>
-          </button>
-          <button type="button" class="ai-action-card" data-ai-mode="audit">
-            <span class="ai-action-icon">📊</span>
-            <div>
-              <strong>Raport spiżarni i zakupów</strong>
-              <span class="muted">Krótkie terminy, duble na zakupach i braki</span>
-            </div>
-          </button>
-        </div>
+          <div class="ai-actions-grid">
+            <button type="button" class="ai-action-card" data-ai-mode="plan">
+              <span class="ai-action-icon">📅</span>
+              <div>
+                <strong>Plan obiadów na 3–5 dni</strong>
+                <span class="muted">Zero marnowania + Keto i dodatek dla dzieci</span>
+              </div>
+            </button>
+            <button type="button" class="ai-action-card" data-ai-mode="recipe">
+              <span class="ai-action-icon">🍳</span>
+              <div>
+                <strong>Wymyśl przepis z zapasów</strong>
+                <span class="muted">Konkretnie (g/ml/szt.) + zapis 1 klikiem</span>
+              </div>
+            </button>
+            <button type="button" class="ai-action-card" data-ai-mode="audit">
+              <span class="ai-action-icon">📊</span>
+              <div>
+                <strong>Raport spiżarni i zakupów</strong>
+                <span class="muted">Krótkie terminy, duble na zakupach i braki</span>
+              </div>
+            </button>
+          </div>
 
-        <form id="form-ai-custom" class="inline-add-form" style="margin-top:10px; margin-bottom:10px; padding:8px;">
-          <input type="text" id="ai-custom-question" placeholder="Lub zapytaj własnymi słowami (np. coś szybkiego na kolację do 15 min)..." />
-          <button type="submit" class="btn btn-sm btn-primary" id="btn-ai-custom-send">Zapytaj</button>
-        </form>
+          <form id="form-ai-custom" class="inline-add-form" style="margin-top:10px; margin-bottom:4px; padding:8px;">
+            <input type="text" id="ai-custom-question" placeholder="Lub zapytaj własnymi słowami (np. coś szybkiego na kolację do 15 min)..." />
+            <button type="submit" class="btn btn-sm btn-primary" id="btn-ai-custom-send">Zapytaj</button>
+          </form>
+        </div>
 
         <div id="ai-analyst-output" class="ai-output-box hidden"></div>
       </div>
@@ -984,11 +989,26 @@
         <div class="barcode-viewport-wrap">
           <video id="barcode-video" playsinline autoplay muted></video>
           <div class="barcode-guide-line"></div>
+          <button type="button" class="barcode-torch-btn hidden" id="btn-barcode-torch" title="Włącz / wyłącz latarkę">🔦 Latarka</button>
         </div>
-        <p id="barcode-status" class="field-hint" style="text-align:center; margin-top:6px;">
-          Skieruj aparat na kod kreskowy (EAN) opakowania — uzupełnimy nazwę, gramaturę i węglowodany z Open Food Facts.
+
+        <div class="barcode-toolbar">
+          <label class="barcode-batch-toggle" title="Dodawaj kolejne produkty pod rząd bez zamykania skanera">
+            <input type="checkbox" id="barcode-batch-mode" />
+            <span>🔁 Tryb seryjny (zakupy)</span>
+          </label>
+          <button type="button" class="btn btn-sm btn-secondary" id="btn-barcode-ai-photo" title="Zrób zdjęcie opakowania i odczytaj etykietę przez AI">📷 Z etykiety (AI)</button>
+          <input type="file" id="barcode-ai-file" accept="image/*" capture="environment" class="hidden" />
+        </div>
+
+        <p id="barcode-status" class="field-hint" style="text-align:center; margin:4px 0;">
+          Skieruj aparat na kod kreskowy (EAN) — rozpoznamy produkt ze Spiżarni lub z Open Food Facts.
         </p>
-        <form id="form-barcode-manual" class="inline-add-form" style="padding:6px; margin-top:6px; margin-bottom:0;">
+
+        <div id="barcode-match-box" class="hidden"></div>
+        <div id="barcode-batch-log" class="barcode-batch-log hidden"></div>
+
+        <form id="form-barcode-manual" class="inline-add-form" style="padding:6px; margin-top:4px; margin-bottom:0;">
           <input type="text" id="barcode-manual-input" inputmode="numeric" placeholder="Lub wpisz kod EAN ręcznie (np. 5900...)..." />
           <button type="submit" class="btn btn-sm btn-primary">🔍 Szukaj</button>
         </form>
