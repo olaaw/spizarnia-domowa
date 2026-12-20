@@ -1,10 +1,11 @@
-const CACHE_NAME = "spizarnia-shell-v19";
+const CACHE_NAME = "spizarnia-shell-v20";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
   "./styles.css",
   "./cloud.js",
   "./app.js",
+  "./js/main.js",
   "./js/constants.js",
   "./js/utils.js",
   "./js/domain.js",
@@ -40,7 +41,30 @@ self.addEventListener("fetch", (event) => {
   // Never intercept Supabase, Gemini, or other external API calls
   if (url.origin !== self.location.origin) return;
 
-  // Stale-while-revalidate: instant launch from cache (even on weak store LTE) + silent background refresh
+  const isHtmlNav =
+    req.mode === "navigate" ||
+    url.pathname.endsWith("/") ||
+    url.pathname.endsWith("/index.html");
+
+  // Network-first for HTML entrypoints so index.html and JS modules never drift out of sync,
+  // with instant fallback to cache when offline (e.g. inside a store with no signal).
+  if (isHtmlNav) {
+    event.respondWith(
+      caches.open(CACHE_NAME).then((cache) =>
+        fetch(req, { cache: "no-cache" })
+          .then((res) => {
+            if (res && res.status === 200 && res.type === "basic") {
+              cache.put(req, res.clone()).catch(() => {});
+            }
+            return res;
+          })
+          .catch(() => cache.match(req).then((c) => c || cache.match("./index.html")))
+      )
+    );
+    return;
+  }
+
+  // Stale-while-revalidate for static assets (CSS, JS modules, icons)
   event.respondWith(
     caches.open(CACHE_NAME).then((cache) =>
       cache.match(req).then((cached) => {
@@ -51,7 +75,7 @@ self.addEventListener("fetch", (event) => {
             }
             return res;
           })
-          .catch(() => cached || caches.match("./index.html"));
+          .catch(() => cached);
 
         return cached || networkUpdate;
       })

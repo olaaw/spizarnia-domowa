@@ -12,7 +12,7 @@ Aplikacja webowa (PWA) do domowego zarządzania zapasami, przepisami, planem pos
 - `index.html` — struktura aplikacji (3 zakładki + modale, w tym logowanie do chmury)
 - `styles.css` — elegancki tryb ciemny (mobile-first + desktop)
 - `cloud.js` — integracja z Supabase Auth, Realtime sync i Storage (`recipe-images`)
-- `app.js` + `js/` (`constants.js`, `utils.js`, `domain.js`, `gemini.js`, `voice.js`, `scanner.js`) — modularna logika aplikacji w natywnych modułach ES (bez zależności Node/npm; cache w `localStorage` pod `spizarnia_domowa_v1`, klucz Gemini API osobno pod `spizarnia_gemini_key`)
+- `js/` (`main.js`, `constants.js`, `utils.js`, `domain.js`, `gemini.js`, `voice.js`, `scanner.js`) + `app.js` (kompatybilny loader dla starszego cache PWA) — modularna logika aplikacji w natywnych modułach ES (bez zależności Node/npm; cache w `localStorage` pod `spizarnia_domowa_v1`, klucz Gemini API osobno pod `spizarnia_gemini_key`)
 - `sw.js` + `manifest.webmanifest` + `icons/` — pełna obsługa PWA (instalacja na ekranie głównym + szybki start offline)
 
 ## Uruchomienie lokalne
