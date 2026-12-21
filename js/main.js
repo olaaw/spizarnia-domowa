@@ -13,6 +13,7 @@ import {
 import * as Domain from "./domain.js";
 import * as Gemini from "./gemini.js";
 import { createBarcodeScannerController } from "./scanner.js";
+import { Pantry3DScene } from "./scene3d.js";
 import {
   compressImage,
   convertAmount,
@@ -131,8 +132,19 @@ window.__SPIZARNIA_BOOTED__ = true;
   let activeTab = "pantry";
   let locationFilter = "all";
   let pantryScopeFilter = "all"; // all | food | nonfood
-  let pantryGroupMode = "categories"; // categories | shelves
+  let pantryGroupMode = "categories"; // categories | shelves | view3d
   let activeOpenShelfId = null; // currently slid-out drawer in Shelves cabinet view
+  let active3DZone = null; // currently opened furniture zone in 3D view (lodowka | zamrazarka | kuchnia | spizarnia)
+  let pantry3DInstance = null;
+
+  function destroyPantry3D() {
+    if (pantry3DInstance) {
+      try {
+        pantry3DInstance.destroy();
+      } catch {}
+      pantry3DInstance = null;
+    }
+  }
   let pantrySearch = "";
   let recipeSearch = "";
   let recipeFilter = "all";
@@ -314,10 +326,13 @@ window.__SPIZARNIA_BOOTED__ = true;
   }
 
   function focusMealPlanBox() {
+    calendarExpanded = true;
     switchTab("recipes");
     if (window.innerWidth <= 900) {
       selectedRecipeId = null;
       renderRecipes();
+    } else {
+      renderMealPlan();
     }
     requestAnimationFrame(() => {
       const box = document.getElementById("meal-plan-box");
@@ -346,6 +361,9 @@ window.__SPIZARNIA_BOOTED__ = true;
   } catch {}
 
   function applyTabUI(tab) {
+    if (tab !== "pantry") {
+      destroyPantry3D();
+    }
     activeTab = tab;
     document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
     document.getElementById(`tab-${tab}`).classList.add("active");
@@ -659,6 +677,106 @@ window.__SPIZARNIA_BOOTED__ = true;
       `;
     };
 
+    if (pantryGroupMode === "view3d") {
+      const zoneStats = {};
+      const zoneItemsMap = {};
+      LOCATIONS.forEach((loc) => {
+        const items = filtered.filter((p) => {
+          if (p.mode === "status") return (p.location || "kuchnia") === loc.id;
+          return (Number(p.stock?.[loc.id]) || 0) > 0;
+        });
+        zoneItemsMap[loc.id] = items;
+        zoneStats[loc.id] = {
+          count: items.length,
+          opened: items.filter((p) => p.isOpened).length,
+          low: items.filter((p) => isProductLow(p)).length,
+          expiring: items.filter((p) => Boolean(getExpiryStatus(p)?.urgent)).length
+        };
+      });
+
+      const pillsHtml = LOCATIONS.map((loc) => {
+        const st = zoneStats[loc.id];
+        const activeCls = active3DZone === loc.id ? "is-active" : "";
+        return `
+          <button type="button" class="scene3d-zone-pill ${activeCls}" data-action="select-3d-zone" data-loc="${loc.id}">
+            <span>${loc.icon} ${loc.label}</span>
+            <span class="scene3d-pill-count">${st.count}</span>
+          </button>
+        `;
+      }).join("");
+
+      let trayHtml = "";
+      if (active3DZone) {
+        const locMeta = LOCATIONS.find((l) => l.id === active3DZone);
+        const zItems = zoneItemsMap[active3DZone] || [];
+        const trayBody =
+          zItems.length > 0
+            ? `<div class="${pantryCompactView ? "compact-pantry-list" : "cards-grid"}">
+                ${zItems.map(pantryCompactView ? renderCompactProductRow : renderProductCard).join("")}
+              </div>`
+            : `<div class="muted" style="font-size:0.88rem; padding:10px 2px;">Brak produktów w strefie „${escapeHtml(locMeta?.label || active3DZone)}” — kliknij „+ Dodaj tu”, aby włożyć pierwszy produkt.</div>`;
+        trayHtml = `
+          <div class="shelf-open-tray scene3d-open-tray" id="scene3d-open-tray">
+            <div class="shelf-tray-header">
+              <div class="shelf-tray-title">
+                <span>${locMeta?.icon || "📦"}</span>
+                <span>${escapeHtml(locMeta?.label || active3DZone)}</span>
+                <span class="muted" style="font-weight:500; font-size:0.86rem;">(${zItems.length})</span>
+              </div>
+              <div class="drawer-header-actions">
+                <button type="button" class="btn btn-sm btn-primary" data-action="add-prod-to-loc" data-loc="${escapeHtml(active3DZone)}">+ Dodaj tu</button>
+                <button type="button" class="icon-btn" data-action="close-3d-tray" title="Zamknij mebel">✕</button>
+              </div>
+            </div>
+            ${trayBody}
+          </div>
+        `;
+      } else {
+        trayHtml = `<div class="muted" style="text-align:center; font-size:0.85rem; padding:6px 0;">👆 Obracaj kuchnię palcem lub myszką i kliknij <strong>Lodówkę, Zamrażarkę, Szafkę lub Regał</strong>, aby otworzyć i zobaczyć produkty.</div>`;
+      }
+
+      const existingStage = document.getElementById("pantry-3d-stage");
+      if (existingStage && pantry3DInstance) {
+        const pillsEl = document.getElementById("pantry-3d-pills");
+        if (pillsEl) pillsEl.innerHTML = pillsHtml;
+        const trayEl = document.getElementById("pantry-3d-tray-wrap");
+        if (trayEl) trayEl.innerHTML = trayHtml;
+        pantry3DInstance.updateStats(zoneStats);
+        pantry3DInstance.setActiveZone(active3DZone, false);
+      } else {
+        destroyPantry3D();
+        listEl.innerHTML = `
+          <div class="scene3d-shell" id="pantry-3d-shell">
+            <div class="scene3d-hud-top">
+              <div class="scene3d-zone-pills" id="pantry-3d-pills">${pillsHtml}</div>
+              <button type="button" class="btn btn-sm btn-secondary" data-action="reset-3d-camera" title="Przywróć domyślny widok kamery">🔄 Widok</button>
+            </div>
+            <div class="scene3d-stage" id="pantry-3d-stage"></div>
+            <div id="pantry-3d-tray-wrap">${trayHtml}</div>
+          </div>
+        `;
+        const stageEl = document.getElementById("pantry-3d-stage");
+        pantry3DInstance = new Pantry3DScene(stageEl, {
+          initialZone: active3DZone,
+          zoneStats,
+          onSelectZone: (zoneKey) => {
+            active3DZone = active3DZone === zoneKey ? null : zoneKey;
+            pantry3DInstance?.setActiveZone(active3DZone, true);
+            renderPantry();
+            if (active3DZone) {
+              setTimeout(() => {
+                document.getElementById("scene3d-open-tray")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+              }, 80);
+            }
+          }
+        });
+        pantry3DInstance.init();
+      }
+      return;
+    }
+
+    destroyPantry3D();
+
     if (pantryGroupMode === "shelves") {
       const shelves = state.shelves || [];
       const validShelfIds = new Set(shelves.map((s) => s.id));
@@ -826,6 +944,7 @@ window.__SPIZARNIA_BOOTED__ = true;
   }
 
   let calendarWeekOffset = 0;
+  let calendarExpanded = false; // collapsed by default on session start
 
   function renderMealPlan() {
     const box = document.getElementById("meal-plan-box");
@@ -838,6 +957,11 @@ window.__SPIZARNIA_BOOTED__ = true;
     const weekHasRecipes = weekItems.some((item) => Boolean(item.recipeId));
     const combinedMissing = evaluateMealPlan(weekItems);
     const rangeLabel = `${weekDays[0].shortDate} – ${weekDays[6].shortDate}`;
+    const plannedCount = weekItems.length;
+    const summaryPill =
+      plannedCount > 0
+        ? `<span class="calendar-summary-pill">${plannedCount} ${plannedCount === 1 ? "obiad" : plannedCount < 5 ? "obiady" : "obiadów"}</span>`
+        : `<span class="calendar-summary-pill is-empty">Brak planu</span>`;
 
     const shopBtnHtml = weekHasRecipes
       ? `<button type="button" class="btn btn-sm ${combinedMissing.length > 0 ? "btn-primary" : "btn-secondary"}" id="btn-plan-to-shop">
@@ -891,18 +1015,27 @@ window.__SPIZARNIA_BOOTED__ = true;
       .join("");
 
     box.innerHTML = `
-      <div class="calendar-header-row">
-        <div>
-          <h3 style="margin:0; font-size:0.98rem;">📅 Kalendarz obiadów <span class="calendar-week-label">(${rangeLabel})</span></h3>
+      <div class="collapsible-section calendar-collapsible ${calendarExpanded ? "" : "is-collapsed"}">
+        <div class="calendar-toggle-header" data-action="toggle-calendar" role="button" tabindex="0" aria-expanded="${calendarExpanded ? "true" : "false"}">
+          <span class="collapsible-title-left">
+            <span class="collapse-chevron">▾</span>
+            <span>📅 Kalendarz obiadów</span>
+            <span class="calendar-week-label">(${rangeLabel})</span>
+          </span>
+          ${summaryPill}
         </div>
-        <div class="calendar-nav">
-          <button type="button" class="btn btn-sm btn-secondary" id="btn-cal-prev" title="Poprzedni tydzień">◀</button>
-          <button type="button" class="btn btn-sm btn-secondary" id="btn-cal-today">Ten tydzień</button>
-          <button type="button" class="btn btn-sm btn-secondary" id="btn-cal-next" title="Następny tydzień">▶</button>
-          ${shopBtnHtml}
+        <div class="collapsible-body">
+          <div class="calendar-header-row">
+            <div class="calendar-nav">
+              <button type="button" class="btn btn-sm btn-secondary" id="btn-cal-prev" title="Poprzedni tydzień">◀</button>
+              <button type="button" class="btn btn-sm btn-secondary" id="btn-cal-today">Ten tydzień</button>
+              <button type="button" class="btn btn-sm btn-secondary" id="btn-cal-next" title="Następny tydzień">▶</button>
+              ${shopBtnHtml}
+            </div>
+          </div>
+          <div class="calendar-grid">${daysHtml}</div>
         </div>
       </div>
-      <div class="calendar-grid">${daysHtml}</div>
     `;
   }
 
@@ -1468,14 +1601,17 @@ window.__SPIZARNIA_BOOTED__ = true;
           <div class="shop-group collapsible-section ${checkedCollapsed ? "is-collapsed" : ""}" data-collapse-key="${checkedSecKey}">
             <div class="collapsible-header shop-group-title checked-title" data-action="toggle-collapse" data-collapse-key="${checkedSecKey}">
               <span class="collapsible-title-left"><span class="collapse-chevron">▾</span> ✅ Kupione (${checked.length})</span>
-              ${
-                checkedRestockable.length > 0
-                  ? `<button type="button" class="btn btn-sm btn-primary" id="btn-restock-all-checked">📥 Dodaj wszystkie kupione do domu (${checkedRestockable.length})</button>`
-                  : ""
-              }
             </div>
             <div class="collapsible-body">
               ${checked.map(renderShopItem).join("")}
+              <div class="checked-footer-actions">
+                ${
+                  checkedRestockable.length > 0
+                    ? `<button type="button" class="btn btn-sm btn-primary" id="btn-restock-all-checked">📥 Dodaj wszystkie kupione do domu (${checkedRestockable.length})</button>`
+                    : ""
+                }
+                <button type="button" class="btn btn-sm btn-secondary" id="btn-clear-checked">🗑️ Usuń kupione</button>
+              </div>
             </div>
           </div>
         `
@@ -1617,7 +1753,7 @@ window.__SPIZARNIA_BOOTED__ = true;
           document.getElementById("prod-carbs").value = prefill.carbsPerBase;
         }
         if (prefill.carbsBasis) document.getElementById("prod-carbs-basis").value = prefill.carbsBasis;
-        const defLoc = getDefaultLocationForCategory(document.getElementById("prod-category").value);
+        const defLoc = prefill.location || getDefaultLocationForCategory(document.getElementById("prod-category").value);
         const stockEl = document.getElementById(`stock-${defLoc}`);
         if (stockEl) stockEl.value = 1;
       } else {
@@ -2233,6 +2369,40 @@ window.__SPIZARNIA_BOOTED__ = true;
   // Pantry card actions
   document.getElementById("pantry-list").addEventListener("click", (e) => {
     if (e.target.closest(".direct-drag-grip")) return;
+    const select3DZoneBtn = e.target.closest("[data-action='select-3d-zone']");
+    if (select3DZoneBtn) {
+      const loc = select3DZoneBtn.dataset.loc;
+      active3DZone = active3DZone === loc ? null : loc;
+      pantry3DInstance?.setActiveZone(active3DZone, true);
+      renderPantry();
+      if (active3DZone) {
+        setTimeout(() => {
+          document.getElementById("scene3d-open-tray")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }, 80);
+      }
+      return;
+    }
+    const reset3DBtn = e.target.closest("[data-action='reset-3d-camera']");
+    if (reset3DBtn) {
+      active3DZone = null;
+      pantry3DInstance?.setActiveZone(null, true);
+      pantry3DInstance?.resetView();
+      renderPantry();
+      return;
+    }
+    const close3DTrayBtn = e.target.closest("[data-action='close-3d-tray']");
+    if (close3DTrayBtn) {
+      active3DZone = null;
+      pantry3DInstance?.setActiveZone(null, true);
+      renderPantry();
+      return;
+    }
+    const addToLocBtn = e.target.closest("[data-action='add-prod-to-loc']");
+    if (addToLocBtn) {
+      e.stopPropagation();
+      openProductModal(null, false, { location: addToLocBtn.dataset.loc });
+      return;
+    }
     const shelfTile = e.target.closest("[data-action='select-shelf-tile']");
     if (shelfTile) {
       const id = shelfTile.dataset.shelfId;
@@ -3258,44 +3428,20 @@ window.__SPIZARNIA_BOOTED__ = true;
     showToast("🎤 Zakończono dyktowanie");
   });
 
-  // Collapsible toggle on Shopping List + Collapse/Expand All buttons
+  // Collapsible toggle on Shopping List
   document.getElementById("shopping-list")?.addEventListener("click", (e) => {
-    if (e.target.id === "btn-restock-all-checked" || e.target.closest(".direct-drag-grip")) return;
+    if (
+      e.target.id === "btn-restock-all-checked" ||
+      e.target.id === "btn-clear-checked" ||
+      e.target.closest(".direct-drag-grip")
+    ) {
+      return;
+    }
     const collapseHdr = e.target.closest("[data-action='toggle-collapse']");
     if (collapseHdr && collapseHdr.dataset.collapseKey) {
       toggleSectionCollapsed(collapseHdr.dataset.collapseKey);
       collapseHdr.closest(".collapsible-section")?.classList.toggle("is-collapsed");
     }
-  });
-
-  function toggleAllSectionsForContainer(containerId, btnId) {
-    const container = document.getElementById(containerId);
-    const btn = document.getElementById(btnId);
-    if (!container) return;
-    const sections = Array.from(container.querySelectorAll(".collapsible-section[data-collapse-key]"));
-    if (sections.length === 0) return;
-    const anyExpanded = sections.some((s) => !s.classList.contains("is-collapsed"));
-    sections.forEach((s) => {
-      const key = s.dataset.collapseKey;
-      if (anyExpanded) {
-        collapsedSections.add(key);
-        s.classList.add("is-collapsed");
-      } else {
-        collapsedSections.delete(key);
-        s.classList.remove("is-collapsed");
-      }
-    });
-    if (btn) btn.textContent = anyExpanded ? "▸ Rozwiń" : "▾ Zwiń";
-  }
-
-  document.getElementById("btn-collapse-pantry")?.addEventListener("click", () => {
-    toggleAllSectionsForContainer("pantry-list", "btn-collapse-pantry");
-  });
-  document.getElementById("btn-collapse-recipes")?.addEventListener("click", () => {
-    toggleAllSectionsForContainer("recipes-list", "btn-collapse-recipes");
-  });
-  document.getElementById("btn-collapse-shopping")?.addEventListener("click", () => {
-    toggleAllSectionsForContainer("shopping-list", "btn-collapse-shopping");
   });
 
   // Quick Open Package Modal
@@ -3634,6 +3780,22 @@ window.__SPIZARNIA_BOOTED__ = true;
       return;
     }
 
+    if (e.target.id === "btn-clear-checked") {
+      state.shoppingList = state.shoppingList.filter((i) => {
+        const inActiveView =
+          activeShoppingListId === "all" || (i.listId || DEFAULT_SHOPPING_LIST.id) === activeShoppingListId;
+        if (inActiveView && i.checked) {
+          archiveShoppingItem(i, "bought");
+          return false;
+        }
+        return true;
+      });
+      saveState();
+      renderAll();
+      showToast("Wyczyszczono kupione pozycje (zapisano w Historii)");
+      return;
+    }
+
     if (e.target.id === "btn-restock-all-checked") {
       const snapshotProducts = JSON.parse(JSON.stringify(state.products));
       const snapshotShopping = JSON.parse(JSON.stringify(state.shoppingList));
@@ -3762,21 +3924,6 @@ window.__SPIZARNIA_BOOTED__ = true;
       renderAll();
       showToast("Cofnięto dodanie do zapasów");
     });
-  });
-
-  document.getElementById("btn-clear-checked").addEventListener("click", () => {
-    state.shoppingList = state.shoppingList.filter((i) => {
-      const inActiveView =
-        activeShoppingListId === "all" || (i.listId || DEFAULT_SHOPPING_LIST.id) === activeShoppingListId;
-      if (inActiveView && i.checked) {
-        archiveShoppingItem(i, "bought");
-        return false;
-      }
-      return true;
-    });
-    saveState();
-    renderAll();
-    showToast("Wyczyszczono kupione pozycje (zapisano w Historii)");
   });
 
   // Family filters & Meal plan events
@@ -3931,6 +4078,12 @@ ${ctx}`;
   });
 
   document.getElementById("meal-plan-box").addEventListener("click", (e) => {
+    const toggleCal = e.target.closest("[data-action='toggle-calendar']");
+    if (toggleCal) {
+      calendarExpanded = !calendarExpanded;
+      renderMealPlan();
+      return;
+    }
     if (e.target.id === "btn-cal-prev") {
       calendarWeekOffset--;
       renderMealPlan();
