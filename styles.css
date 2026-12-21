@@ -3365,7 +3365,7 @@ body {
 .scene3d-stage {
   position: relative;
   width: 100%;
-  aspect-ratio: 1280 / 687;
+  aspect-ratio: 1200 / 748;
   border-radius: 16px;
   overflow: hidden;
   border: 1px solid var(--border);

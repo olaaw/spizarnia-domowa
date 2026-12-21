@@ -9,8 +9,8 @@ const ZONES = [
     name: "Lodówka",
     accent: "rgba(96, 165, 250, 0.85)",
     glow: "rgba(96, 165, 250, 0.22)",
-    box: { left: 11.8, top: 20, width: 15.2, height: 36.2 },
-    origin: "19% 38%"
+    box: { left: 11.8, top: 18.5, width: 17.5, height: 43 },
+    origin: "20% 40%"
   },
   {
     key: "zamrazarka",
@@ -18,8 +18,8 @@ const ZONES = [
     name: "Zamrażarka",
     accent: "rgba(56, 189, 248, 0.9)",
     glow: "rgba(56, 189, 248, 0.24)",
-    box: { left: 12.0, top: 57, width: 14.8, height: 21 },
-    origin: "19% 68%"
+    box: { left: 12.2, top: 62, width: 17, height: 23.5 },
+    origin: "20% 74%"
   },
   {
     key: "kuchnia",
@@ -27,8 +27,8 @@ const ZONES = [
     name: "Kuchnia",
     accent: "rgba(82, 183, 136, 0.9)",
     glow: "rgba(82, 183, 136, 0.22)",
-    box: { left: 35.5, top: 22, width: 29, height: 55.5 },
-    origin: "50% 50%"
+    box: { left: 30.2, top: 18, width: 39.2, height: 67.5 },
+    origin: "50% 56%"
   },
   {
     key: "spizarnia",
@@ -36,8 +36,8 @@ const ZONES = [
     name: "Spiżarnia",
     accent: "rgba(245, 158, 11, 0.9)",
     glow: "rgba(245, 158, 11, 0.22)",
-    box: { left: 72, top: 19, width: 17, height: 58.5 },
-    origin: "80% 48%"
+    box: { left: 69.8, top: 19, width: 19, height: 66.5 },
+    origin: "79% 52%"
   }
 ];
 
