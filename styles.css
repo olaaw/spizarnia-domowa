@@ -3272,67 +3272,94 @@ body {
   border-top: 1px solid var(--border);
 }
 
+/* Compact single-row Pantry search + icon buttons */
+.pantry-search-row {
+  flex-wrap: nowrap !important;
+  gap: 6px !important;
+  align-items: center;
+}
+
+.toolbar-icon-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  flex-shrink: 0;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text);
+  font-size: 1.05rem;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.toolbar-icon-btn:hover {
+  border-color: var(--primary);
+  background: rgba(82, 183, 136, 0.12);
+}
+
+.toolbar-icon-btn.is-active,
+.toolbar-icon-btn.has-active,
+.toolbar-icon-btn[aria-expanded="true"] {
+  border-color: var(--primary);
+  background: rgba(82, 183, 136, 0.2);
+  color: #fff;
+}
+
+.toolbar-icon-btn .filter-count-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  font-size: 0.68rem;
+  line-height: 17px;
+  text-align: center;
+  border-radius: 999px;
+  background: var(--primary);
+  color: #0b1410;
+  font-weight: 800;
+}
+
 /* ============================================================================
    Interactive 3D Pantry & Kitchen View
    ============================================================================ */
 .scene3d-shell {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
-.scene3d-hud-top {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.scene3d-zone-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.scene3d-zone-pill {
+.diorama-reset-btn {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 4;
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(15, 19, 17, 0.78);
+  backdrop-filter: blur(8px);
+  color: #f3f7f4;
+  font-size: 1.05rem;
+  font-weight: 700;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 11px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text);
-  font-size: 0.84rem;
-  font-weight: 600;
+  justify-content: center;
   cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease, transform 0.12s ease;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
 }
 
-.scene3d-zone-pill:hover {
+.diorama-reset-btn:hover {
   border-color: var(--primary);
-  background: var(--surface-alt);
-}
-
-.scene3d-zone-pill.is-active {
-  border-color: var(--primary);
-  background: rgba(82, 183, 136, 0.18);
-  color: #fff;
-}
-
-.scene3d-pill-count {
-  font-size: 0.75rem;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--muted);
-}
-
-.scene3d-zone-pill.is-active .scene3d-pill-count {
-  background: var(--primary);
-  color: #0b1410;
-  font-weight: 700;
+  background: rgba(24, 44, 34, 0.94);
+  transform: scale(1.06);
 }
 
 .scene3d-stage {

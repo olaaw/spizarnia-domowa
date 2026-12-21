@@ -694,17 +694,6 @@ window.__SPIZARNIA_BOOTED__ = true;
         };
       });
 
-      const pillsHtml = LOCATIONS.map((loc) => {
-        const st = zoneStats[loc.id];
-        const activeCls = active3DZone === loc.id ? "is-active" : "";
-        return `
-          <button type="button" class="scene3d-zone-pill ${activeCls}" data-action="select-3d-zone" data-loc="${loc.id}">
-            <span>${loc.icon} ${loc.label}</span>
-            <span class="scene3d-pill-count">${st.count}</span>
-          </button>
-        `;
-      }).join("");
-
       let trayHtml = "";
       if (active3DZone) {
         const locMeta = LOCATIONS.find((l) => l.id === active3DZone);
@@ -732,13 +721,11 @@ window.__SPIZARNIA_BOOTED__ = true;
           </div>
         `;
       } else {
-        trayHtml = `<div class="muted" style="text-align:center; font-size:0.85rem; padding:6px 0;">👆 Kliknij <strong>Lodówkę, Zamrażarkę, Szafkę kuchenną lub Regał spiżarni</strong> na ilustracji 3D, aby zajrzeć do środka.</div>`;
+        trayHtml = `<div class="muted" style="text-align:center; font-size:0.85rem; padding:4px 0;">👆 Kliknij <strong>Lodówkę, Zamrażarkę, Szafkę kuchenną lub Regał spiżarni</strong> na ilustracji 3D, aby zajrzeć do środka.</div>`;
       }
 
       const existingStage = document.getElementById("pantry-3d-stage");
       if (existingStage && pantry3DInstance) {
-        const pillsEl = document.getElementById("pantry-3d-pills");
-        if (pillsEl) pillsEl.innerHTML = pillsHtml;
         const trayEl = document.getElementById("pantry-3d-tray-wrap");
         if (trayEl) trayEl.innerHTML = trayHtml;
         pantry3DInstance.updateStats(zoneStats);
@@ -747,10 +734,6 @@ window.__SPIZARNIA_BOOTED__ = true;
         destroyPantry3D();
         listEl.innerHTML = `
           <div class="scene3d-shell" id="pantry-3d-shell">
-            <div class="scene3d-hud-top">
-              <div class="scene3d-zone-pills" id="pantry-3d-pills">${pillsHtml}</div>
-              <button type="button" class="btn btn-sm btn-secondary" data-action="reset-3d-camera" title="Przywróć domyślny widok kamery">🔄 Widok</button>
-            </div>
             <div class="scene3d-stage" id="pantry-3d-stage"></div>
             <div id="pantry-3d-tray-wrap">${trayHtml}</div>
           </div>
@@ -2062,7 +2045,10 @@ window.__SPIZARNIA_BOOTED__ = true;
 
   document.getElementById("btn-toggle-pantry-view").addEventListener("click", (e) => {
     pantryCompactView = !pantryCompactView;
-    e.currentTarget.textContent = pantryCompactView ? "🗂️ Karty" : "📋 Lista";
+    const btn = e.currentTarget;
+    btn.textContent = pantryCompactView ? "▦" : "☰";
+    btn.title = pantryCompactView ? "Przełącz na widok kart" : "Przełącz na widok listy";
+    btn.classList.toggle("is-active", pantryCompactView);
     renderPantry();
   });
 

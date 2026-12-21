@@ -87,11 +87,13 @@ export class Pantry3DScene {
           <div class="diorama-vignette"></div>
           <div class="diorama-hotspots">${hotspotsHtml}</div>
         </div>
+        <button type="button" class="diorama-reset-btn hidden" data-action="reset-3d-camera" title="Oddal widok" aria-label="Oddal widok">↺</button>
       </div>
     `;
 
     this.viewportEl = this.containerEl.querySelector("#diorama-viewport");
     this.planeEl = this.containerEl.querySelector("#diorama-plane");
+    this.resetBtnEl = this.containerEl.querySelector(".diorama-reset-btn");
 
     ZONES.forEach((z) => {
       const el = this.containerEl.querySelector(`.diorama-zone[data-zone="${z.key}"]`);
@@ -162,6 +164,9 @@ export class Pantry3DScene {
     this.activeZone = zoneKey || null;
     if (this.planeEl) {
       this.planeEl.classList.toggle("has-focus", Boolean(this.activeZone));
+    }
+    if (this.resetBtnEl) {
+      this.resetBtnEl.classList.toggle("hidden", !this.activeZone);
     }
     Object.keys(this.zoneEls).forEach((k) => {
       this.zoneEls[k].classList.toggle("is-active", k === this.activeZone);

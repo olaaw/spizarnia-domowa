@@ -66,21 +66,21 @@
 
         <!-- Search & Filters -->
         <div class="toolbar pantry-toolbar-clean">
-          <div class="toolbar-top-row">
-            <div class="search-box" style="flex:1">
+          <div class="toolbar-top-row pantry-search-row">
+            <div class="search-box" style="flex:1; min-width:0;">
               <span class="search-icon">🔍</span>
-              <input type="search" id="pantry-search" placeholder="Szukaj produktu (np. mleko, mąka)..." />
+              <input type="search" id="pantry-search" placeholder="Szukaj produktu..." />
             </div>
-            <button type="button" class="btn btn-secondary pantry-filter-toggle" id="btn-pantry-filters" aria-expanded="false" title="Filtruj po miejscu i zakresie">
-              🎛️ Filtry <span id="pantry-filter-badge" class="filter-count-badge hidden">0</span>
+            <button type="button" class="toolbar-icon-btn pantry-filter-toggle" id="btn-pantry-filters" aria-expanded="false" aria-label="Filtry" title="Filtruj po miejscu i zakresie">
+              <span>🎛️</span>
+              <span id="pantry-filter-badge" class="filter-count-badge hidden">0</span>
             </button>
-            <button type="button" class="btn btn-secondary" id="btn-toggle-pantry-view" title="Przełącz widok">📋 Lista</button>
+            <button type="button" class="toolbar-icon-btn" id="btn-toggle-pantry-view" aria-label="Przełącz widok Lista / Karty" title="Przełącz na widok listy">☰</button>
           </div>
 
           <div class="pantry-mode-row">
             <div class="segmented-control" id="pantry-group-mode">
               <button type="button" class="seg-btn active" data-gmode="categories">📂 Kategorie</button>
-              <button type="button" class="seg-btn" data-gmode="shelves">🗄️ Półki i szuflady</button>
               <button type="button" class="seg-btn" data-gmode="view3d">🧊 Widok 3D</button>
             </div>
             <div class="pantry-quick-alerts" id="pantry-quick-alerts">
@@ -88,7 +88,6 @@
               <button type="button" class="quick-alert-pill" data-quick-loc="low">⚠️ Kończy się</button>
               <button type="button" class="quick-alert-pill" data-quick-loc="expiring">⏰ Krótki termin</button>
             </div>
-            <button type="button" class="btn btn-sm btn-primary hidden" id="btn-add-shelf">+ Nowa półka / szuflada</button>
           </div>
 
           <div id="pantry-active-filters" class="pantry-active-filters hidden"></div>
