@@ -1,4 +1,4 @@
-const CACHE_NAME = "spizarnia-shell-v22";
+const CACHE_NAME = "spizarnia-shell-v23";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -15,7 +15,8 @@ const SHELL_ASSETS = [
   "./js/scene3d.js",
   "./manifest.webmanifest",
   "./icons/icon-192.png",
-  "./icons/icon-512.png"
+  "./icons/icon-512.png",
+  "./icons/kitchen-3d.jpg"
 ];
 
 self.addEventListener("install", (event) => {

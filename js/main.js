@@ -732,7 +732,7 @@ window.__SPIZARNIA_BOOTED__ = true;
           </div>
         `;
       } else {
-        trayHtml = `<div class="muted" style="text-align:center; font-size:0.85rem; padding:6px 0;">👆 Obracaj kuchnię palcem lub myszką i kliknij <strong>Lodówkę, Zamrażarkę, Szafkę lub Regał</strong>, aby otworzyć i zobaczyć produkty.</div>`;
+        trayHtml = `<div class="muted" style="text-align:center; font-size:0.85rem; padding:6px 0;">👆 Kliknij <strong>Lodówkę, Zamrażarkę, Szafkę kuchenną lub Regał spiżarni</strong> na ilustracji 3D, aby zajrzeć do środka.</div>`;
       }
 
       const existingStage = document.getElementById("pantry-3d-stage");

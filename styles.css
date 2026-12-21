@@ -3338,66 +3338,115 @@ body {
 .scene3d-stage {
   position: relative;
   width: 100%;
-  height: 430px;
+  aspect-ratio: 1280 / 687;
   border-radius: 16px;
   overflow: hidden;
   border: 1px solid var(--border);
-  background: radial-gradient(circle at 50% 35%, #19241f 0%, #0f1412 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 12px 30px rgba(0, 0, 0, 0.35);
-  touch-action: none;
+  background: #0f1311;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
 }
 
-.scene3d-canvas {
+.diorama-viewport {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  perspective: 1100px;
+}
+
+.diorama-plane {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.diorama-img {
   display: block;
   width: 100%;
   height: 100%;
+  object-fit: cover;
+  user-select: none;
+  pointer-events: none;
+  transition: filter 0.35s ease;
 }
 
-.scene3d-labels-layer {
+.diorama-plane.has-focus .diorama-img {
+  filter: brightness(0.84) contrast(1.04);
+}
+
+.diorama-vignette {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  overflow: hidden;
+  background: radial-gradient(circle at 50% 45%, transparent 55%, rgba(10, 14, 12, 0.55) 100%);
 }
 
-.scene3d-label {
+.diorama-hotspots {
   position: absolute;
-  top: 0;
-  left: 0;
-  pointer-events: auto;
+  inset: 0;
+}
+
+.diorama-zone {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 12px;
+  border: 1.5px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  transition: border-color 0.22s ease, background 0.22s ease, box-shadow 0.22s ease;
+}
+
+.diorama-zone:hover {
+  border-color: var(--zone-accent);
+  background: var(--zone-glow);
+  box-shadow: 0 0 24px var(--zone-glow), inset 0 0 16px var(--zone-glow);
+}
+
+.diorama-zone.is-active {
+  border-color: var(--zone-accent);
+  background: var(--zone-glow);
+  box-shadow: 0 0 32px var(--zone-glow), inset 0 0 22px var(--zone-glow);
+}
+
+.diorama-badge {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   padding: 5px 10px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(15, 19, 17, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(15, 19, 17, 0.82);
   backdrop-filter: blur(8px);
-  color: var(--text);
+  color: #f3f7f4;
   font-size: 0.78rem;
   font-weight: 700;
-  cursor: pointer;
   white-space: nowrap;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
-  transition: opacity 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  transition: transform 0.2s ease, border-color 0.2s ease, background 0.2s ease;
 }
 
-.scene3d-label:hover,
-.scene3d-label.is-active {
-  border-color: var(--primary);
-  background: rgba(24, 44, 34, 0.94);
-  color: #fff;
+.diorama-zone:hover .diorama-badge,
+.diorama-zone.is-active .diorama-badge {
+  transform: scale(1.06);
+  border-color: var(--zone-accent);
+  background: rgba(18, 32, 25, 0.94);
 }
 
-.s3d-lbl-count {
-  background: rgba(82, 183, 136, 0.22);
+.diorama-badge-count {
+  background: rgba(82, 183, 136, 0.24);
   color: var(--primary);
   padding: 1px 6px;
   border-radius: 999px;
   font-size: 0.72rem;
 }
 
-.s3d-lbl-dots {
+.diorama-badge-dots {
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -3413,40 +3462,18 @@ body {
 .s3d-dot.dot-low { background: #f59e0b; }
 .s3d-dot.dot-open { background: #60a5fa; }
 
-.scene3d-loading,
-.scene3d-fallback {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  padding: 20px;
-  color: var(--text);
-  gap: 10px;
-}
-
-.scene3d-spinner {
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
-  border: 3px solid rgba(82, 183, 136, 0.2);
-  border-top-color: var(--primary);
-  animation: spin3d 0.8s linear infinite;
-}
-
-@keyframes spin3d {
-  to { transform: rotate(360deg); }
-}
-
 @media (max-width: 640px) {
-  .scene3d-stage {
-    height: 330px;
+  .diorama-badge {
+    padding: 3px 7px;
+    font-size: 0.68rem;
+    gap: 3px;
   }
-  .scene3d-label {
-    padding: 4px 8px;
-    font-size: 0.72rem;
+  .diorama-badge-name {
+    display: none;
+  }
+  .diorama-badge-count {
+    font-size: 0.66rem;
+    padding: 0 5px;
   }
   .checked-footer-actions {
     justify-content: stretch;
