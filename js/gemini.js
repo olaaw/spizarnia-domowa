@@ -1,18 +1,28 @@
 import { GEMINI_FALLBACK_MODELS, GEMINI_MODEL_STORAGE, STATUS_META } from "./constants.js";
 import {
+  findEmptyZeroStockProducts,
   findMatchingProduct,
   formatLocationBreakdown,
   getAllCategories,
   getAllRecipeCategories,
   getExpiryStatus,
   getPantryStaples,
+  getRecipeIngredientName,
   getRecipeRulesSummaryText,
   getTotalStock,
   isCategoryIncludedInRecipes,
   isChildMember,
   isProductLow
 } from "./domain.js";
-import { formatNum, getDefaultCarbsBasis, sleepMs } from "./utils.js";
+import {
+  extractJsonFromText,
+  formatNum,
+  getDateStrWithOffset,
+  getDefaultCarbsBasis,
+  getPolishDayName,
+  normSimple,
+  sleepMs
+} from "./utils.js";
 
 export function getGeminiModelChain() {
   const pref = (localStorage.getItem(GEMINI_MODEL_STORAGE) || "auto").trim();
@@ -90,17 +100,21 @@ export async function callGeminiUnified(
         break;
       }
 
-      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
-      if (!text.trim()) {
+      const candidateParts = data?.candidates?.[0]?.content?.parts || [];
+      const text = candidateParts
+        .map((p) => p?.text || "")
+        .join("")
+        .trim();
+      if (!text) {
         lastError = `Model ${model} zwrócił pustą odpowiedź`;
         break;
       }
-      if (!expectJson) return text.trim();
-      const cleaned = text.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
+      if (!expectJson) return text;
       try {
-        return JSON.parse(cleaned);
+        return extractJsonFromText(text);
       } catch {
         lastError = `Nie udało się odczytać JSON z odpowiedzi (${model})`;
+        if (attempt === 0) continue;
         break;
       }
     }
@@ -119,6 +133,7 @@ export function buildRecipeExtractInstructions(state) {
   const existingNames = (state?.products || [])
     .filter((p) => isCategoryIncludedInRecipes(state, p.category))
     .map((p) => p.name)
+    .slice(0, 120)
     .join(", ");
   const allowedCats = getAllCategories(state)
     .filter((c) => c.includeInRecipes !== false)
@@ -136,7 +151,14 @@ export function buildRecipeExtractInstructions(state) {
   "prepTime": 20,
   "tags": ["szybkie"],
   "kidsSideNote": "",
-  "notes": "Krótki opis przygotowania (2-4 zdania)",
+  "whyItFits": "Krótkie 1 zdanie dlaczego pasuje (opcjonalnie)",
+  "macrosPerPortion": {
+    "kcal": 420,
+    "protein": 28,
+    "fat": 29,
+    "netCarbs": 6.5
+  },
+  "notes": "1. Przygotuj składniki...\\n2. Podsmaż przez 8 min...\\n3. Piecz 15 min w 180°C i podawaj.",
   "ingredients": [
     { "name": "Mąka pszenna", "mode": "quantity", "amount": 250, "unit": "g", "category": "Sypkie", "carbsPerBase": 71, "carbsBasis": "100g" },
     { "name": "Jajka", "mode": "quantity", "amount": 3, "unit": "szt.", "category": "Nabiał", "carbsPerBase": 0.6, "carbsBasis": "1szt" },
@@ -145,7 +167,9 @@ export function buildRecipeExtractInstructions(state) {
 }
 Zasady:
 - "mealCategory": wybierz jedną z: [${allowedRecCats}].
-- Dozwolone tagi w "tags": tylko z listy ["szybkie", "czasochlonne", "keto", "slodkie"]. Ustaw "keto" jeśli przepis jest niskowęglowodanowy/keto, "szybkie" jeśli <= 30 min.
+- Dozwolone tagi w "tags": tylko z listy ["szybkie", "czasochlonne", "keto", "slodkie"]. Ustaw "keto" jeśli przepis ma <= 12 g węglowodanów netto na porcję, "szybkie" jeśli <= 30 min.
+- "notes": ZAWSZE zapisuj przygotowanie w czytelnych, ponumerowanych krokach (każdy krok w nowej linii: "1. ...", "2. ...", "3. ..."), podając konkretne temperatury i czasy w minutach (np. "15 min"), aby w aplikacji zadziałały minutniki.
+- "macrosPerPortion": oszacuj realistyczne wartości odżywcze NA 1 PORCJĘ dania (kcal, białko w g, tłuszcz w g, węglowodany netto w g).
 - Dozwolone jednostki w "unit" dla mode="quantity": WYŁĄCZNIE "g", "kg", "ml", "l", "szt.".
 - ZAWSZE przeliczaj szklanki, łyżki, łyżeczki, garście, szczypty na dokładne miary w "g" lub "ml" (np. 1 szklanka mąki = 150 g, 1 szklanka płynu = 250 ml, 1 łyżka oleju/masła = 15 g/ml, 1 łyżeczka = 5 g/ml).
 - Dla każdego składnika z mode="quantity" oszacuj realistyczną ilość węglowodanów netto (w gramach) w polu "carbsPerBase" oraz bazę w "carbsBasis": "100g" (dla g/kg), "100ml" (dla ml/l) lub "1szt" (dla szt.).
@@ -155,7 +179,7 @@ Zasady:
 }
 
 export function buildAiContextSummary(state, audienceInstruction) {
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = getDateStrWithOffset(0);
   const culinaryProducts = (state?.products || []).filter((p) => isCategoryIncludedInRecipes(state, p.category));
 
   const inStock = culinaryProducts
@@ -167,18 +191,33 @@ export function buildAiContextSummary(state, audienceInstruction) {
       const exp = getExpiryStatus(p);
       const expStr = exp ? `, termin: ${exp.entries.map((e) => e.date).join("/")}` : "";
       const openStr = p.isOpened
-        ? `, OTWARTE${p.openedRemaining > 0 && p.openedUnit ? ` (zostało ${formatNum(p.openedRemaining)} ${p.openedUnit})` : ""}`
+        ? `, OTWARTE${
+            p.openedRemaining > 0 && p.openedUnit
+              ? ` (zostało ${formatNum(p.openedRemaining)} ${p.openedUnit})`
+              : p.openedFraction
+              ? ` (~${Math.round(p.openedFraction * 100)}%)`
+              : ""
+          }`
         : "";
       return `- ${p.name} (${p.category}): ${formatLocationBreakdown(p)}${openStr}${expStr}`;
     })
-    .slice(0, 80);
+    .slice(0, 90);
 
   const openedList = culinaryProducts
-    .filter((p) => p.isOpened)
-    .map((p) => `- ${p.name}${p.openedRemaining > 0 && p.openedUnit ? ` (zostało ${formatNum(p.openedRemaining)} ${p.openedUnit})` : ""}`);
+    .filter((p) => p.isOpened && (p.mode === "status" ? p.status !== "out" : getTotalStock(p) > 0))
+    .map(
+      (p) =>
+        `- ${p.name}${
+          p.openedRemaining > 0 && p.openedUnit
+            ? ` (zostało ${formatNum(p.openedRemaining)} ${p.openedUnit})`
+            : p.openedFraction
+            ? ` (~${Math.round(p.openedFraction * 100)}%)`
+            : ""
+        }`
+    );
 
   const expiring = culinaryProducts
-    .filter((p) => Boolean(getExpiryStatus(p)?.urgent))
+    .filter((p) => Boolean(getExpiryStatus(p)?.urgent) && getTotalStock(p) > 0)
     .map((p) => {
       const exp = getExpiryStatus(p);
       return `- ${p.name}: ${exp.label} (${formatLocationBreakdown(p)})`;
@@ -189,9 +228,17 @@ export function buildAiContextSummary(state, audienceInstruction) {
     .map((p) => `- ${p.name} (${p.category})`)
     .slice(0, 30);
 
+  const shoppingListsSummary = (state?.shoppingLists || [])
+    .map((l) => `${l.name} (id: ${l.id})`)
+    .join(", ");
+
   const openShop = (state?.shoppingList || [])
     .filter((i) => !i.checked)
-    .map((i) => `- ${i.name}${i.amount && i.unit && i.unit !== "status" ? ` (${formatNum(i.amount)} ${i.unit})` : ""}`);
+    .map((i) => {
+      const listObj = (state?.shoppingLists || []).find((l) => l.id === i.listId);
+      const listStr = listObj ? ` [${listObj.name}]` : "";
+      return `- ${i.name}${i.amount && i.unit && i.unit !== "status" ? ` (${formatNum(i.amount)} ${i.unit})` : ""}${listStr}`;
+    });
 
   const family = (state?.familyMembers || []).map((m) => {
     const ageStr = m.age !== null && m.age !== "" ? `${m.age} lat` : "wiek niepodany";
@@ -208,9 +255,13 @@ export function buildAiContextSummary(state, audienceInstruction) {
     return !(matched && matched.explicitOut && (matched.mode === "status" ? matched.status === "out" : getTotalStock(matched) <= 0));
   });
 
-  const recipeNames = (state?.recipes || []).map((r) => r.name).slice(0, 30);
+  const recipeSummaries = (state?.recipes || []).slice(0, 35).map((r) => {
+    const fav = r.favorite ? " ⭐" : "";
+    const keto = (r.tags || []).includes("keto") ? " [Keto]" : "";
+    return `- ${r.name} (id: ${r.id}, kat: ${r.mealCategory || "Obiady"}, ${r.portions || 2} porcji)${keto}${fav}`;
+  });
 
-  return `Dzisiejsza data: ${todayStr}
+  return `Dzisiejsza data: ${todayStr} (${getPolishDayName(todayStr)})
 ${audienceInstruction}
 
 RODZINA:
@@ -228,14 +279,15 @@ ${expiring.length ? expiring.join("\n") : "- brak"}
 ZAPASY KULINARNE W DOMU (wyłącznie kategorie spożywcze):
 ${inStock.length ? inStock.join("\n") : "- spiżarnia jest pusta"}
 
-KOŃCZY SIĘ / BRAK W DOMU:
+KOŃCZY SIĘ / BRAK W DOMU (poniżej progu alertu):
 ${lowOrOut.length ? lowOrOut.join("\n") : "- brak"}
 
+LISTY ZAKUPOWE (SKLEPY): ${shoppingListsSummary || "Ogólna"}
 AKTUALNA LISTA ZAKUPÓW (do kupienia):
 ${openShop.length ? openShop.join("\n") : "- pusta"}
 
-ZAPISANE PRZEPISY:
-${recipeNames.length ? recipeNames.join(", ") : "brak"}
+ZAPISANE PRZEPISY UŻYTKOWNICZKI:
+${recipeSummaries.length ? recipeSummaries.join("\n") : "- brak"}
 
 REGUŁY KUCHNI I TWORZENIA PRZEPISÓW (ZAWSZE PRZESTRZEGAJ!):
 ${getRecipeRulesSummaryText(state)}`;
@@ -264,16 +316,29 @@ export async function callGeminiVision(state, apiKey, dataUrls) {
 
 export async function callGeminiFromUrl(state, apiKey, fetchedPage) {
   const contentText = fetchedPage.jsonLd
-    ? `JSON-LD ze strony:\n${fetchedPage.jsonLd}\n\nFRAGMENT TEKSTU:\n${(fetchedPage.text || "").slice(0, 4000)}`
-    : `TYTUŁ: ${fetchedPage.title || ""}\n\nTREŚĆ STRONY:\n${fetchedPage.text || ""}`;
+    ? `JSON-LD ze strony:\n${fetchedPage.jsonLd}\n\nFRAGMENT TEKSTU:\n${(fetchedPage.text || "").slice(0, 4500)}`
+    : `TYTUŁ: ${fetchedPage.title || ""}\n\nTREŚĆ STRONY:\n${(fetchedPage.text || "").slice(0, 8000)}`;
   const prompt = `Wyodrębnij kompletny przepis kulinarny z poniższej strony internetowej (${fetchedPage.url}).\n${buildRecipeExtractInstructions(state)}\n\n${contentText}`;
+  return callGeminiUnified(apiKey, [{ text: prompt }], { expectJson: true, temperature: 0.2 });
+}
+
+export async function callGeminiFromPastedText(state, apiKey, rawText) {
+  const prompt = `Wyodrębnij i uporządkuj kompletny przepis kulinarny z poniższego wklejonego tekstu (np. z posta na Facebooku, Instagramie, wiadomości lub bloga).
+Przelicz wszystkie szklanki/łyżki/łyżeczki na dokładne g/ml, ułóż kroki przygotowania w ponumerowane punkty 1. 2. 3. i oszacuj makro na porcję.
+REGUŁY KUCHNI DOMU:
+${getRecipeRulesSummaryText(state)}
+
+${buildRecipeExtractInstructions(state)}
+
+WKLEJONY TEKST:
+${String(rawText || "").slice(0, 9000)}`;
   return callGeminiUnified(apiKey, [{ text: prompt }], { expectJson: true, temperature: 0.2 });
 }
 
 export async function callGeminiModifyRecipe(state, apiKey, currentRecipeObj, instruction, audienceInstruction) {
   const ctx = buildAiContextSummary(state, audienceInstruction);
   const prompt = `Jesteś wysokiej klasy analitykiem kulinarnym i dietetycznym aplikacji „Spiżarnia Domowa”.
-Zmodyfikuj poniższy przepis zgodnie z prośbą użytkowniczki:
+Zmodyfikuj poniższy przepis zgodnie z prośbą użytkowniczki (zaktualizuj też odpowiednio nazwę jeśli zmienił się charakter dania, np. dopisz "(Keto)", przelicz gramatury, kroki 1. 2. 3. oraz makro na porcję):
 PROŚBA: ${instruction}
 
 OBECNY PRZEPIS (JSON):
@@ -308,14 +373,44 @@ ${listText}`;
   return callGeminiUnified(apiKey, [{ text: prompt }], { expectJson: true, temperature: 0.1 });
 }
 
+export async function callGeminiEstimateRecipeMacros(state, apiKey, recipe) {
+  const portions = Math.max(1, Number(recipe?.portions) || 1);
+  const ingLines = (recipe?.ingredients || [])
+    .map((ing) => {
+      const name = getRecipeIngredientName(state, ing);
+      if (ing.mode === "status" || ing.unit === "status") return `- ${name} (przyprawa)`;
+      const basis = ing.carbsBasis || getDefaultCarbsBasis(ing.unit, 0, "ml");
+      return `- ${name}: ${formatNum(ing.amount)} ${ing.unit} (baza węgli: ${basis})`;
+    })
+    .join("\n");
+
+  const prompt = `Oszacuj realistyczne wartości odżywcze NA 1 PORCJĘ dla przepisu „${recipe?.name || "Przepis"}” (cały przepis to ${portions} porcji) oraz węglowodany netto dla każdego składnika ilościowego.
+Składniki na cały przepis (${portions} porcji):
+${ingLines || "- brak"}
+
+Zwróć WYŁĄCZNIE poprawny JSON:
+{
+  "macrosPerPortion": {
+    "kcal": 380,
+    "protein": 26,
+    "fat": 24,
+    "netCarbs": 7.5
+  },
+  "ingredientCarbs": [
+    { "name": "Dokładna nazwa składnika", "carbsPerBase": 3.5, "carbsBasis": "100g" }
+  ]
+}`;
+  return callGeminiUnified(apiKey, [{ text: prompt }], { expectJson: true, temperature: 0.15 });
+}
+
 export async function callGeminiKidsSideSuggestion(state, apiKey, recipe, kids) {
   const products = state?.products || [];
   const kidsDesc =
     kids.length > 0
       ? kids.map((k) => `${k.name} (${k.age} lat)`).join(", ")
       : "dzieci (nie są na diecie keto)";
-  const ingNames = recipe.ingredients
-    .map((i) => products.find((p) => p.id === i.productId)?.name)
+  const ingNames = (recipe.ingredients || [])
+    .map((i) => getRecipeIngredientName(state, i))
     .filter(Boolean)
     .join(", ");
   const availableSides = products
@@ -330,7 +425,7 @@ Zaproponuj 3 krótkie, praktyczne i smaczne pomysły na dodatek węglowodanowy, 
 Zwróć WYŁĄCZNIE poprawny JSON:
 {
   "suggestions": [
-    "Krótki pomysł 1 (1 zdanie)",
+    "Krótki pomysł 1 (1 zdanie, konkretna gramatura np. 150 g makaronu)",
     "Krótki pomysł 2 (1 zdanie)",
     "Krótki pomysł 3 (1 zdanie)"
   ]
@@ -338,4 +433,224 @@ Zwróć WYŁĄCZNIE poprawny JSON:
 
   const parsed = await callGeminiUnified(apiKey, [{ text: prompt }], { expectJson: true, temperature: 0.4 });
   return Array.isArray(parsed?.suggestions) ? parsed.suggestions.map(String) : [];
+}
+
+export async function callGeminiGenerateFilteredRecipe(state, apiKey, opts = {}) {
+  const {
+    audienceInstruction = "",
+    mealCategory = "",
+    maxTime = "",
+    styleHint = "",
+    mustUseIngredients = [],
+    customCraving = "",
+    rejectedNames = []
+  } = opts;
+
+  const ctx = buildAiContextSummary(state, audienceInstruction);
+  const filterLines = [];
+  if (mealCategory && mealCategory !== "any") filterLines.push(`- Pora posiłku / kategoria: WYŁĄCZNIE "${mealCategory}"`);
+  if (maxTime) filterLines.push(`- Maksymalny czas przygotowania: do ${maxTime} minut`);
+  if (styleHint === "only_have") {
+    filterLines.push("- Użyj WYŁĄCZNIE składników, które już są w ZAPASACH KULINARNYCH lub BAZIE KUCHENNEJ (zero dokupowania!).");
+  } else if (styleHint) {
+    filterLines.push(`- Sprzęt / styl przygotowania: ${styleHint}`);
+  }
+  if (Array.isArray(mustUseIngredients) && mustUseIngredients.length > 0) {
+    filterLines.push(`- OBOWIĄZKOWO wykorzystaj w przepisie: ${mustUseIngredients.join(", ")}`);
+  }
+  if (customCraving && customCraving.trim()) {
+    filterLines.push(`- Dodatkowe życzenie użytkowniczki: ${customCraving.trim()}`);
+  }
+  if (Array.isArray(rejectedNames) && rejectedNames.length > 0) {
+    filterLines.push(`- NIE proponuj ponownie tych odrzuconych dań: ${rejectedNames.slice(-6).join(", ")}. Wymyśl coś zupełnie innego!`);
+  }
+
+  const prompt = `Jesteś domowym szefem kuchni i dietetykiem aplikacji „Spiżarnia Domowa”.
+Wymyśl 1 konkretny, dopracowany przepis, który najlepiej wykorzystuje obecne zapasy (priorytetowo OTWARTE OPAKOWANIA i KRÓTKI TERMIN).
+Jeśli gotujemy wspólnie dla dorosłych na KETO i dzieci/osób bez keto, zrób bazę 100% Keto (tag "keto") i wpisz konkretny dodatek węglowodanowy w "kidsSideNote".
+
+WYMAGANIA DO TEGO PRZEPISU:
+${filterLines.length ? filterLines.join("\n") : "- Wybierz najlepsze smaczne danie z obecnych zapasów."}
+
+${buildRecipeExtractInstructions(state)}
+
+DANE DOMU:
+${ctx}`;
+
+  return callGeminiUnified(apiKey, [{ text: prompt }], { expectJson: true, temperature: 0.5 });
+}
+
+export async function callGeminiGenerateMealPlan(state, apiKey, { audienceInstruction = "", daysCount = 4, customHint = "" } = {}) {
+  const ctx = buildAiContextSummary(state, audienceInstruction);
+  const count = Math.min(7, Math.max(2, Number(daysCount) || 4));
+  const upcomingDays = [];
+  for (let i = 0; i < count; i++) {
+    const iso = getDateStrWithOffset(i);
+    const label = i === 0 ? `Dziś (${getPolishDayName(iso)})` : i === 1 ? `Jutro (${getPolishDayName(iso)})` : getPolishDayName(iso);
+    upcomingDays.push(`- dzień ${i + 1}: dateStr="${iso}", day="${label}"`);
+  }
+
+  const allowedCats = getAllCategories(state)
+    .filter((c) => c.includeInRecipes !== false)
+    .map((c) => `"${c.key}"`)
+    .join(", ");
+
+  const prompt = `Jesteś domowym analitykiem kuchni „Spiżarnia Domowa”.
+Ułóż praktyczny plan obiadów na ${count} dni („zero marnowania”), priorytetowo zużywając OTWARTE OPAKOWANIA, KRÓTKIE TERMINY i obecne zapasy.
+${customHint ? `DODATKOWE WSKAZÓWKI UŻYTKOWNICZKI: ${customHint}\n` : ""}
+Dni do zaplanowania:
+${upcomingDays.join("\n")}
+
+Zwróć WYŁĄCZNIE poprawny JSON po polsku:
+{
+  "summary": "Krótkie 1-2 zdaniowe podsumowanie planu",
+  "days": [
+    {
+      "dateStr": "${getDateStrWithOffset(0)}",
+      "day": "Dziś (${getPolishDayName(getDateStrWithOffset(0))})",
+      "mealName": "Konkretna nazwa obiadu",
+      "isKeto": true,
+      "macrosSummary": "~460 kcal · B: 34g · W netto: 6g",
+      "kidsSide": "np. ugotować 150 g makaronu (lub pusty string gdy nie dotyczy)",
+      "prepNote": "np. 🧊 Wyjąć mięso z zamrażarki wieczorem (lub pusty string)",
+      "usesExpiring": ["Nazwa produktu z krótkim terminem lub otwartego"],
+      "missingIngredients": [{ "name": "Brokuł", "amount": 1, "unit": "szt.", "category": "Warzywa" }]
+    }
+  ]
+}
+Dozwolone kategorie w missingIngredients: ${allowedCats}.
+Dozwolone jednostki w missingIngredients: "g", "kg", "ml", "l", "szt.".
+
+DANE DOMU:
+${ctx}`;
+
+  return callGeminiUnified(apiKey, [{ text: prompt }], { expectJson: true, temperature: 0.4 });
+}
+
+export async function callGeminiAuditPantry(state, apiKey, audienceInstruction = "") {
+  const ctx = buildAiContextSummary(state, audienceInstruction);
+  const emptyCount = findEmptyZeroStockProducts(state).length;
+  const allowedCats = getAllCategories(state)
+    .map((c) => `"${c.key}"`)
+    .join(", ");
+
+  const prompt = `Jesteś analitykiem domowej spiżarni i zakupów aplikacji „Spiżarnia Domowa”.
+Przeanalizuj poniższe dane i przygotuj konkretny, zwięzły raport:
+1. "urgentExpiring": produkty otwarte i z krótkim terminem — co z nimi szybko zrobić (konkretne pomysły).
+2. "shoppingDuplicates": czy na liście zakupów są pozycje, które już są w dużym zapasie w domu.
+3. "restockSuggestions": co ważnego się kończy (poniżej progu alertu) i jeszcze nie ma tego na liście zakupów.
+(Informacyjnie: w bazie jest ${emptyCount} pustych kart ze stanem 0 bez progu alertu.)
+
+Zwróć WYŁĄCZNIE poprawny JSON po polsku:
+{
+  "summary": "Krótkie podsumowanie stanu spiżarni (1-2 zdania)",
+  "urgentExpiring": [{ "item": "Nazwa produktu", "advice": "Jak szybko zużyć" }],
+  "shoppingDuplicates": [{ "item": "Nazwa z zakupów", "reason": "Masz już X w Spiżarni" }],
+  "restockSuggestions": [{ "name": "Nazwa", "reason": "Kończy się w domu", "category": "Nabiał" }]
+}
+Dozwolone kategorie: ${allowedCats}.
+
+DANE DOMU:
+${ctx}`;
+
+  return callGeminiUnified(apiKey, [{ text: prompt }], { expectJson: true, temperature: 0.25 });
+}
+
+export async function callGeminiAssistantChat(state, apiKey, chatHistory, userMessage, audienceInstruction = "") {
+  const ctx = buildAiContextSummary(state, audienceInstruction);
+  const msgNorm = normSimple(userMessage);
+
+  // Include full details of any saved recipes that match words in user's message (or up to 8 recent recipes)
+  const allRecipes = state?.recipes || [];
+  const matchedRecipes = allRecipes.filter((r) => {
+    const rNorm = normSimple(r.name);
+    if (!rNorm) return false;
+    if (msgNorm.includes(rNorm)) return true;
+    const words = rNorm.split(/\s+/).filter((w) => w.length >= 4);
+    return words.some((w) => msgNorm.includes(w));
+  });
+  const detailedRecipes = (matchedRecipes.length > 0 ? matchedRecipes : allRecipes.slice(0, 6)).slice(0, 8).map((r) => ({
+    id: r.id,
+    name: r.name,
+    mealCategory: r.mealCategory || "Obiady",
+    portions: r.portions || 2,
+    prepTime: r.prepTime || null,
+    tags: r.tags || [],
+    kidsSideNote: r.kidsSideNote || "",
+    notes: r.notes || "",
+    ingredients: (r.ingredients || []).map((ing) => ({
+      name: getRecipeIngredientName(state, ing),
+      mode: ing.mode || (ing.unit === "status" ? "status" : "quantity"),
+      amount: ing.amount,
+      unit: ing.unit,
+      category: ing.category
+    }))
+  }));
+
+  const recentTurns = (Array.isArray(chatHistory) ? chatHistory : []).slice(-8).map((t) => {
+    if (t.role === "user") {
+      return `UŻYTKOWNICZKA: ${t.text}`;
+    }
+    const extraParts = [];
+    if (t.recipe?.name) {
+      extraParts.push(`[Zaproponowany przepis w tej wiadomości: ${JSON.stringify(t.recipe)}]`);
+    }
+    if (t.plan?.days) {
+      extraParts.push(`[Zaproponowany plan w tej wiadomości: ${JSON.stringify(t.plan)}]`);
+    }
+    return `ASYSTENT AI: ${t.text}${extraParts.length ? `\n${extraParts.join("\n")}` : ""}`;
+  });
+
+  const upcomingDatesRef = [0, 1, 2, 3, 4, 5, 6]
+    .map((off) => {
+      const iso = getDateStrWithOffset(off);
+      const tag = off === 0 ? "dziś" : off === 1 ? "jutro" : off === 2 ? "pojutrze" : "";
+      return `${getPolishDayName(iso)}${tag ? ` (${tag})` : ""} = ${iso}`;
+    })
+    .join(", ");
+
+  const prompt = `Jesteś inteligentnym, konwersacyjnym Asystentem Kuchennym aplikacji „Spiżarnia Domowa”.
+Rozmawiasz z użytkowniczką po polsku — zwięźle, konkretnie, bez lania wody, zawsze używając dokładnych miar (g, kg, ml, l, szt. — NIGDY szklanek ani łyżek!).
+
+Zwróć WYŁĄCZNIE poprawny JSON o następującej strukturze:
+{
+  "reply": "Twoja odpowiedź tekstowa dla użytkowniczki (krótka i pomocna)",
+  "recipe": null,
+  "targetExistingRecipeId": null,
+  "plan": null,
+  "proposedActions": []
+}
+
+KIEDY WYPEŁNIAĆ DODATKOWE POLA JSON:
+1. "recipe": Wypełnij pełnym obiektem przepisu ZAWSZE, gdy:
+   - użytkowniczka prosi o przepis / pomysł na konkretne danie / śniadanie / obiad / kolację / deser,
+   - użytkowniczka dopytuje o modyfikację poprzedniego przepisu z rozmowy (np. "zamień kurczaka na indyka", "zrób na 4 porcje", "dodaj boczek", "przerób to na keto") — wtedy zwróć zaktualizowany kompletny obiekt "recipe",
+   - użytkowniczka prosi o przerobienie jej zapisanego przepisu z bazy — wtedy wypełnij "recipe" ORAZ wpisz ID tego oryginalnego przepisu w "targetExistingRecipeId" (np. "r_123"), aby mogła wybrać zapis jako nowy wariant albo nadpisanie!
+   Gdy wypełniasz "recipe", jego struktura MUSI być zgodna z:
+   ${buildRecipeExtractInstructions(state)}
+
+2. "plan": Wypełnij obiektem planu { "summary": "...", "days": [{ "dateStr": "YYYY-MM-DD", "day": "Środa", "mealName": "...", "isKeto": true, "macrosSummary": "~450 kcal · W: 6g", "kidsSide": "", "prepNote": "", "usesExpiring": [], "missingIngredients": [{ "name": "...", "amount": 1, "unit": "szt.", "category": "Warzywa" }] }] } TYLKO wtedy, gdy użytkowniczka prosi o plan posiłków/obiadów na kilka dni. (Kalendarz dat: ${upcomingDatesRef}).
+
+3. "proposedActions": Tablica akcji do zatwierdzenia 1 kliknięciem przez użytkowniczkę. Wypełnij TYLKO gdy użytkowniczka wyraźnie prosi o operację na zakupach, kalendarzu lub stanie spiżarni (nigdy nie wymyślaj niechcianych akcji!). Dozwolone typy obiektów w "proposedActions":
+   - Dopisanie do listy zakupów:
+     { "type": "add_shopping", "label": "Dopisz do zakupów (Lidl): Masło, Jajka", "listName": "Lidl lub Ogólna", "items": [{ "name": "Masło", "amount": 200, "unit": "g", "category": "Nabiał" }] }
+   - Aktualizacja stanu produktu w Spiżarni / otwartego opakowania:
+     { "type": "update_pantry", "label": "Śmietanka 30%: oznacz jako otwarte (zostało 1/2)", "productName": "Dokładna nazwa produktu", "location": "lodowka", "stockDelta": null, "setStock": null, "unit": "szt.", "setStatus": null, "setOpened": true, "openedFraction": 0.5, "openedRemaining": null, "openedUnit": null }
+     (Uwaga: "stockDelta" np. -200 gdy mówi "zużyłam 200 g masła"; "setStatus" z ["ok","low","out"] dla przypraw; "setOpened": false gdy mówi "zużyłam do końca otwarte opakowanie").
+   - Dodanie pojedynczego posiłku do Kalendarza obiadów:
+     { "type": "add_calendar", "label": "Dodaj do Kalendarza na Środę: Kurczak keto", "dateStr": "YYYY-MM-DD", "title": "Nazwa dania", "recipeId": null, "prepNote": "" }
+
+SZCZEGÓŁY PASUJĄCYCH ZAPISANYCH PRZEPISÓW Z BAZY (do ewentualnych przeróbek):
+${detailedRecipes.length ? JSON.stringify(detailedRecipes, null, 2) : "brak"}
+
+DANE DOMU:
+${ctx}
+
+DOTYCHCZASOWA ROZMOWA:
+${recentTurns.length ? recentTurns.join("\n\n") : "(początek rozmowy)"}
+
+NOWA WIADOMOŚĆ UŻYTKOWNICZKI:
+${userMessage}`;
+
+  return callGeminiUnified(apiKey, [{ text: prompt }], { expectJson: true, temperature: 0.4 });
 }

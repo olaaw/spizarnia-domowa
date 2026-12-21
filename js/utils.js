@@ -377,3 +377,168 @@ export function captureVideoFrameDataUrl(video) {
 export function sleepMs(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
+
+export function extractJsonFromText(rawText) {
+  const text = String(rawText || "").trim();
+  if (!text) throw new Error("Pusta odpowiedź modelu");
+  const stripped = text
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+  try {
+    return JSON.parse(stripped);
+  } catch {
+    const firstBrace = stripped.indexOf("{");
+    const lastBrace = stripped.lastIndexOf("}");
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      return JSON.parse(stripped.slice(firstBrace, lastBrace + 1));
+    }
+    throw new Error("Niepoprawny format JSON");
+  }
+}
+
+export function parseSingleIngredientInput(rawText) {
+  const raw = String(rawText || "")
+    .replace(/^[-•*\s]+/, "")
+    .trim();
+  if (!raw) return null;
+
+  const normalizedLine = raw
+    .replace(/\b1\/2\b/g, "0.5")
+    .replace(/\b1\/4\b/g, "0.25")
+    .replace(/\b3\/4\b/g, "0.75")
+    .replace(/\b1\/3\b/g, "0.33")
+    .replace(/½/g, "0.5 ")
+    .replace(/¼/g, "0.25 ")
+    .replace(/¾/g, "0.75 ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  const unitRe =
+    "(kg|g|ml|l|szt\\.?|opak\\.?|łyżeczk[aie]?|łyżecz\\.?|lyzeczk[aie]?|łyżk[aie]?|łyżek|lyzk[aie]?|lyzek|szklank[aie]?|szkl\\.?|garśc[i]?|garść|garsc[i]?|szczypt[ay]?|plaster(?:ek|ki|ków|kow)?|ząb(?:ek|ki|ków)?|zab(?:ek|ki|kow)?)";
+
+  // Pattern 1: "2 łyżki oliwy" / "300 g kurczaka" / "3 jajka"
+  const leadMatch = normalizedLine.match(new RegExp(`^(\\d+(?:[.,]\\d+)?)\\s*${unitRe}?\\s+(.+)$`, "i"));
+  // Pattern 2: "oliwa 2 łyżki" / "kurczak 300 g"
+  const trailMatch = !leadMatch
+    ? normalizedLine.match(new RegExp(`^(.+?)\\s*[—–-]?\\s*(\\d+(?:[.,]\\d+)?)\\s*${unitRe}$`, "i"))
+    : null;
+
+  let amount = null;
+  let rawUnit = "";
+  let name = normalizedLine;
+
+  if (leadMatch) {
+    amount = Number(leadMatch[1].replace(",", "."));
+    rawUnit = (leadMatch[2] || "").trim();
+    name = leadMatch[3].trim();
+  } else if (trailMatch) {
+    name = trailMatch[1].trim();
+    amount = Number(trailMatch[2].replace(",", "."));
+    rawUnit = (trailMatch[3] || "").trim();
+  }
+
+  let unit = null;
+  let convertedFrom = "";
+
+  if (amount !== null && !Number.isNaN(amount) && amount > 0) {
+    const rawUnitNorm = normSimple(rawUnit).replace(/\.$/, "");
+    const converted = rawUnit ? convertCulinaryUnitToExact(amount, rawUnit, name) : null;
+    if (converted) {
+      convertedFrom = `${formatNum(amount)} ${rawUnit}`;
+      amount = converted.amount;
+      unit = converted.unit;
+    } else if (rawUnitNorm === "szt" || rawUnitNorm === "opak" || !rawUnitNorm) {
+      unit = "szt.";
+    } else if (["g", "kg", "ml", "l"].includes(rawUnitNorm)) {
+      unit = rawUnitNorm;
+    } else {
+      unit = "szt.";
+    }
+  }
+
+  const cleanName = name ? name.charAt(0).toUpperCase() + name.slice(1) : "";
+  return {
+    name: cleanName,
+    amount,
+    unit,
+    convertedFrom
+  };
+}
+
+export function extractStepTimers(stepText) {
+  const text = String(stepText || "");
+  if (!text) return [];
+  const timers = [];
+  const seenSec = new Set();
+
+  const unitToMultiplier = (uRaw) => {
+    const u = normSimple(uRaw).replace(/\.$/, "");
+    if (u.startsWith("godz") || u === "h") return 3600;
+    if (u.startsWith("sek")) return 1;
+    return 60;
+  };
+
+  const formatTimerLabel = (val, uRaw) => {
+    const mult = unitToMultiplier(uRaw);
+    if (mult === 3600) return `${formatNum(val)} godz.`;
+    if (mult === 1) return `${Math.round(val)} sek`;
+    return `${formatNum(val)} min`;
+  };
+
+  // Match ranges first ("10-12 minut", "15 do 20 min") and single durations ("15 min", "1,5 godz.")
+  const re =
+    /(\d+(?:[.,]\d+)?)(?:\s*(?:–|-|do)\s*(\d+(?:[.,]\d+)?))?\s*(min(?:ut[ayę]?|\.)?|godz(?:in[ayę]?|\.)?|sek(?:und[ayę]?|\.)?)(?=$|[\s,.;:!?)])/gi;
+
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    const first = Number(m[1].replace(",", "."));
+    const second = m[2] ? Number(m[2].replace(",", ".")) : null;
+    const chosen = second && !Number.isNaN(second) ? second : first;
+    if (!chosen || Number.isNaN(chosen) || chosen <= 0) continue;
+    const mult = unitToMultiplier(m[3]);
+    const seconds = Math.round(chosen * mult);
+    if (seconds < 5 || seconds > 12 * 3600 || seenSec.has(seconds)) continue;
+    seenSec.add(seconds);
+    timers.push({
+      seconds,
+      label: second ? `${formatNum(first)}–${formatTimerLabel(second, m[3])}` : formatTimerLabel(chosen, m[3])
+    });
+  }
+  return timers;
+}
+
+export function splitRecipeSteps(notesText) {
+  const raw = String(notesText || "").trim();
+  if (!raw) return [];
+  let lines = raw
+    .split(/\r?\n+/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  if (lines.length === 1 && /\b2[.)]\s+/.test(lines[0])) {
+    lines = lines[0]
+      .split(/\s+(?=\d+[.)]\s+)/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+  }
+
+  return lines
+    .map((line) => line.replace(/^\s*(?:krok\s*\d+[:.)]?|\d+[.)]|[-•*])\s*/i, "").trim())
+    .filter(Boolean);
+}
+
+export function formatRelativeCookedDate(ts) {
+  if (!ts) return "";
+  const dt = new Date(Number(ts));
+  if (Number.isNaN(dt.getTime())) return "";
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const target = new Date(dt);
+  target.setHours(0, 0, 0, 0);
+  const diffDays = Math.round((today - target) / 86400000);
+  if (diffDays <= 0) return "dziś";
+  if (diffDays === 1) return "wczoraj";
+  if (diffDays < 7) return `${diffDays} dni temu`;
+  return dt.toLocaleDateString("pl-PL", { day: "2-digit", month: "2-digit", year: "numeric" });
+}

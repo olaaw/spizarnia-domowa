@@ -1,6 +1,7 @@
 import {
   CATEGORY_KEYWORDS,
   CATEGORY_ORDER,
+  DEDUCT_ORDER,
   DEFAULT_PANTRY_STAPLES,
   DEFAULT_RECIPE_CATEGORIES,
   DEFAULT_RECIPE_RULES,
@@ -11,6 +12,7 @@ import {
   STATUS_META
 } from "./constants.js";
 import {
+  convertAmount,
   convertForProduct,
   formatNum,
   getDateStrWithOffset,
@@ -84,13 +86,29 @@ export function getPantryStaples(state) {
   return [...DEFAULT_PANTRY_STAPLES];
 }
 
-export function isPantryStapleName(state, name) {
+export function findMatchingStaple(state, name) {
   const n = normSimple(name);
-  if (!n) return false;
-  return getPantryStaples(state).some((st) => {
+  if (!n) return null;
+  const nTokens = tokenizeMeaningful(name);
+  for (const st of getPantryStaples(state)) {
     const s = normSimple(st);
-    return s && (n === s || n.startsWith(s + " ") || s.startsWith(n + " "));
-  });
+    if (!s) continue;
+    if (n === s || n.startsWith(s + " ") || s.startsWith(n + " ")) return st;
+    const sTokens = tokenizeMeaningful(st);
+    if (
+      nTokens.length > 0 &&
+      sTokens.length > 0 &&
+      nTokens.length === sTokens.length &&
+      sTokens.every((tok, idx) => polishWordsMatch(tok, nTokens[idx]))
+    ) {
+      return st;
+    }
+  }
+  return null;
+}
+
+export function isPantryStapleName(state, name) {
+  return Boolean(findMatchingStaple(state, name));
 }
 
 export function migrateCategoryName(state, cat, itemName = "") {
@@ -485,6 +503,64 @@ export function normalizeState(raw) {
     if (!r.mealCategory) {
       r.mealCategory = guessRecipeMealCategory(r);
     }
+    r.favorite = Boolean(r.favorite);
+    r.lastCookedAt = r.lastCookedAt ? Number(r.lastCookedAt) : null;
+    r.cookedCount = r.cookedCount ? Math.max(0, Number(r.cookedCount)) : 0;
+    if (r.macrosPerPortion && typeof r.macrosPerPortion === "object") {
+      const toNumOrNull = (v) =>
+        v !== null && v !== undefined && v !== "" && !Number.isNaN(Number(v)) ? Number(Number(v).toFixed(1)) : null;
+      r.macrosPerPortion = {
+        kcal: toNumOrNull(r.macrosPerPortion.kcal),
+        protein: toNumOrNull(r.macrosPerPortion.protein),
+        fat: toNumOrNull(r.macrosPerPortion.fat),
+        netCarbs: toNumOrNull(r.macrosPerPortion.netCarbs)
+      };
+    } else {
+      r.macrosPerPortion = null;
+    }
+    if (!Array.isArray(r.ingredients)) r.ingredients = [];
+    r.ingredients = r.ingredients
+      .filter((ing) => ing && typeof ing === "object")
+      .map((ing) => {
+        const linked = ing.productId ? s.products.find((p) => p.id === ing.productId) : null;
+        const matched = linked || (ing.name ? findMatchingProduct(s, ing.name) : null);
+        const name = (ing.name && String(ing.name).trim()) || matched?.name || "";
+        const isStatus = ing.mode === "status" || ing.unit === "status" || (!ing.unit && matched?.mode === "status");
+        const mode = isStatus ? "status" : "quantity";
+        const unit = isStatus ? "status" : ing.unit || matched?.unit || "g";
+        const rawCat = ing.category || matched?.category || (name ? guessCategoryByName(s, name) : "Inne");
+        const category = validCats.has(rawCat) ? rawCat : "Inne";
+        const normalizedIng = {
+          ...ing,
+          productId: matched ? matched.id : ing.productId || null,
+          name,
+          mode,
+          amount: isStatus ? 1 : Math.max(0.01, Number(ing.amount) || 1),
+          unit,
+          category
+        };
+        if (!isStatus) {
+          const hasOwnCarbs =
+            ing.carbsPerBase !== undefined &&
+            ing.carbsPerBase !== null &&
+            ing.carbsPerBase !== "" &&
+            !Number.isNaN(Number(ing.carbsPerBase));
+          if (hasOwnCarbs) {
+            normalizedIng.carbsPerBase = Number(Number(ing.carbsPerBase).toFixed(1));
+            normalizedIng.carbsBasis = ing.carbsBasis || getDefaultCarbsBasis(unit, 0, "ml");
+          } else if (
+            matched &&
+            matched.carbsPerBase !== undefined &&
+            matched.carbsPerBase !== null &&
+            matched.carbsPerBase !== ""
+          ) {
+            normalizedIng.carbsPerBase = Number(Number(matched.carbsPerBase).toFixed(1));
+            normalizedIng.carbsBasis =
+              matched.carbsBasis || getDefaultCarbsBasis(matched.unit, matched.packageAmount, matched.packageUnit);
+          }
+        }
+        return normalizedIng;
+      });
   });
 
   s.shoppingList.forEach((item) => {
@@ -579,17 +655,127 @@ export function getTotalStock(product) {
 }
 
 export function isProductLow(product) {
+  if (!product) return false;
   if (product.mode === "status") {
-    return product.status === "low" || product.status === "out";
+    return product.status === "low" || (product.status === "out" && product.explicitOut !== false);
   }
+  const min = Number(product.minThreshold) || 0;
+  if (min <= 0) return false;
   const total = getTotalStock(product);
-  if (total <= 0) return true;
-  return product.minThreshold > 0 && total <= product.minThreshold;
+  return total <= min;
 }
 
 export function isProductOut(product) {
-  if (product.mode === "status") return product.status === "out";
-  return getTotalStock(product) <= 0;
+  if (!product) return false;
+  if (product.mode === "status") return product.status === "out" && product.explicitOut !== false;
+  const min = Number(product.minThreshold) || 0;
+  return min > 0 && getTotalStock(product) <= 0;
+}
+
+export function findEmptyZeroStockProducts(state) {
+  const products = Array.isArray(state?.products) ? state.products : [];
+  return products.filter((p) => {
+    if (!p) return false;
+    if (p.mode === "status") {
+      return p.status === "out" && !p.explicitOut;
+    }
+    const total = getTotalStock(p);
+    const min = Number(p.minThreshold) || 0;
+    return total <= 0 && min <= 0 && !p.isOpened;
+  });
+}
+
+export function resolveRecipeIngredientProduct(state, ing) {
+  if (!ing) return null;
+  const products = Array.isArray(state?.products) ? state.products : [];
+  if (ing.productId) {
+    const exact = products.find((p) => p.id === ing.productId);
+    if (exact) return exact;
+  }
+  if (ing.name) {
+    return findMatchingProduct(state, ing.name);
+  }
+  return null;
+}
+
+export function getRecipeIngredientName(state, ing) {
+  if (ing?.name && String(ing.name).trim()) return String(ing.name).trim();
+  const prod = resolveRecipeIngredientProduct(state, ing);
+  return prod?.name || "Składnik";
+}
+
+export function deductProductStockForCooking(prod, neededAmount, neededUnit) {
+  if (!prod || prod.mode === "status") return;
+
+  // 1. Priority deduction from opened package (🔓 Otwarte)
+  if (prod.isOpened) {
+    let effRem = null;
+    let effUnit = null;
+    if (prod.openedRemaining > 0 && prod.openedUnit) {
+      effRem = Number(prod.openedRemaining);
+      effUnit = prod.openedUnit;
+    } else if (prod.openedFraction > 0) {
+      if (prod.unit === "szt." && prod.packageAmount > 0 && prod.packageUnit) {
+        effRem = Number((prod.packageAmount * prod.openedFraction).toFixed(2));
+        effUnit = prod.packageUnit;
+      } else {
+        effRem = Number(prod.openedFraction);
+        effUnit = prod.unit;
+      }
+    }
+
+    if (effRem !== null && effUnit) {
+      const deductOpen = convertForProduct(neededAmount, neededUnit, effUnit, prod);
+      if (deductOpen !== null) {
+        const nextRem = Number((effRem - deductOpen).toFixed(2));
+        if (nextRem <= 0.001) {
+          prod.isOpened = false;
+          delete prod.openedRemaining;
+          delete prod.openedFraction;
+          delete prod.openedUnit;
+          delete prod.openedDate;
+        } else {
+          prod.openedRemaining = nextRem;
+          prod.openedUnit = effUnit;
+          if (prod.unit === "szt." && prod.packageAmount > 0 && prod.packageUnit) {
+            const remInPkg = convertAmount(nextRem, effUnit, prod.packageUnit);
+            if (remInPkg !== null) {
+              prod.openedFraction = Number(Math.min(1, Math.max(0.01, remInPkg / prod.packageAmount)).toFixed(2));
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // 2. Deduct from location stocks (prefer locations with already-partial units first, then DEDUCT_ORDER)
+  let toDeductInProdUnit = convertForProduct(neededAmount, neededUnit, prod.unit, prod);
+  if (toDeductInProdUnit === null) return;
+
+  const orderedLocs = [...DEDUCT_ORDER].sort((a, b) => {
+    const va = Number(prod.stock?.[a]) || 0;
+    const vb = Number(prod.stock?.[b]) || 0;
+    const fa = va > 0 && !Number.isInteger(va) ? 1 : 0;
+    const fb = vb > 0 && !Number.isInteger(vb) ? 1 : 0;
+    return fb - fa;
+  });
+
+  for (const locId of orderedLocs) {
+    if (toDeductInProdUnit <= 0) break;
+    const avail = Number(prod.stock?.[locId]) || 0;
+    if (avail <= 0) continue;
+    const take = Math.min(avail, toDeductInProdUnit);
+    prod.stock[locId] = Number((avail - take).toFixed(2));
+    toDeductInProdUnit = Number((toDeductInProdUnit - take).toFixed(2));
+  }
+
+  if (getTotalStock(prod) <= 0) {
+    prod.isOpened = false;
+    delete prod.openedRemaining;
+    delete prod.openedFraction;
+    delete prod.openedUnit;
+    delete prod.openedDate;
+  }
 }
 
 export function formatStockValue(val, prod) {
@@ -646,27 +832,33 @@ export function formatLocationBreakdown(product) {
   return parts.join(", ");
 }
 
-export function calculateIngredientCarbs(prod, amount, unit) {
-  if (!prod) return null;
-  if (prod.mode === "status") return 0;
-  if (prod.carbsPerBase === null || prod.carbsPerBase === undefined || prod.carbsPerBase === "") return null;
-  const carbsVal = Number(prod.carbsPerBase);
+export function calculateIngredientCarbsFromMeta(meta, amount, unit, prodForConversion = null) {
+  if (!meta) return null;
+  if (meta.mode === "status" || unit === "status") return 0;
+  if (meta.carbsPerBase === null || meta.carbsPerBase === undefined || meta.carbsPerBase === "") return null;
+  const carbsVal = Number(meta.carbsPerBase);
   if (Number.isNaN(carbsVal) || carbsVal < 0) return null;
 
-  const basis = prod.carbsBasis || getDefaultCarbsBasis(prod.unit, prod.packageAmount, prod.packageUnit);
+  const refProd = prodForConversion || meta;
+  const basis =
+    meta.carbsBasis || getDefaultCarbsBasis(refProd.unit || unit, refProd.packageAmount, refProd.packageUnit);
   if (basis === "100g") {
-    const grams = convertForProduct(amount, unit, "g", prod);
+    const grams = convertForProduct(amount, unit, "g", refProd);
     return grams !== null ? Number(((grams / 100) * carbsVal).toFixed(1)) : null;
   }
   if (basis === "100ml") {
-    const ml = convertForProduct(amount, unit, "ml", prod);
+    const ml = convertForProduct(amount, unit, "ml", refProd);
     return ml !== null ? Number(((ml / 100) * carbsVal).toFixed(1)) : null;
   }
   if (basis === "1szt") {
-    const pcs = convertForProduct(amount, unit, "szt.", prod);
+    const pcs = convertForProduct(amount, unit, "szt.", refProd);
     return pcs !== null ? Number((pcs * carbsVal).toFixed(1)) : null;
   }
   return null;
+}
+
+export function calculateIngredientCarbs(prod, amount, unit) {
+  return calculateIngredientCarbsFromMeta(prod, amount, unit, prod);
 }
 
 export function calculateRecipeCarbs(state, recipe, targetPortions = null) {
@@ -676,55 +868,96 @@ export function calculateRecipeCarbs(state, recipe, targetPortions = null) {
   let totalCarbs = 0;
   let hasAny = false;
   const missingProds = [];
+  const missingIngNames = [];
   const perIngredient = [];
-  const products = state?.products || [];
 
-  recipe.ingredients.forEach((ing) => {
-    const prod = products.find((p) => p.id === ing.productId) || null;
-    if (!prod || prod.mode === "status") {
+  (recipe.ingredients || []).forEach((ing) => {
+    const prod = resolveRecipeIngredientProduct(state, ing);
+    const isStatus = ing.mode === "status" || ing.unit === "status" || prod?.mode === "status";
+    if (isStatus) {
       perIngredient.push(null);
       return;
     }
     const scaledAmount = Number(((ing.amount || 1) * scale).toFixed(2));
-    const c = calculateIngredientCarbs(prod, scaledAmount, ing.unit);
+    let c = prod ? calculateIngredientCarbs(prod, scaledAmount, ing.unit) : null;
+    if (c === null && ing.carbsPerBase !== undefined && ing.carbsPerBase !== null && ing.carbsPerBase !== "") {
+      c = calculateIngredientCarbsFromMeta(ing, scaledAmount, ing.unit, prod);
+    }
     perIngredient.push(c);
     if (c === null) {
-      if (!missingProds.some((p) => p.id === prod.id)) missingProds.push(prod);
+      if (prod) {
+        if (!missingProds.some((p) => p.id === prod.id)) missingProds.push(prod);
+      } else {
+        const iName = getRecipeIngredientName(state, ing);
+        if (iName && !missingIngNames.includes(iName)) missingIngNames.push(iName);
+      }
     } else {
       hasAny = true;
       totalCarbs += c;
     }
   });
 
+  if (!hasAny && recipe.macrosPerPortion?.netCarbs !== null && recipe.macrosPerPortion?.netCarbs !== undefined) {
+    hasAny = true;
+    const perPortionFallback = Number(recipe.macrosPerPortion.netCarbs);
+    return {
+      totalCarbs: Number((perPortionFallback * portions).toFixed(1)),
+      perPortion: perPortionFallback,
+      portions,
+      hasAny,
+      missingProds,
+      missingIngNames,
+      perIngredient
+    };
+  }
+
   totalCarbs = Number(totalCarbs.toFixed(1));
   const perPortion = Number((totalCarbs / portions).toFixed(1));
-  return { totalCarbs, perPortion, portions, hasAny, missingProds, perIngredient };
+  return { totalCarbs, perPortion, portions, hasAny, missingProds, missingIngNames, perIngredient };
 }
 
 export function evaluateRecipe(state, recipe, targetPortions = null) {
   const basePortions = recipe.portions || 1;
   const scale = targetPortions ? targetPortions / basePortions : 1;
-  const products = state?.products || [];
 
-  const details = recipe.ingredients.map((ing) => {
-    const scaledAmount = ing.unit === "status" ? 1 : Number(((ing.amount || 1) * scale).toFixed(2));
-    const prod = products.find((p) => p.id === ing.productId) || null;
+  const details = (recipe.ingredients || []).map((ing) => {
+    const isStatusIng = ing.mode === "status" || ing.unit === "status";
+    const scaledAmount = isStatusIng ? 1 : Number(((ing.amount || 1) * scale).toFixed(2));
+    const prod = resolveRecipeIngredientProduct(state, ing);
+    const displayName = getRecipeIngredientName(state, ing);
+
     if (!prod) {
+      if (isPantryStapleName(state, displayName)) {
+        return {
+          ing,
+          displayName,
+          scaledAmount,
+          prod: null,
+          isStaple: true,
+          status: "ok",
+          missingAmount: 0,
+          missingUnit: isStatusIng ? "status" : ing.unit || "g",
+          haveText: "🧂 Baza kuchenna (zakładam, że masz)"
+        };
+      }
       return {
         ing,
+        displayName,
         scaledAmount,
         prod: null,
         status: "out",
-        missingAmount: scaledAmount,
-        missingUnit: ing.unit || "szt.",
-        haveText: "Nieznany produkt"
+        missingAmount: isStatusIng ? 1 : scaledAmount,
+        missingUnit: isStatusIng ? "status" : ing.unit || "szt.",
+        haveText: isStatusIng ? "Brak w Spiżarni — przyprawa do kupienia" : `Brak w domu — dokupić ${formatNum(scaledAmount)} ${ing.unit || "szt."}`
       };
     }
+
     if (prod.mode === "status") {
       const isStaple = isPantryStapleName(state, prod.name);
       if (prod.status === "out" && isStaple && !prod.explicitOut) {
         return {
           ing,
+          displayName: prod.name,
           scaledAmount: 1,
           prod,
           isStaple: true,
@@ -737,6 +970,7 @@ export function evaluateRecipe(state, recipe, targetPortions = null) {
       const st = prod.status === "ok" ? "ok" : prod.status === "low" ? "warn" : "out";
       return {
         ing,
+        displayName: prod.name,
         scaledAmount: 1,
         prod,
         status: st,
@@ -745,10 +979,12 @@ export function evaluateRecipe(state, recipe, targetPortions = null) {
         haveText: formatLocationBreakdown(prod)
       };
     }
+
     const totalInProdUnit = getTotalStock(prod);
     if (totalInProdUnit <= 0 && isPantryStapleName(state, prod.name) && !prod.explicitOut) {
       return {
         ing,
+        displayName: prod.name,
         scaledAmount,
         prod,
         isStaple: true,
@@ -758,32 +994,51 @@ export function evaluateRecipe(state, recipe, targetPortions = null) {
         haveText: "🧂 Baza kuchenna (zakładam, że masz)"
       };
     }
+    if (isStatusIng) {
+      return {
+        ing,
+        displayName: prod.name,
+        scaledAmount: 1,
+        prod,
+        status: totalInProdUnit > 0 ? "ok" : "out",
+        missingAmount: totalInProdUnit > 0 ? 0 : 1,
+        missingUnit: prod.unit || "szt.",
+        haveText: totalInProdUnit > 0 ? formatLocationBreakdown(prod) : "Brak w domu"
+      };
+    }
     const convertedTotal = convertForProduct(totalInProdUnit, prod.unit, ing.unit, prod);
     if (convertedTotal === null) {
       return {
         ing,
+        displayName: prod.name,
         scaledAmount,
         prod,
-        status: "warn",
+        status: totalInProdUnit > 0 ? "warn" : "out",
         missingAmount: scaledAmount,
         missingUnit: ing.unit,
-        haveText: `Inna jednostka w domu (${formatNum(totalInProdUnit)} ${prod.unit})`
+        haveText:
+          totalInProdUnit > 0
+            ? `Inna jednostka w domu (${formatNum(totalInProdUnit)} ${prod.unit})`
+            : `Brak w domu — brakuje ${formatNum(scaledAmount)} ${ing.unit}`
       };
     }
     const diff = scaledAmount - convertedTotal;
     if (diff <= 0.0001) {
+      const openHint = prod.isOpened ? " · 🔓 otwarte" : "";
       return {
         ing,
+        displayName: prod.name,
         scaledAmount,
         prod,
         status: "ok",
         missingAmount: 0,
         missingUnit: ing.unit,
-        haveText: `${formatLocationBreakdown(prod)} (łącznie ${formatNum(totalInProdUnit)} ${prod.unit})`
+        haveText: `${formatLocationBreakdown(prod)} (łącznie ${formatNum(totalInProdUnit)} ${prod.unit}${openHint})`
       };
     }
     return {
       ing,
+      displayName: prod.name,
       scaledAmount,
       prod,
       status: convertedTotal > 0 ? "warn" : "out",
@@ -827,44 +1082,68 @@ export function getMealPlanItemDateStr(item) {
 
 export function evaluateMealPlan(state, items = null) {
   const list = Array.isArray(items) ? items : state?.mealPlan || [];
-  const products = state?.products || [];
   const recipes = state?.recipes || [];
-  const getProd = (id) => products.find((p) => p.id === id) || null;
 
   const totalsByProd = new Map();
-  const statusOutIds = new Set();
+  const statusOutProds = new Map();
+  const unlinkedTotals = new Map(); // normKey -> { name, category, unit, amount, isStatus }
 
   list.forEach((item) => {
     if (!item.recipeId) return;
     const rec = recipes.find((r) => r.id === item.recipeId);
     if (!rec) return;
-    rec.ingredients.forEach((ing) => {
-      const prod = getProd(ing.productId);
-      if (!prod) return;
-      if (prod.mode === "status") {
-        if (prod.status === "out") statusOutIds.add(prod.id);
+    (rec.ingredients || []).forEach((ing) => {
+      const prod = resolveRecipeIngredientProduct(state, ing);
+      const dispName = getRecipeIngredientName(state, ing);
+      if (!prod) {
+        if (isPantryStapleName(state, dispName)) return;
+        const isStatus = ing.mode === "status" || ing.unit === "status";
+        const key = `${normSimple(dispName)}::${isStatus ? "status" : ing.unit || "szt."}`;
+        const prev = unlinkedTotals.get(key);
+        const addAmt = isStatus ? 1 : Number(ing.amount) || 1;
+        if (prev) {
+          if (!isStatus) prev.amount = Number((prev.amount + addAmt).toFixed(2));
+        } else {
+          unlinkedTotals.set(key, {
+            name: dispName,
+            category: ing.category || guessCategoryByName(state, dispName),
+            unit: isStatus ? "status" : ing.unit || "szt.",
+            amount: isStatus ? null : addAmt,
+            isStatus
+          });
+        }
         return;
       }
+      if (prod.mode === "status") {
+        if (prod.status === "out" && !(isPantryStapleName(state, prod.name) && !prod.explicitOut)) {
+          statusOutProds.set(prod.id, prod);
+        }
+        return;
+      }
+      if (getTotalStock(prod) <= 0 && isPantryStapleName(state, prod.name) && !prod.explicitOut) return;
       const amtInProdUnit = convertForProduct(ing.amount || 1, ing.unit, prod.unit, prod);
       if (amtInProdUnit === null) return;
-      totalsByProd.set(prod.id, (totalsByProd.get(prod.id) || 0) + amtInProdUnit);
+      totalsByProd.set(prod.id, {
+        prod,
+        needed: (totalsByProd.get(prod.id)?.needed || 0) + amtInProdUnit
+      });
     });
   });
 
   const missing = [];
-  totalsByProd.forEach((needed, prodId) => {
-    const prod = getProd(prodId);
-    if (!prod) return;
+  totalsByProd.forEach(({ prod, needed }) => {
     const have = getTotalStock(prod);
     const diff = needed - have;
     if (diff > 0.0001) {
       const buyAmount = prod.unit === "szt." ? Math.ceil(diff) : Number(diff.toFixed(2));
-      missing.push({ prod, amount: buyAmount, unit: prod.unit });
+      missing.push({ prod, name: prod.name, category: prod.category, amount: buyAmount, unit: prod.unit });
     }
   });
-  statusOutIds.forEach((prodId) => {
-    const prod = getProd(prodId);
-    if (prod) missing.push({ prod, amount: null, unit: "status" });
+  statusOutProds.forEach((prod) => {
+    missing.push({ prod, name: prod.name, category: prod.category, amount: null, unit: "status" });
+  });
+  unlinkedTotals.forEach((u) => {
+    missing.push({ prod: null, name: u.name, category: u.category, amount: u.amount, unit: u.unit });
   });
 
   return missing;

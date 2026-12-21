@@ -20,9 +20,11 @@ import {
   convertCulinaryUnitToExact,
   convertForProduct,
   escapeHtml,
+  extractStepTimers,
   formatDateIsoLocal,
   formatNum,
   formatPortionWord,
+  formatRelativeCookedDate,
   getDateStrWithOffset,
   getDefaultCarbsBasis,
   getDefaultLocationForCategory,
@@ -32,7 +34,9 @@ import {
   moveItemInArray,
   normalizeText,
   normSimple,
+  parseSingleIngredientInput,
   parseVoiceShoppingInput,
+  splitRecipeSteps,
   uid
 } from "./utils.js";
 import { createVoiceController } from "./voice.js";
@@ -56,6 +60,7 @@ window.__SPIZARNIA_BOOTED__ = true;
     getExpiryStatus,
     formatLocationBreakdown,
     calculateIngredientCarbs,
+    deductProductStockForCooking,
     getMealPlanItemDateStr
   } = Domain;
 
@@ -64,6 +69,7 @@ window.__SPIZARNIA_BOOTED__ = true;
   const getAllRecipeCategories = () => Domain.getAllRecipeCategories(state);
   const getPantryStaples = () => Domain.getPantryStaples(state);
   const isPantryStapleName = (name) => Domain.isPantryStapleName(state, name);
+  const findMatchingStaple = (name) => Domain.findMatchingStaple(state, name);
   const migrateCategoryName = (cat, itemName = "") => Domain.migrateCategoryName(state, cat, itemName);
   const findMatchingProduct = (rawName) => Domain.findMatchingProduct(state, rawName);
   const guessCategoryByName = (name) => Domain.guessCategoryByName(state, name);
@@ -75,11 +81,25 @@ window.__SPIZARNIA_BOOTED__ = true;
   const doesRecipeMatchAudience = (r, audienceKey) => Domain.doesRecipeMatchAudience(state, r, audienceKey);
   const evaluateMealPlan = (items = null) => Domain.evaluateMealPlan(state, items);
   const getRecipeRulesSummaryText = () => Domain.getRecipeRulesSummaryText(state);
+  const resolveIngredientProd = (ing) => Domain.resolveRecipeIngredientProduct(state, ing);
+  const getIngredientName = (ing) => Domain.getRecipeIngredientName(state, ing);
+  const findZeroProducts = () => Domain.findEmptyZeroStockProducts(state);
 
   const callGeminiTextOrJson = Gemini.callGeminiTextOrJson;
   const callGeminiEstimateCarbs = Gemini.callGeminiEstimateCarbs;
   const callGeminiVision = (apiKey, dataUrls) => Gemini.callGeminiVision(state, apiKey, dataUrls);
   const callGeminiFromUrl = (apiKey, fetchedPage) => Gemini.callGeminiFromUrl(state, apiKey, fetchedPage);
+  const callGeminiFromPastedText = (apiKey, rawText) => Gemini.callGeminiFromPastedText(state, apiKey, rawText);
+  const callGeminiEstimateRecipeMacros = (apiKey, recipe) =>
+    Gemini.callGeminiEstimateRecipeMacros(state, apiKey, recipe);
+  const callGeminiGenerateFilteredRecipe = (apiKey, opts) =>
+    Gemini.callGeminiGenerateFilteredRecipe(state, apiKey, opts);
+  const callGeminiGenerateMealPlan = (apiKey, opts) =>
+    Gemini.callGeminiGenerateMealPlan(state, apiKey, opts);
+  const callGeminiAuditPantry = (apiKey) =>
+    Gemini.callGeminiAuditPantry(state, apiKey, getAiAudienceInstruction());
+  const callGeminiAssistantChat = (apiKey, history, userMsg) =>
+    Gemini.callGeminiAssistantChat(state, apiKey, history, userMsg, getAiAudienceInstruction());
   const callGeminiModifyRecipe = (apiKey, currentRecipeObj, instruction) =>
     Gemini.callGeminiModifyRecipe(state, apiKey, currentRecipeObj, instruction, getAiAudienceInstruction());
   const callGeminiKidsSideSuggestion = (apiKey, recipe, kids) =>
@@ -148,6 +168,7 @@ window.__SPIZARNIA_BOOTED__ = true;
   let pantrySearch = "";
   let recipeSearch = "";
   let recipeFilter = "all";
+  let recipeSort = "default";
   let memberFilter = "all"; // all | diet_keto | diet_standard | diet_shared | memberId
   let activeShoppingListId = "all";
   let shoppingHistoryExpanded = false;
@@ -160,6 +181,13 @@ window.__SPIZARNIA_BOOTED__ = true;
   let pendingRecipeImages = []; // array of dataUrls (1-5)
   let pendingRecipeImage = "";
   let pendingRecipeImagePath = "";
+  let pendingRecipeFavorite = false;
+  let pendingRecipeMacros = null;
+  let activeImportTab = "";
+  const preppedIngsByRecipe = {}; // recipeId -> Set<number>
+  const doneStepsByRecipe = {}; // recipeId -> Set<number>
+  const inlineRecipeAiOpen = new Set(); // recipeIds with open inline AI bar
+  const inlineRecipeAiDraftMap = {}; // recipeId -> modified recipe preview object
   let pendingShopImage = "";
   let pendingShopImagePath = "";
   let pendingProductImage = "";
@@ -167,6 +195,176 @@ window.__SPIZARNIA_BOOTED__ = true;
   let pendingProductEan = "";
   let selectedRecipeId = window.innerWidth > 900 ? state.recipes[0]?.id || null : null;
   const collapsedSections = new Set(); // session-only collapsible section keys
+
+  // Screen Wake Lock ("🔆 Nie wygaszaj ekranu") for Cooking Mode
+  let wakeLockSentinel = null;
+  let wakeLockActive = false;
+
+  async function requestCookingWakeLock() {
+    if (!("wakeLock" in navigator)) {
+      showToast("Twoja przeglądarka nie obsługuje blokady wygaszania ekranu");
+      return false;
+    }
+    try {
+      wakeLockSentinel = await navigator.wakeLock.request("screen");
+      wakeLockActive = true;
+      wakeLockSentinel.addEventListener("release", () => {
+        if (!document.hidden) {
+          wakeLockActive = false;
+          if (activeTab === "recipes") renderRecipes();
+        }
+      });
+      return true;
+    } catch {
+      wakeLockActive = false;
+      showToast("Nie udało się włączyć blokady ekranu");
+      return false;
+    }
+  }
+
+  async function releaseCookingWakeLock() {
+    wakeLockActive = false;
+    if (wakeLockSentinel) {
+      try {
+        await wakeLockSentinel.release();
+      } catch {}
+      wakeLockSentinel = null;
+    }
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && wakeLockActive && !wakeLockSentinel && activeTab === "recipes") {
+      requestCookingWakeLock();
+    }
+  });
+
+  // Kitchen Timers (active countdowns with Web Audio chime)
+  let kitchenTimers = [];
+  let kitchenTimerInterval = null;
+
+  function playKitchenTimerChime() {
+    try {
+      if (navigator.vibrate) navigator.vibrate([220, 100, 220, 100, 320]);
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const notes = [587.33, 783.99, 1046.5];
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.value = freq;
+        const start = ctx.currentTime + idx * 0.18;
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.exponentialRampToValueAtTime(0.22, start + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.42);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.45);
+      });
+    } catch {}
+  }
+
+  function formatTimerClock(sec) {
+    const s = Math.max(0, Math.round(sec));
+    const hrs = Math.floor(s / 3600);
+    const mins = Math.floor((s % 3600) / 60);
+    const rem = s % 60;
+    if (hrs > 0) {
+      return `${hrs}:${String(mins).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+    }
+    return `${String(mins).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+  }
+
+  function renderKitchenTimers() {
+    const bar = document.getElementById("kitchen-timers-bar");
+    if (!bar) return;
+    if (kitchenTimers.length === 0) {
+      bar.classList.add("hidden");
+      bar.innerHTML = "";
+      return;
+    }
+    bar.classList.remove("hidden");
+    bar.innerHTML = kitchenTimers
+      .map(
+        (t) => `
+          <div class="timer-pill ${t.done ? "is-done" : ""}" data-timer-id="${t.id}">
+            <span>${t.done ? "🔔" : "⏱️"}</span>
+            <strong>${escapeHtml(t.label)}</strong>
+            <span class="timer-clock">${t.done ? "GOTOWE!" : formatTimerClock(t.remainingSec)}</span>
+            ${
+              !t.done
+                ? `<button type="button" class="timer-mini-btn" data-timer-act="toggle">${t.running ? "⏸" : "▶"}</button>`
+                : ""
+            }
+            <button type="button" class="timer-mini-btn" data-timer-act="plus1" title="Dodaj 1 minutę">+1m</button>
+            <button type="button" class="timer-mini-btn" data-timer-act="remove" title="Zamknij minutnik">✕</button>
+          </div>
+        `
+      )
+      .join("");
+  }
+
+  function ensureKitchenTimerLoop() {
+    if (kitchenTimerInterval) return;
+    kitchenTimerInterval = setInterval(() => {
+      let anyChanged = false;
+      kitchenTimers.forEach((t) => {
+        if (t.running && !t.done) {
+          t.remainingSec = Math.max(0, t.remainingSec - 1);
+          anyChanged = true;
+          if (t.remainingSec === 0) {
+            t.running = false;
+            t.done = true;
+            playKitchenTimerChime();
+            showToast(`🔔 Minutnik zakończony: ${t.label}!`);
+          }
+        }
+      });
+      if (anyChanged) renderKitchenTimers();
+      if (!kitchenTimers.some((t) => t.running)) {
+        clearInterval(kitchenTimerInterval);
+        kitchenTimerInterval = null;
+      }
+    }, 1000);
+  }
+
+  function startKitchenTimer(seconds, label) {
+    const cleanSec = Math.max(5, Math.round(Number(seconds) || 60));
+    kitchenTimers.push({
+      id: uid("tmr"),
+      label: label || "Minutnik",
+      totalSec: cleanSec,
+      remainingSec: cleanSec,
+      running: true,
+      done: false
+    });
+    renderKitchenTimers();
+    ensureKitchenTimerLoop();
+    showToast(`⏱️ Uruchomiono minutnik: ${label} (${formatTimerClock(cleanSec)})`);
+  }
+
+  document.getElementById("kitchen-timers-bar")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-timer-act]");
+    if (!btn) return;
+    const pill = btn.closest("[data-timer-id]");
+    const t = kitchenTimers.find((x) => x.id === pill?.dataset.timerId);
+    if (!t) return;
+    const act = btn.dataset.timerAct;
+    if (act === "toggle") {
+      t.running = !t.running;
+      if (t.running) ensureKitchenTimerLoop();
+    } else if (act === "plus1") {
+      t.remainingSec += 60;
+      t.done = false;
+      t.running = true;
+      ensureKitchenTimerLoop();
+    } else if (act === "remove") {
+      kitchenTimers = kitchenTimers.filter((x) => x.id !== t.id);
+    }
+    renderKitchenTimers();
+  });
 
   function isSectionCollapsed(key) {
     return collapsedSections.has(key);
@@ -364,6 +562,9 @@ window.__SPIZARNIA_BOOTED__ = true;
     if (tab !== "pantry") {
       destroyPantry3D();
     }
+    if (tab !== "recipes" && wakeLockActive) {
+      releaseCookingWakeLock();
+    }
     activeTab = tab;
     document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
     document.getElementById(`tab-${tab}`).classList.add("active");
@@ -500,7 +701,7 @@ window.__SPIZARNIA_BOOTED__ = true;
     }
 
     const getRecipeCountForProduct = (prodId) =>
-      state.recipes.filter((r) => r.ingredients.some((i) => i.productId === prodId)).length;
+      state.recipes.filter((r) => (r.ingredients || []).some((i) => resolveIngredientProd(i)?.id === prodId)).length;
 
     const renderProductCard = (p) => {
         const low = isProductLow(p);
@@ -1050,10 +1251,39 @@ window.__SPIZARNIA_BOOTED__ = true;
       .join("");
   }
 
+  function normalizeMacrosObj(m) {
+    if (!m || typeof m !== "object") return null;
+    const num = (v) =>
+      v !== null && v !== undefined && v !== "" && !Number.isNaN(Number(v)) ? Number(Number(v).toFixed(1)) : null;
+    const obj = {
+      kcal: num(m.kcal),
+      protein: num(m.protein),
+      fat: num(m.fat),
+      netCarbs: num(m.netCarbs)
+    };
+    if (obj.kcal === null && obj.protein === null && obj.fat === null && obj.netCarbs === null) return null;
+    return obj;
+  }
+
+  function formatSourceDomain(rawUrl) {
+    if (!rawUrl) return "";
+    try {
+      const u = new URL(rawUrl);
+      return u.hostname.replace(/^www\./i, "");
+    } catch {
+      return "Źródło przepisu";
+    }
+  }
+
   // Render: Recipes
   function renderRecipes() {
     renderFamilyFilters();
     renderMealPlan();
+
+    const sortSel = document.getElementById("recipe-sort-select");
+    if (sortSel && sortSel.value !== recipeSort) {
+      sortSel.value = recipeSort;
+    }
 
     const listEl = document.getElementById("recipes-list");
     const detailEl = document.getElementById("recipe-detail");
@@ -1063,10 +1293,10 @@ window.__SPIZARNIA_BOOTED__ = true;
 
     const filtered = state.recipes.filter((r) => {
       if (q) {
-        const nameMatch = r.name.toLowerCase().includes(q);
-        const ingMatch = r.ingredients.some((ing) => {
-          const p = getProductById(ing.productId);
-          return p && p.name.toLowerCase().includes(q);
+        const nameMatch = (r.name || "").toLowerCase().includes(q);
+        const ingMatch = (r.ingredients || []).some((ing) => {
+          const dispName = getIngredientName(ing);
+          return dispName && dispName.toLowerCase().includes(q);
         });
         if (!nameMatch && !ingMatch) return false;
       }
@@ -1074,6 +1304,7 @@ window.__SPIZARNIA_BOOTED__ = true;
         if (!doesRecipeMatchAudience(r, memberFilter)) return false;
       }
       if (recipeFilter === "all") return true;
+      if (recipeFilter === "favorite") return Boolean(r.favorite);
       if (recipeFilter === "ready") return evaluateRecipe(r).missingCount === 0;
       return Array.isArray(r.tags) && r.tags.includes(recipeFilter);
     });
@@ -1084,11 +1315,36 @@ window.__SPIZARNIA_BOOTED__ = true;
       return;
     }
 
-    if (selectedRecipeId && !filtered.some((r) => r.id === selectedRecipeId)) {
-      selectedRecipeId = window.innerWidth > 900 ? filtered[0].id : null;
+    const sortRecipesArray = (arr) => {
+      const copy = [...arr];
+      if (recipeSort === "ready") {
+        copy.sort((a, b) => {
+          const ea = evaluateRecipe(a);
+          const eb = evaluateRecipe(b);
+          if (ea.missingCount !== eb.missingCount) return ea.missingCount - eb.missingCount;
+          return ea.warnCount - eb.warnCount;
+        });
+      } else if (recipeSort === "favorites") {
+        copy.sort((a, b) => Number(Boolean(b.favorite)) - Number(Boolean(a.favorite)));
+      } else if (recipeSort === "fast") {
+        copy.sort((a, b) => (a.prepTime || 999) - (b.prepTime || 999));
+      } else if (recipeSort === "uncooked") {
+        copy.sort((a, b) => (a.lastCookedAt || 0) - (b.lastCookedAt || 0));
+      } else if (recipeSort === "alpha") {
+        copy.sort((a, b) => (a.name || "").localeCompare(b.name || "", "pl"));
+      }
+      return copy;
+    };
+
+    const sortedFiltered = sortRecipesArray(filtered);
+
+    if (selectedRecipeId && !sortedFiltered.some((r) => r.id === selectedRecipeId)) {
+      selectedRecipeId = window.innerWidth > 900 ? sortedFiltered[0].id : null;
     }
 
-    const renderRecipeCardItem = (r) => {
+    const allRecCats = getAllRecipeCategories();
+
+    const renderRecipeCardItem = (r, showCatPill = false) => {
       const evalRes = evaluateRecipe(r);
       let badge = `<span class="alert-pill ok">Wszystko masz</span>`;
       if (evalRes.missingCount > 0) {
@@ -1108,60 +1364,87 @@ window.__SPIZARNIA_BOOTED__ = true;
           return m ? `<span class="tag-pill tag-member">👤 ${escapeHtml(m.name)}</span>` : "";
         })
         .join("");
-      const timeStr = r.prepTime ? `<span>⏱️ ${r.prepTime} min</span>` : "";
-      const isKeto = Array.isArray(r.tags) && r.tags.includes("keto");
-      let ketoCardHtml = "";
-      if (isKeto) {
-        const cInfo = calculateRecipeCarbs(r);
-        if (cInfo.hasAny) {
-          const tilde = cInfo.missingProds.length > 0 ? "~" : "";
-          ketoCardHtml = `<span>🥑 ${tilde}${formatNum(cInfo.perPortion)} g węgl./porcję</span>`;
-        }
+      let catPillHtml = "";
+      if (showCatPill) {
+        const mc = r.mealCategory || guessRecipeMealCategory(r);
+        const catObj = allRecCats.find((c) => c.key === mc);
+        catPillHtml = `<span class="tag-pill">${escapeHtml(catObj?.icon || "🍽️")} ${escapeHtml(mc)}</span>`;
       }
+      const timeStr = r.prepTime ? `<span>⏱️ ${r.prepTime} min</span>` : "";
+      const cInfo = calculateRecipeCarbs(r);
+      const isKeto = Array.isArray(r.tags) && r.tags.includes("keto");
+      let macroCardHtml = "";
+      if (r.macrosPerPortion?.kcal) {
+        const wVal = cInfo.hasAny ? cInfo.perPortion : r.macrosPerPortion.netCarbs;
+        macroCardHtml = `<span>🔥 ${Math.round(r.macrosPerPortion.kcal)} kcal${
+          wVal !== null && wVal !== undefined ? ` · 🥑 ${formatNum(wVal)} g W` : ""
+        }</span>`;
+      } else if (isKeto && cInfo.hasAny) {
+        const tilde = cInfo.missingProds.length + cInfo.missingIngNames.length > 0 ? "~" : "";
+        macroCardHtml = `<span>🥑 ${tilde}${formatNum(cInfo.perPortion)} g węgl./porcję</span>`;
+      }
+      const cookedStr = r.lastCookedAt
+        ? `<span class="recipe-cooked-meta">🍳 ${formatRelativeCookedDate(r.lastCookedAt)}</span>`
+        : "";
 
       return `
         <article class="recipe-card ${r.id === selectedRecipeId ? "selected" : ""}" data-recipe-id="${r.id}">
           <div>
-            <h3>${escapeHtml(r.name)}</h3>
-            ${tagsHtml || membersHtml ? `<div class="tag-row">${tagsHtml}${membersHtml}</div>` : ""}
+            <div class="recipe-card-head">
+              <h3>${escapeHtml(r.name)}</h3>
+              <button
+                type="button"
+                class="fav-star-btn ${r.favorite ? "is-fav" : ""}"
+                data-action="toggle-fav-card"
+                data-id="${r.id}"
+                title="${r.favorite ? "Usuń z ulubionych" : "Dodaj do ulubionych"}"
+              >${r.favorite ? "⭐" : "☆"}</button>
+            </div>
+            ${catPillHtml || tagsHtml || membersHtml ? `<div class="tag-row">${catPillHtml}${tagsHtml}${membersHtml}</div>` : ""}
           </div>
           <div class="recipe-summary">
             ${timeStr}
             <span>🍽️ ${r.portions} ${formatPortionWord(r.portions)}</span>
-            ${ketoCardHtml}
+            ${macroCardHtml}
+            ${cookedStr}
             ${badge}
           </div>
         </article>
       `;
     };
 
-    const allRecCats = getAllRecipeCategories();
-    const knownRecKeys = new Set(allRecCats.map((c) => c.key));
-    const recGroupsHtml = allRecCats
-      .map((cat) => {
-        const items = filtered.filter((r) => {
-          const mc = r.mealCategory || guessRecipeMealCategory(r);
-          return cat.key === "Inne" ? !knownRecKeys.has(mc) || mc === "Inne" : mc === cat.key;
-        });
-        if (items.length === 0) return "";
-        const secKey = `recipes:${cat.key}`;
-        const collapsed = isSectionCollapsed(secKey);
-        return `
-          <div class="collapsible-section ${collapsed ? "is-collapsed" : ""}" data-collapse-key="${escapeHtml(secKey)}">
-            <div class="collapsible-header" data-action="toggle-collapse" data-collapse-key="${escapeHtml(secKey)}">
-              <span class="collapsible-title-left"><span class="collapse-chevron">▾</span> ${escapeHtml(cat.icon)} ${escapeHtml(cat.key)} (${items.length})</span>
+    if (recipeSort !== "default") {
+      listEl.innerHTML = `<div class="recipe-group-grid">${sortedFiltered
+        .map((r) => renderRecipeCardItem(r, true))
+        .join("")}</div>`;
+    } else {
+      const knownRecKeys = new Set(allRecCats.map((c) => c.key));
+      const recGroupsHtml = allRecCats
+        .map((cat) => {
+          const items = sortedFiltered.filter((r) => {
+            const mc = r.mealCategory || guessRecipeMealCategory(r);
+            return cat.key === "Inne" ? !knownRecKeys.has(mc) || mc === "Inne" : mc === cat.key;
+          });
+          if (items.length === 0) return "";
+          const secKey = `recipes:${cat.key}`;
+          const collapsed = isSectionCollapsed(secKey);
+          return `
+            <div class="collapsible-section ${collapsed ? "is-collapsed" : ""}" data-collapse-key="${escapeHtml(secKey)}">
+              <div class="collapsible-header" data-action="toggle-collapse" data-collapse-key="${escapeHtml(secKey)}">
+                <span class="collapsible-title-left"><span class="collapse-chevron">▾</span> ${escapeHtml(cat.icon)} ${escapeHtml(cat.key)} (${items.length})</span>
+              </div>
+              <div class="collapsible-body recipe-group-grid">
+                ${items.map((r) => renderRecipeCardItem(r, false)).join("")}
+              </div>
             </div>
-            <div class="collapsible-body recipe-group-grid">
-              ${items.map(renderRecipeCardItem).join("")}
-            </div>
-          </div>
-        `;
-      })
-      .join("");
+          `;
+        })
+        .join("");
 
-    listEl.innerHTML = `<div class="recipe-groups-wrap">${recGroupsHtml}</div>`;
+      listEl.innerHTML = `<div class="recipe-groups-wrap">${recGroupsHtml}</div>`;
+    }
 
-    const activeRecipe = filtered.find((r) => r.id === selectedRecipeId);
+    const activeRecipe = sortedFiltered.find((r) => r.id === selectedRecipeId);
     if (!activeRecipe) {
       detailEl.classList.add("hidden");
       return;
@@ -1271,59 +1554,212 @@ window.__SPIZARNIA_BOOTED__ = true;
     const mediaHtml = activeImageSrc
       ? `<div class="recipe-detail-media">
           <img src="${activeImageSrc}" alt="Zrzut ekranu przepisu" class="recipe-thumb" data-action="zoom-recipe-img" data-id="${activeRecipe.id}" />
-          <span class="muted">Kliknij zrzut ekranu, aby powiększyć</span>
+          <span class="muted">Kliknij zdjęcie, aby powiększyć</span>
         </div>`
       : "";
 
-    const carbsInfo = isActiveKeto ? calculateRecipeCarbs(activeRecipe, targetPortions) : null;
-    let ketoBoxHtml = "";
-    if (isActiveKeto && carbsInfo) {
-      const boxCls = !carbsInfo.hasAny
-        ? ""
-        : carbsInfo.perPortion > 20
-        ? "danger"
-        : carbsInfo.perPortion > 10
-        ? "warn"
+    // Unified Macro & Net Carbs Bar (accurate net carbs from ingredients + AI kcal/protein/fat estimate)
+    const carbsInfo = calculateRecipeCarbs(activeRecipe, targetPortions);
+    const mac = activeRecipe.macrosPerPortion;
+    const netCarbsPerPortion = carbsInfo.hasAny ? carbsInfo.perPortion : mac?.netCarbs ?? null;
+    const hasMissingCarbs = carbsInfo.missingProds.length > 0 || carbsInfo.missingIngNames.length > 0;
+    const tilde = carbsInfo.hasAny && hasMissingCarbs ? "~" : "";
+
+    let macroCls = "";
+    if (isActiveKeto && netCarbsPerPortion !== null) {
+      if (netCarbsPerPortion > 20) macroCls = "danger";
+      else if (netCarbsPerPortion > 10) macroCls = "warn";
+    }
+
+    const macroChips = [];
+    if (mac?.kcal !== null && mac?.kcal !== undefined) {
+      macroChips.push(`<span class="macro-chip">🔥 ${Math.round(mac.kcal)} kcal</span>`);
+    }
+    if (mac?.protein !== null && mac?.protein !== undefined) {
+      macroChips.push(`<span class="macro-chip">🥩 B: ${formatNum(mac.protein)} g</span>`);
+    }
+    if (mac?.fat !== null && mac?.fat !== undefined) {
+      macroChips.push(`<span class="macro-chip">🧈 T: ${formatNum(mac.fat)} g</span>`);
+    }
+    if (netCarbsPerPortion !== null) {
+      macroChips.push(
+        `<span class="macro-chip carbs-highlight">🥑 W netto: ${tilde}${formatNum(netCarbsPerPortion)} g</span>`
+      );
+    }
+
+    const missingCarbsLinks =
+      isActiveKeto && carbsInfo.missingProds.length > 0
+        ? `<div class="keto-missing-row" style="width:100%">
+            <span>Brak węgli w Spiżarni dla: ${carbsInfo.missingProds
+              .map(
+                (mp) =>
+                  `<button type="button" class="keto-missing-link" data-action="edit-prod-carbs" data-prod-id="${mp.id}">${escapeHtml(
+                    mp.name
+                  )}</button>`
+              )
+              .join(", ")}</span>
+          </div>`
         : "";
-      const tilde = carbsInfo.missingProds.length > 0 ? "~" : "";
-      const mainLabel = carbsInfo.hasAny
-        ? `${tilde}${formatNum(carbsInfo.perPortion)} g węgl. / porcję`
-        : "Brak danych o węglowodanach";
-      const totalLabel = carbsInfo.hasAny
-        ? `Łącznie (${targetPortions} ${formatPortionWord(targetPortions)}): <strong>${tilde}${formatNum(carbsInfo.totalCarbs)} g</strong>`
-        : "Uzupełnij węglowodany w produktach poniżej lub użyj AI";
-      const missingHtml =
-        carbsInfo.missingProds.length > 0
-          ? `<div class="keto-missing-row">
-              <span>Brak danych dla: ${carbsInfo.missingProds
-                .map(
-                  (mp) =>
-                    `<button type="button" class="keto-missing-link" data-action="edit-prod-carbs" data-prod-id="${mp.id}">${escapeHtml(
-                      mp.name
-                    )}</button>`
-                )
-                .join(", ")}</span>
-              <button type="button" class="btn btn-sm btn-secondary" data-action="ai-estimate-carbs" data-id="${activeRecipe.id}">✨ Oszacuj brakujące (AI)</button>
-            </div>`
-          : "";
-      ketoBoxHtml = `
-        <div class="keto-carbs-box ${boxCls}">
-          <div class="keto-carbs-top">
-            <div class="keto-carbs-metrics">
-              <span class="keto-carbs-main">🥑 ${mainLabel}</span>
-              <span class="muted">${totalLabel}</span>
+
+    const macrosBarHtml = `
+      <div class="rec-macros-bar ${macroCls}">
+        <div class="macro-pills-row">
+          <strong style="font-size:0.8rem; color:var(--muted);">Na 1 porcję:</strong>
+          ${
+            macroChips.length > 0
+              ? macroChips.join("")
+              : `<span class="muted" style="font-size:0.82rem;">Brak wyliczonego makro</span>`
+          }
+          ${
+            isActiveKeto && carbsInfo.hasAny
+              ? `<span class="muted" style="font-size:0.78rem;">(całość ${formatNum(targetPortions)} por.: ${tilde}${formatNum(
+                  carbsInfo.totalCarbs
+                )} g W)</span>`
+              : ""
+          }
+        </div>
+        <button type="button" class="btn btn-sm btn-secondary" data-action="ai-estimate-macros" data-id="${activeRecipe.id}">
+          ✨ ${mac?.kcal ? "Odśwież makro (AI)" : "Przelicz makro (AI)"}
+        </button>
+        ${missingCarbsLinks}
+      </div>
+    `;
+
+    // Cooking Mode Toolbar (WakeLock + Source URL + Inline AI Modify toggle)
+    const sourceUrlHtml =
+      activeRecipe.sourceUrl && /^https?:\/\//i.test(activeRecipe.sourceUrl)
+        ? `<a href="${escapeHtml(activeRecipe.sourceUrl)}" target="_blank" rel="noopener noreferrer" class="source-url-pill" title="${escapeHtml(
+            activeRecipe.sourceUrl
+          )}">🌐 ${escapeHtml(formatSourceDomain(activeRecipe.sourceUrl))} ↗</a>`
+        : "";
+
+    const isInlineAiOpen = inlineRecipeAiOpen.has(activeRecipe.id);
+    const inlineDraft = inlineRecipeAiDraftMap[activeRecipe.id] || null;
+    const inlineAiHtml = isInlineAiOpen
+      ? `
+        <div class="ai-modify-box recipe-inline-ai-drawer">
+          <div class="ai-modify-header">
+            <strong>✨ Dostosuj przepis z AI (bez utraty oryginału)</strong>
+            <span class="muted" style="font-size:0.78rem">Wybierz kierunek lub napisz zmianę — zapiszesz jako nowy wariant albo nadpiszesz obecny</span>
+          </div>
+          <div class="filter-chips rec-modify-chips">
+            <button type="button" class="chip" data-action="inline-ai-mod" data-id="${activeRecipe.id}" data-mod="Przerób ten przepis na ścisłą wersję Keto (poniżej 10g węglowodanów netto na porcję)">🥑 Przerób na Keto</button>
+            <button type="button" class="chip" data-action="inline-ai-mod" data-id="${activeRecipe.id}" data-mod="Zamień brakujące składniki na to, co aktualnie mam w spiżarni">🔄 Zamień braki na to co mam</button>
+            <button type="button" class="chip" data-action="inline-ai-mod" data-id="${activeRecipe.id}" data-mod="Uprość i skróć przygotowanie do ok. 20 minut">⚡ Uprość / szybciej</button>
+            <button type="button" class="chip" data-action="inline-ai-mod" data-id="${activeRecipe.id}" data-mod="Zwiększ ilość białka i obniż kalorie oraz węglowodany">⚖️ Więcej białka</button>
+          </div>
+          <div class="inline-add-form" style="padding:5px; margin-bottom:0; margin-top:6px;">
+            <input type="text" id="inline-rec-ai-input" placeholder="Np. wersja na Airfryer, bez cebuli, zamień śmietanę na jogurt..." />
+            <button type="button" class="btn btn-sm btn-primary" data-action="inline-ai-mod-custom" data-id="${activeRecipe.id}">✨ Przerób</button>
+          </div>
+          ${
+            inlineDraft
+              ? `
+              <div class="ai-recipe-preview" style="margin-top:8px;">
+                <div>
+                  <strong>✨ Podgląd wersji AI: ${escapeHtml(inlineDraft.name || activeRecipe.name)}</strong>
+                  <div class="muted" style="font-size:0.78rem;">
+                    🍽️ ${inlineDraft.portions || 2} por. · ⏱️ ${inlineDraft.prepTime || 20} min${
+                      inlineDraft.macrosPerPortion?.kcal
+                        ? ` · 🔥 ${Math.round(inlineDraft.macrosPerPortion.kcal)} kcal · 🥑 ${formatNum(
+                            inlineDraft.macrosPerPortion.netCarbs
+                          )} g W`
+                        : ""
+                    }
+                  </div>
+                </div>
+                <ul class="ai-recipe-ings">
+                  ${(inlineDraft.ingredients || [])
+                    .map((i) =>
+                      i.mode === "status" || i.unit === "status"
+                        ? `<li>${escapeHtml(i.name)} (przyprawa)</li>`
+                        : `<li>${escapeHtml(i.name)} — <strong>${formatNum(i.amount)} ${escapeHtml(i.unit || "g")}</strong></li>`
+                    )
+                    .join("")}
+                </ul>
+                ${inlineDraft.notes ? `<div class="muted" style="font-size:0.82rem; white-space:pre-line;">${escapeHtml(inlineDraft.notes)}</div>` : ""}
+                <div class="ai-recipe-footer-actions">
+                  <button type="button" class="btn btn-sm btn-primary" data-action="apply-inline-ai-variant" data-id="${activeRecipe.id}">📑 Zapisz jako nowy wariant</button>
+                  <button type="button" class="btn btn-sm btn-secondary" data-action="apply-inline-ai-overwrite" data-id="${activeRecipe.id}">✏️ Nadpisz obecny przepis</button>
+                  <button type="button" class="btn btn-sm btn-ghost" data-action="discard-inline-ai" data-id="${activeRecipe.id}">Odrzuć</button>
+                </div>
+              </div>
+            `
+              : ""
+          }
+        </div>
+      `
+      : "";
+
+    const preppedSet = preppedIngsByRecipe[activeRecipe.id] || new Set();
+    const doneStepsSet = doneStepsByRecipe[activeRecipe.id] || new Set();
+    const stepsArr = splitRecipeSteps(activeRecipe.notes);
+    const hasAnyChecked = preppedSet.size > 0 || doneStepsSet.size > 0;
+
+    const stepsSectionHtml =
+      stepsArr.length > 0
+        ? `
+          <div class="cook-steps-section">
+            <div class="cook-steps-header">
+              <span>👩‍🍳 Przygotowanie krok po kroku (kliknij krok, aby odhaczyć)</span>
+              ${
+                hasAnyChecked
+                  ? `<button type="button" class="link-mini-btn" data-action="reset-cook-progress" data-id="${activeRecipe.id}">Resetuj odhaczone</button>`
+                  : ""
+              }
+            </div>
+            <div class="cook-steps-list">
+              ${stepsArr
+                .map((stepText, sIdx) => {
+                  const isDone = doneStepsSet.has(sIdx);
+                  const stepTimers = extractStepTimers(stepText);
+                  const timersHtml =
+                    stepTimers.length > 0
+                      ? `<div class="step-timers-row">
+                          ${stepTimers
+                            .map(
+                              (tm) =>
+                                `<button type="button" class="step-timer-chip" data-action="start-step-timer" data-id="${activeRecipe.id}" data-seconds="${tm.seconds}" data-label="${escapeHtml(
+                                  `${activeRecipe.name} — Krok ${sIdx + 1}`
+                                )}">⏱️ Minutnik ${escapeHtml(tm.label)}</button>`
+                            )
+                            .join("")}
+                        </div>`
+                      : "";
+                  return `
+                    <div class="cook-step-card ${isDone ? "is-done" : ""}" data-action="toggle-cook-step" data-id="${activeRecipe.id}" data-step-idx="${sIdx}">
+                      <span class="step-num-badge">${isDone ? "✓" : sIdx + 1}</span>
+                      <div class="cook-step-body">
+                        <div class="cook-step-text">${escapeHtml(stepText)}</div>
+                        ${timersHtml}
+                      </div>
+                    </div>
+                  `;
+                })
+                .join("")}
             </div>
           </div>
-          ${missingHtml}
-        </div>
-      `;
-    }
+        `
+        : "";
+
+    const cookedHistoryMeta = activeRecipe.lastCookedAt
+      ? `<span class="recipe-cooked-meta">· 🍳 Gotowane ${activeRecipe.cookedCount || 1}× (ostatnio: ${formatRelativeCookedDate(
+          activeRecipe.lastCookedAt
+        )})</span>`
+      : "";
 
     detailEl.classList.remove("hidden");
     detailEl.innerHTML = `
       <div class="recipe-detail-topbar">
         <button type="button" class="btn btn-sm btn-secondary" data-action="close-recipe-detail">← Wróć do listy</button>
         <div class="recipe-detail-topbar-right">
+          <button
+            type="button"
+            class="fav-star-btn ${activeRecipe.favorite ? "is-fav" : ""}"
+            data-action="toggle-fav-detail"
+            data-id="${activeRecipe.id}"
+            title="${activeRecipe.favorite ? "Usuń z ulubionych" : "Dodaj do ulubionych"}"
+          >${activeRecipe.favorite ? "⭐" : "☆"}</button>
           <button type="button" class="btn btn-sm btn-secondary" data-action="edit-recipe" data-id="${activeRecipe.id}">✏️ Edytuj</button>
           <button type="button" class="icon-btn" data-action="close-recipe-detail" aria-label="Zamknij przepis" title="Zamknij podgląd przepisu">✕</button>
         </div>
@@ -1331,42 +1767,66 @@ window.__SPIZARNIA_BOOTED__ = true;
       <div class="recipe-detail-header">
         <div>
           <h3>${escapeHtml(activeRecipe.name)}</h3>
-          <div class="portions-stepper muted" style="margin-top:4px">
+          <div class="portions-stepper muted" style="margin-top:4px; flex-wrap:wrap;">
             <span>Porcje:</span>
             <button type="button" class="qty-btn" data-action="adj-portions" data-id="${activeRecipe.id}" data-delta="-0.5">−</button>
             <strong>${formatNum(targetPortions)}</strong>
             <button type="button" class="qty-btn" data-action="adj-portions" data-id="${activeRecipe.id}" data-delta="0.5">+</button>
             ${activeRecipe.prepTime ? `<span>· ⏱️ ${activeRecipe.prepTime} min</span>` : ""}
+            ${cookedHistoryMeta}
           </div>
           ${activeTagsHtml || activeMembersHtml ? `<div class="tag-row" style="margin-top:6px">${activeTagsHtml}${activeMembersHtml}</div>` : ""}
         </div>
       </div>
 
+      <div class="cook-toolbar">
+        <button
+          type="button"
+          class="btn btn-sm btn-secondary wake-lock-btn ${wakeLockActive ? "is-active" : ""}"
+          data-action="toggle-wake-lock"
+          data-id="${activeRecipe.id}"
+          title="Utrzymuj włączony ekran telefonu podczas gotowania"
+        >${wakeLockActive ? "🔆 Ekran nie gaśnie" : "🔆 Nie wygaszaj ekranu"}</button>
+        <button
+          type="button"
+          class="btn btn-sm btn-secondary"
+          data-action="toggle-inline-ai"
+          data-id="${activeRecipe.id}"
+        >✨ Dostosuj z AI</button>
+        ${sourceUrlHtml}
+      </div>
+
+      ${inlineAiHtml}
       ${familyMatchHtml}
-      ${ketoBoxHtml}
+      ${macrosBarHtml}
       ${kidsSideBoxHtml}
       ${mediaHtml}
 
       <div class="ing-check-list">
         ${evalRes.details
           .map((d, idx) => {
-            const needText =
-              d.prod?.mode === "status"
-                ? "Przyprawa / status"
-                : `Potrzeba: ${formatNum(d.scaledAmount)} ${d.ing.unit}`;
+            const isStatusMode = d.ing.mode === "status" || d.ing.unit === "status" || d.prod?.mode === "status";
+            const needText = isStatusMode
+              ? "Przyprawa / bez ważenia"
+              : `Potrzeba: ${formatNum(d.scaledAmount)} ${d.ing.unit}`;
             const statusIcon = d.status === "ok" ? "✅" : d.status === "warn" ? "⚠️" : "❌";
+            const isPrepped = preppedSet.has(idx);
             let carbPill = "";
-            if (isActiveKeto && carbsInfo && d.prod && d.prod.mode !== "status") {
+            if (!isStatusMode && carbsInfo) {
               const ingCarbs = carbsInfo.perIngredient[idx];
-              carbPill =
-                ingCarbs !== null
-                  ? `<span class="ing-carb-pill">${formatNum(ingCarbs)} g węgl.</span>`
-                  : `<button type="button" class="ing-carb-pill missing" data-action="edit-prod-carbs" data-prod-id="${d.prod.id}" title="Wpisz węglowodany produktu">+ węgl.</button>`;
+              if (ingCarbs !== null && (isActiveKeto || ingCarbs > 0)) {
+                carbPill = `<span class="ing-carb-pill">${formatNum(ingCarbs)} g W</span>`;
+              } else if (isActiveKeto && d.prod) {
+                carbPill = `<button type="button" class="ing-carb-pill missing" data-action="edit-prod-carbs" data-prod-id="${d.prod.id}" title="Wpisz węglowodany produktu">+ węgl.</button>`;
+              }
             }
             return `
-              <div class="ing-check-row ${d.status}">
+              <div class="ing-check-row ${d.status} ${isPrepped ? "is-prepped" : ""}" data-action="toggle-prep-ing" data-id="${activeRecipe.id}" data-ing-idx="${idx}">
                 <div>
-                  <div class="ing-name">${statusIcon} ${escapeHtml(d.prod ? d.prod.name : "Usunięty produkt")}${carbPill}</div>
+                  <div class="ing-name">
+                    <span class="ing-prep-box">${isPrepped ? "✓" : ""}</span>
+                    ${statusIcon} ${escapeHtml(d.displayName)}${carbPill}
+                  </div>
                   <div class="ing-meta">${needText}</div>
                 </div>
                 <div class="ing-meta">${escapeHtml(d.haveText)}</div>
@@ -1376,7 +1836,7 @@ window.__SPIZARNIA_BOOTED__ = true;
           .join("")}
       </div>
 
-      ${activeRecipe.notes ? `<div class="recipe-notes">${escapeHtml(activeRecipe.notes)}</div>` : ""}
+      ${stepsSectionHtml}
 
       <div class="recipe-actions">
         ${
@@ -1774,57 +2234,256 @@ window.__SPIZARNIA_BOOTED__ = true;
     syncCarbsBasisFromUnit();
   }
 
-  // Recipe Modal
+  // Recipe Modal — Smart Ingredient Rows (culinary autocomplete + custom names + unit conversion)
+  function getCulinaryPantryProducts() {
+    return (state.products || []).filter((p) => isCategoryIncludedInRecipes(p.category));
+  }
+
+  function renderFormMacrosPreview() {
+    const bar = document.getElementById("rec-macros-form-bar");
+    if (!bar) return;
+    if (!pendingRecipeMacros) {
+      bar.classList.add("hidden");
+      bar.innerHTML = "";
+      return;
+    }
+    const m = pendingRecipeMacros;
+    const chips = [];
+    if (m.kcal !== null && m.kcal !== undefined) chips.push(`<span class="macro-chip">🔥 ${Math.round(m.kcal)} kcal</span>`);
+    if (m.protein !== null && m.protein !== undefined) chips.push(`<span class="macro-chip">🥩 B: ${formatNum(m.protein)} g</span>`);
+    if (m.fat !== null && m.fat !== undefined) chips.push(`<span class="macro-chip">🧈 T: ${formatNum(m.fat)} g</span>`);
+    if (m.netCarbs !== null && m.netCarbs !== undefined) {
+      chips.push(`<span class="macro-chip carbs-highlight">🥑 W netto: ${formatNum(m.netCarbs)} g</span>`);
+    }
+    if (!chips.length) {
+      bar.classList.add("hidden");
+      bar.innerHTML = "";
+      return;
+    }
+    bar.classList.remove("hidden");
+    bar.innerHTML = `
+      <div class="macro-pills-row">
+        <strong style="font-size:0.78rem; color:var(--muted);">Szacowane makro na porcję:</strong>
+        ${chips.join("")}
+      </div>
+    `;
+  }
+
+  function setRecipeImportTab(tabName) {
+    activeImportTab = activeImportTab === tabName ? "" : tabName;
+    document.querySelectorAll("#rec-import-tabs [data-imp-tab]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.impTab === activeImportTab);
+    });
+    document.querySelectorAll("#rec-import-compact [data-imp-panel]").forEach((panel) => {
+      panel.classList.toggle("hidden", panel.dataset.impPanel !== activeImportTab);
+    });
+  }
+
+  function syncRecipeFormFavBtn() {
+    const btn = document.getElementById("btn-rec-form-fav");
+    if (!btn) return;
+    btn.textContent = pendingRecipeFavorite ? "⭐" : "☆";
+    btn.classList.toggle("is-fav", pendingRecipeFavorite);
+    btn.setAttribute("aria-pressed", String(pendingRecipeFavorite));
+  }
+
   function addIngredientRow(ing = null) {
     const container = document.getElementById("recipe-ingredients-rows");
+    if (!container) return;
     const row = document.createElement("div");
     row.className = "ing-row-edit";
 
-    const options = state.products
-      .map(
-        (p) =>
-          `<option value="${p.id}" ${ing && ing.productId === p.id ? "selected" : ""}>${escapeHtml(p.name)} (${
-            p.mode === "status" ? "status" : p.unit
-          })</option>`
-      )
-      .join("");
+    const matchedProd = ing ? resolveIngredientProd(ing) : null;
+    const initialName = ing ? getIngredientName(ing) : "";
+    const isStatus = Boolean(
+      ing
+        ? ing.mode === "status" || ing.unit === "status" || (!ing.unit && matchedProd?.mode === "status")
+        : false
+    );
+    const defaultUnit = isStatus
+      ? "status"
+      : ing?.unit ||
+        (matchedProd?.unit === "szt." && matchedProd?.packageUnit ? matchedProd.packageUnit : matchedProd?.unit || "g");
 
-    const selectedProd = getProductById(ing?.productId || state.products[0]?.id);
-    const isStatus = selectedProd?.mode === "status";
+    if (matchedProd) row.dataset.productId = matchedProd.id;
+    if (ing?.category) row.dataset.category = ing.category;
+    if (ing?.carbsPerBase !== undefined && ing?.carbsPerBase !== null && ing?.carbsPerBase !== "") {
+      row.dataset.carbsPerBase = String(ing.carbsPerBase);
+      if (ing.carbsBasis) row.dataset.carbsBasis = ing.carbsBasis;
+    }
+
+    const unitOptions = [
+      { val: "g", label: "g" },
+      { val: "kg", label: "kg" },
+      { val: "ml", label: "ml" },
+      { val: "l", label: "l" },
+      { val: "szt.", label: "szt." },
+      { val: "status", label: "🧂 przyprawa" }
+    ];
 
     row.innerHTML = `
-      <select class="ing-prod-select">${options}</select>
-      <input type="number" class="ing-amt-input ${isStatus ? "hidden" : ""}" min="0.01" step="any" value="${
-      ing?.amount ?? 100
-    }" />
-      <select class="ing-unit-select ${isStatus ? "hidden" : ""}">
-        ${["g", "kg", "ml", "l", "szt."]
-          .map((u) => {
-            const defaultUnit = selectedProd?.unit === "szt." && selectedProd?.packageUnit ? selectedProd.packageUnit : selectedProd?.unit || "g";
-            const sel = (ing?.unit || defaultUnit) === u ? "selected" : "";
-            return `<option value="${u}" ${sel}>${u}</option>`;
-          })
+      <div class="ing-name-wrap">
+        <input
+          type="text"
+          class="ing-name-input"
+          placeholder="Składnik lub np. „2 łyżki oliwy”..."
+          value="${escapeHtml(initialName)}"
+          autocomplete="off"
+        />
+        <div class="ing-pantry-status"></div>
+        <div class="ing-suggest-menu hidden"></div>
+      </div>
+      <input
+        type="number"
+        class="ing-amt-input ${isStatus ? "hidden" : ""}"
+        min="0.01"
+        step="any"
+        value="${isStatus ? 1 : ing?.amount ?? 100}"
+      />
+      <select class="ing-unit-select" title="Jednostka miary lub przyprawa bez ważenia">
+        ${unitOptions
+          .map((u) => `<option value="${u.val}" ${defaultUnit === u.val ? "selected" : ""}>${u.label}</option>`)
           .join("")}
       </select>
       <button type="button" class="icon-btn btn-remove-ing" title="Usuń składnik">✕</button>
     `;
 
-    const prodSel = row.querySelector(".ing-prod-select");
+    const nameInput = row.querySelector(".ing-name-input");
+    const statusBox = row.querySelector(".ing-pantry-status");
+    const menuBox = row.querySelector(".ing-suggest-menu");
     const amtInput = row.querySelector(".ing-amt-input");
     const unitSel = row.querySelector(".ing-unit-select");
 
-    prodSel.addEventListener("change", () => {
-      const p = getProductById(prodSel.value);
-      const statusMode = p?.mode === "status";
-      amtInput.classList.toggle("hidden", statusMode);
-      unitSel.classList.toggle("hidden", statusMode);
-      if (!statusMode && p?.unit) {
-        unitSel.value = p.unit === "szt." && p.packageUnit ? p.packageUnit : p.unit;
+    const updatePantryLinkBadge = () => {
+      const val = nameInput.value.trim();
+      if (!val) {
+        delete row.dataset.productId;
+        statusBox.innerHTML = "";
+        return;
       }
+      const exactIdProd = row.dataset.productId ? getProductById(row.dataset.productId) : null;
+      const prod =
+        exactIdProd && normSimple(exactIdProd.name) === normSimple(val) ? exactIdProd : findMatchingProduct(val);
+      if (prod && isCategoryIncludedInRecipes(prod.category)) {
+        row.dataset.productId = prod.id;
+        row.dataset.category = prod.category;
+        const have = prod.mode === "status" ? prod.status !== "out" : getTotalStock(prod) > 0;
+        statusBox.innerHTML = `<span class="ing-pantry-badge in-pantry">${
+          have ? "🟢 W Spiżarni" : "📦 Znany produkt"
+        } (${escapeHtml(prod.name)})</span>`;
+      } else {
+        delete row.dataset.productId;
+        if (isPantryStapleName(val)) {
+          statusBox.innerHTML = `<span class="ing-pantry-badge in-pantry">🧂 Baza kuchenna</span>`;
+        } else {
+          statusBox.innerHTML = `<span class="ing-pantry-badge new-ing">🆕 Spoza Spiżarni</span>`;
+        }
+      }
+    };
+
+    const applyProductChoice = (prod) => {
+      nameInput.value = prod.name;
+      row.dataset.productId = prod.id;
+      row.dataset.category = prod.category;
+      if (prod.carbsPerBase !== undefined && prod.carbsPerBase !== null && prod.carbsPerBase !== "") {
+        row.dataset.carbsPerBase = String(prod.carbsPerBase);
+        row.dataset.carbsBasis = prod.carbsBasis || getDefaultCarbsBasis(prod.unit, prod.packageAmount, prod.packageUnit);
+      }
+      if (prod.mode === "status") {
+        unitSel.value = "status";
+        amtInput.classList.add("hidden");
+      } else {
+        unitSel.value = prod.unit === "szt." && prod.packageUnit ? prod.packageUnit : prod.unit || "g";
+        amtInput.classList.remove("hidden");
+      }
+      menuBox.classList.add("hidden");
+      updatePantryLinkBadge();
+    };
+
+    const renderSuggestions = () => {
+      const q = normSimple(nameInput.value);
+      const culinary = getCulinaryPantryProducts();
+      const matches = culinary
+        .filter((p) => !q || normSimple(p.name).includes(q) || normSimple(p.category).includes(q))
+        .sort((a, b) => {
+          const ha = a.mode === "status" ? (a.status !== "out" ? 1 : 0) : getTotalStock(a) > 0 ? 1 : 0;
+          const hb = b.mode === "status" ? (b.status !== "out" ? 1 : 0) : getTotalStock(b) > 0 ? 1 : 0;
+          if (hb !== ha) return hb - ha;
+          return a.name.localeCompare(b.name, "pl");
+        })
+        .slice(0, 8);
+
+      if (matches.length === 0) {
+        menuBox.classList.add("hidden");
+        menuBox.innerHTML = "";
+        return;
+      }
+
+      menuBox.innerHTML = matches
+        .map((p) => {
+          const stockTxt =
+            p.mode === "status"
+              ? STATUS_META[p.status]?.label || "Status"
+              : getTotalStock(p) > 0
+              ? `🟢 masz ${formatNum(getTotalStock(p))} ${p.unit}`
+              : "0 w domu";
+          return `
+            <button type="button" class="ing-suggest-item" data-pick-prod="${p.id}">
+              <span>${escapeHtml(p.name)}</span>
+              <span class="ing-suggest-meta">${escapeHtml(p.category)} · ${escapeHtml(stockTxt)}</span>
+            </button>
+          `;
+        })
+        .join("");
+      menuBox.classList.remove("hidden");
+    };
+
+    nameInput.addEventListener("focus", () => renderSuggestions());
+    nameInput.addEventListener("input", () => {
+      delete row.dataset.productId;
+      renderSuggestions();
+      updatePantryLinkBadge();
+    });
+
+    nameInput.addEventListener("blur", () => {
+      setTimeout(() => {
+        menuBox.classList.add("hidden");
+        // Check if user typed an inline culinary measure like "2 łyżki oliwy" or "1/2 szklanki mąki"
+        const raw = nameInput.value.trim();
+        if (raw && /\d/.test(raw)) {
+          const parsed = parseSingleIngredientInput(raw);
+          if (parsed && parsed.name && parsed.amount !== null && parsed.unit) {
+            const matchedProdOnBlur = findMatchingProduct(parsed.name);
+            const matchedStapleOnBlur = !matchedProdOnBlur ? findMatchingStaple(parsed.name) : null;
+            nameInput.value = matchedProdOnBlur?.name || matchedStapleOnBlur || parsed.name;
+            amtInput.value = parsed.amount;
+            unitSel.value = parsed.unit;
+            amtInput.classList.remove("hidden");
+            if (parsed.convertedFrom) {
+              showToast(`✨ Przeliczono „${parsed.convertedFrom}” → ${formatNum(parsed.amount)} ${parsed.unit}`);
+            }
+          }
+        }
+        updatePantryLinkBadge();
+      }, 150);
+    });
+
+    menuBox.addEventListener("mousedown", (e) => {
+      const btn = e.target.closest("[data-pick-prod]");
+      if (!btn) return;
+      e.preventDefault();
+      const prod = getProductById(btn.dataset.pickProd);
+      if (prod) applyProductChoice(prod);
+    });
+
+    unitSel.addEventListener("change", () => {
+      const statusMode = unitSel.value === "status";
+      amtInput.classList.toggle("hidden", statusMode);
     });
 
     row.querySelector(".btn-remove-ing").addEventListener("click", () => row.remove());
     container.appendChild(row);
+    updatePantryLinkBadge();
   }
 
   function parseIngredientsText(text) {
@@ -1834,85 +2493,32 @@ window.__SPIZARNIA_BOOTED__ = true;
       .filter(Boolean);
 
     let addedIngs = 0;
-    let createdProds = 0;
 
     lines.forEach((line) => {
-      // Handle fractions like "1/2 szklanki mąki" or "0,5 łyżeczki soli"
-      const normalizedLine = line
-        .replace(/^1\/2\b/, "0.5")
-        .replace(/^1\/4\b/, "0.25")
-        .replace(/^3\/4\b/, "0.75")
-        .replace(/^1\/3\b/, "0.33")
-        .replace(/^½\s*/, "0.5 ")
-        .replace(/^¼\s*/, "0.25 ")
-        .replace(/^¾\s*/, "0.75 ");
+      const parsed = parseSingleIngredientInput(line);
+      if (!parsed || !parsed.name) return;
 
-      const m = normalizedLine.match(
-        /^(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l|szt\.?|opak\.?|łyżeczk[aie]?|łyżecz\.?|łyżk[aie]?|łyżek|szklank[aie]?|szkl\.?|garśc[i]?|garść|szczypt[ay]?|plaster(?:ek|ki|ków)?|ząb(?:ek|ki|ków)?)?\s+(.+)$/i
-      );
-      let amount = null;
-      let unit = null;
-      let name = normalizedLine;
-
-      if (m) {
-        amount = Number(m[1].replace(",", "."));
-        const rawUnit = (m[2] || "").trim();
-        const rawUnitNorm = normSimple(rawUnit).replace(/\.$/, "");
-        name = m[3].trim();
-
-        const converted = rawUnit ? convertCulinaryUnitToExact(amount, rawUnit, name) : null;
-        if (converted) {
-          amount = converted.amount;
-          unit = converted.unit;
-        } else if (rawUnitNorm === "szt" || rawUnitNorm === "opak" || !rawUnitNorm) {
-          unit = "szt.";
-        } else if (["g", "kg", "ml", "l"].includes(rawUnitNorm)) {
-          unit = rawUnitNorm;
-        } else {
-          unit = "szt.";
-        }
-      }
-
-      // Capitalize first letter
-      const cleanName = name.charAt(0).toUpperCase() + name.slice(1);
-      let prod = findMatchingProduct(cleanName);
-
-      if (!prod) {
-        const guessedCat = guessCategoryByName(cleanName);
-        if (amount !== null && unit) {
-          prod = {
-            id: uid("p"),
-            name: cleanName,
-            category: guessedCat,
-            mode: "quantity",
-            unit,
-            minThreshold: 0,
-            stock: { lodowka: 0, kuchnia: 0, spizarnia: 0, zamrazarka: 0 }
-          };
-        } else {
-          prod = {
-            id: uid("p"),
-            name: cleanName,
-            category: guessedCat === "Inne" ? "Przyprawy" : guessedCat,
-            mode: "status",
-            location: "kuchnia",
-            status: "out"
-          };
-        }
-        state.products.push(prod);
-        createdProds++;
-      }
+      const cleanName = parsed.name;
+      const prod = findMatchingProduct(cleanName);
+      const isCulinaryProd = prod && isCategoryIncludedInRecipes(prod.category) ? prod : null;
+      const guessedCat = isCulinaryProd?.category || guessCategoryByName(cleanName);
+      const isSpiceFallback = (parsed.amount === null || !parsed.unit) && (guessedCat === "Przyprawy" || isPantryStapleName(cleanName));
+      const mode = isCulinaryProd?.mode === "status" || isSpiceFallback ? "status" : "quantity";
+      const unit = mode === "status" ? "status" : parsed.unit || isCulinaryProd?.unit || "szt.";
+      const amount = mode === "status" ? 1 : parsed.amount || 1;
 
       addIngredientRow({
-        productId: prod.id,
-        amount: prod.mode === "status" ? 1 : amount || 1,
-        unit: prod.mode === "status" ? "status" : unit || prod.unit
+        productId: isCulinaryProd ? isCulinaryProd.id : null,
+        name: isCulinaryProd ? isCulinaryProd.name : cleanName,
+        mode,
+        amount,
+        unit,
+        category: guessedCat
       });
       addedIngs++;
     });
 
-    if (createdProds > 0) saveState();
-    return { addedIngs, createdProds };
+    return { addedIngs, createdProds: 0 };
   }
 
   function ensureProductForShoppingItem(item) {
@@ -1966,9 +2572,16 @@ window.__SPIZARNIA_BOOTED__ = true;
     pendingRecipeImages = [];
     pendingRecipeImage = "";
     pendingRecipeImagePath = "";
+    pendingRecipeFavorite = false;
+    pendingRecipeMacros = null;
+    activeImportTab = "";
+    setRecipeImportTab("");
     renderRecipeImagesStrip();
     document.querySelectorAll("#rec-tags input[type='checkbox']").forEach((cb) => (cb.checked = false));
     const delBtn = document.getElementById("btn-delete-recipe");
+    const variantBtn = document.getElementById("btn-save-recipe-variant");
+    const ideaBar = document.getElementById("rec-idea-expand-bar");
+    ideaBar?.classList.add("hidden");
 
     const recMembersBox = document.getElementById("rec-members");
     recMembersBox.innerHTML = state.familyMembers
@@ -1989,6 +2602,8 @@ window.__SPIZARNIA_BOOTED__ = true;
       document.getElementById("rec-time").value = r.prepTime || "";
       document.getElementById("rec-kids-side").value = r.kidsSideNote || "";
       document.getElementById("rec-notes").value = r.notes || "";
+      pendingRecipeFavorite = Boolean(r.favorite);
+      pendingRecipeMacros = r.macrosPerPortion ? { ...r.macrosPerPortion } : null;
       if (document.getElementById("rec-source-url")) document.getElementById("rec-source-url").value = r.sourceUrl || "";
       if (document.getElementById("rec-category")) {
         document.getElementById("rec-category").value = r.mealCategory || guessRecipeMealCategory(r);
@@ -2010,21 +2625,28 @@ window.__SPIZARNIA_BOOTED__ = true;
         }
         renderRecipeImagesStrip();
       }
-      r.ingredients.forEach((ing) => addIngredientRow(ing));
+      (r.ingredients || []).forEach((ing) => addIngredientRow(ing));
       delBtn.classList.remove("hidden");
+      variantBtn?.classList.remove("hidden");
     } else {
       document.getElementById("modal-recipe-title").textContent = "Nowy przepis";
       document.getElementById("rec-id").value = "";
       if (prefill) {
         if (prefill.name) document.getElementById("rec-name").value = prefill.name;
         if (prefill.notes) document.getElementById("rec-notes").value = prefill.notes;
-        if (prefill.mealCategory && document.getElementById("rec-meal-category")) {
-          document.getElementById("rec-meal-category").value = prefill.mealCategory;
+        if (prefill.mealCategory && document.getElementById("rec-category")) {
+          document.getElementById("rec-category").value = prefill.mealCategory;
+        }
+        if (prefill.fromCalendarIdea && prefill.name) {
+          ideaBar?.classList.remove("hidden");
         }
       }
-      if (state.products.length > 0) addIngredientRow();
+      addIngredientRow();
       delBtn.classList.add("hidden");
+      variantBtn?.classList.add("hidden");
     }
+    syncRecipeFormFavBtn();
+    renderFormMacrosPreview();
     updateRecipeFormRulesHint();
     openModal("modal-recipe");
   }
@@ -2306,6 +2928,7 @@ window.__SPIZARNIA_BOOTED__ = true;
     } else {
       base.location = document.getElementById("prod-status-loc").value;
       base.status = document.getElementById("prod-status-val").value;
+      base.explicitOut = base.status === "out";
     }
 
     let finalImgDataUrl = pendingProductImage;
@@ -2339,16 +2962,28 @@ window.__SPIZARNIA_BOOTED__ = true;
     const id = document.getElementById("prod-id").value;
     if (!id) return;
     const prod = getProductById(id);
-    const usedInCount = state.recipes.filter((r) => r.ingredients.some((i) => i.productId === id)).length;
-    const warnExtra = usedInCount > 0 ? ` (używany w ${usedInCount} przepisach)` : "";
+    const usedInCount = state.recipes.filter((r) => (r.ingredients || []).some((i) => i.productId === id)).length;
+    const warnExtra =
+      usedInCount > 0 ? ` (nazwa składnika w ${usedInCount} przepisach zostanie bezpiecznie zachowana)` : "";
     if (!confirm(`Usunąć produkt „${prod?.name || ""}” ze spiżarni${warnExtra}?`)) return;
+    if (prod) {
+      state.recipes.forEach((r) => {
+        (r.ingredients || []).forEach((ing) => {
+          if (ing.productId === id) {
+            if (!ing.name) ing.name = prod.name;
+            if (!ing.category) ing.category = prod.category;
+            ing.productId = null;
+          }
+        });
+      });
+    }
     if (prod?.imagePath && window.SpizarniaCloud) {
       window.SpizarniaCloud.deleteRecipeImage(prod.imagePath);
     }
     state.products = state.products.filter((p) => p.id !== id);
     saveState();
     closeModal("modal-product");
-    showToast("Usunięto produkt");
+    showToast("Usunięto produkt ze Spiżarni");
     renderAll();
   });
 
@@ -2546,6 +3181,22 @@ window.__SPIZARNIA_BOOTED__ = true;
     renderRecipes();
   });
 
+  document.getElementById("recipe-sort-select")?.addEventListener("change", (e) => {
+    recipeSort = e.target.value || "default";
+    renderRecipes();
+  });
+
+  document.getElementById("rec-import-tabs")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-imp-tab]");
+    if (!btn) return;
+    setRecipeImportTab(btn.dataset.impTab);
+  });
+
+  document.getElementById("btn-rec-form-fav")?.addEventListener("click", () => {
+    pendingRecipeFavorite = !pendingRecipeFavorite;
+    syncRecipeFormFavBtn();
+  });
+
   document.getElementById("recipe-filters").addEventListener("click", (e) => {
     const chip = e.target.closest(".chip");
     if (!chip) return;
@@ -2639,6 +3290,7 @@ window.__SPIZARNIA_BOOTED__ = true;
         const file = item.getAsFile();
         if (file) {
           e.preventDefault();
+          if (activeImportTab !== "photo") setRecipeImportTab("photo");
           await loadRecipeImageFile(file);
           showToast(`Wklejono zrzut (${pendingRecipeImages.length}/5) — kliknij ✨ Odczytaj przepis`);
           break;
@@ -2646,6 +3298,70 @@ window.__SPIZARNIA_BOOTED__ = true;
       }
     }
   });
+
+  function normalizeAiIngredientsForRecipe(rawIngredients) {
+    const validCats = new Set(getAllCategories().map((c) => c.key));
+    const validUnits = new Set(["g", "kg", "ml", "l", "szt."]);
+    const validCarbsBases = new Set(["100g", "100ml", "1szt"]);
+    let updatedExistingCarbs = 0;
+
+    const normalized = (Array.isArray(rawIngredients) ? rawIngredients : [])
+      .map((ing) => {
+        const cleanName = String(ing?.name || "").trim();
+        if (!cleanName) return null;
+        const capName = cleanName.charAt(0).toUpperCase() + cleanName.slice(1);
+        const isStatus = ing.mode === "status" || ing.unit === "status";
+        const unit = isStatus ? "status" : validUnits.has(ing.unit) ? ing.unit : "g";
+        const amount = isStatus ? 1 : Math.max(0.01, Number(ing.amount) || 1);
+        const cat = validCats.has(ing.category) ? ing.category : isStatus ? "Przyprawy" : guessCategoryByName(capName);
+        const hasValidCarbs =
+          !isStatus &&
+          ing.carbsPerBase !== null &&
+          ing.carbsPerBase !== undefined &&
+          ing.carbsPerBase !== "" &&
+          !Number.isNaN(Number(ing.carbsPerBase)) &&
+          Number(ing.carbsPerBase) >= 0;
+        const aiCarbsVal = hasValidCarbs ? Number(Number(ing.carbsPerBase).toFixed(1)) : null;
+        const aiCarbsBasis = validCarbsBases.has(ing.carbsBasis)
+          ? ing.carbsBasis
+          : getDefaultCarbsBasis(unit, 0, "ml");
+
+        const matched = findMatchingProduct(capName);
+        const culinaryProd = matched && isCategoryIncludedInRecipes(matched.category) ? matched : null;
+
+        if (
+          culinaryProd &&
+          culinaryProd.mode === "quantity" &&
+          aiCarbsVal !== null &&
+          (culinaryProd.carbsPerBase === undefined ||
+            culinaryProd.carbsPerBase === null ||
+            culinaryProd.carbsPerBase === "")
+        ) {
+          culinaryProd.carbsPerBase = aiCarbsVal;
+          culinaryProd.carbsBasis = validCarbsBases.has(ing.carbsBasis)
+            ? ing.carbsBasis
+            : getDefaultCarbsBasis(culinaryProd.unit, culinaryProd.packageAmount, culinaryProd.packageUnit);
+          updatedExistingCarbs++;
+        }
+
+        const finalMode = isStatus || culinaryProd?.mode === "status" ? "status" : "quantity";
+        return {
+          productId: culinaryProd ? culinaryProd.id : null,
+          name: culinaryProd ? culinaryProd.name : capName,
+          mode: finalMode,
+          amount: finalMode === "status" ? 1 : amount,
+          unit: finalMode === "status" ? "status" : unit,
+          category: culinaryProd ? culinaryProd.category : cat,
+          ...(finalMode === "quantity" && aiCarbsVal !== null
+            ? { carbsPerBase: aiCarbsVal, carbsBasis: aiCarbsBasis }
+            : {})
+        };
+      })
+      .filter(Boolean);
+
+    if (updatedExistingCarbs > 0) saveState();
+    return normalized;
+  }
 
   function applyParsedRecipeToForm(parsed, toastPrefix = "✨ Odczytano przepis!") {
     if (parsed.name) document.getElementById("rec-name").value = parsed.name;
@@ -2661,6 +3377,10 @@ window.__SPIZARNIA_BOOTED__ = true;
         catSel.value = parsed.mealCategory;
       }
     }
+    if (parsed.macrosPerPortion) {
+      pendingRecipeMacros = normalizeMacrosObj(parsed.macrosPerPortion);
+      renderFormMacrosPreview();
+    }
 
     if (Array.isArray(parsed.tags)) {
       document.querySelectorAll("#rec-tags input[type='checkbox']").forEach((cb) => {
@@ -2668,78 +3388,13 @@ window.__SPIZARNIA_BOOTED__ = true;
       });
     }
 
+    document.getElementById("rec-idea-expand-bar")?.classList.add("hidden");
+
     if (Array.isArray(parsed.ingredients) && parsed.ingredients.length > 0) {
       document.getElementById("recipe-ingredients-rows").innerHTML = "";
-      let createdProds = 0;
-      let updatedCarbs = 0;
-      const validCats = new Set(getAllCategories().map((c) => c.key));
-      const validUnits = new Set(["g", "kg", "ml", "l", "szt."]);
-      const validCarbsBases = new Set(["100g", "100ml", "1szt"]);
-
-      parsed.ingredients.forEach((ing) => {
-        const cleanName = String(ing.name || "").trim();
-        if (!cleanName) return;
-        const capName = cleanName.charAt(0).toUpperCase() + cleanName.slice(1);
-        const isStatus = ing.mode === "status" || ing.unit === "status";
-        const unit = isStatus ? "status" : validUnits.has(ing.unit) ? ing.unit : "g";
-        const amt = isStatus ? 1 : Math.max(0.01, Number(ing.amount) || 1);
-        const cat = validCats.has(ing.category) ? ing.category : isStatus ? "Przyprawy" : guessCategoryByName(capName);
-        const hasValidCarbs =
-          !isStatus &&
-          ing.carbsPerBase !== null &&
-          ing.carbsPerBase !== undefined &&
-          ing.carbsPerBase !== "" &&
-          !Number.isNaN(Number(ing.carbsPerBase)) &&
-          Number(ing.carbsPerBase) >= 0;
-        const aiCarbsVal = hasValidCarbs ? Number(Number(ing.carbsPerBase).toFixed(1)) : null;
-        const aiCarbsBasis = validCarbsBases.has(ing.carbsBasis)
-          ? ing.carbsBasis
-          : getDefaultCarbsBasis(unit, 0, "ml");
-
-        let prod = findMatchingProduct(capName);
-        if (!prod) {
-          prod = isStatus
-            ? {
-                id: uid("p"),
-                name: capName,
-                category: cat,
-                mode: "status",
-                location: "kuchnia",
-                status: "out"
-              }
-            : {
-                id: uid("p"),
-                name: capName,
-                category: cat,
-                mode: "quantity",
-                unit,
-                ...(aiCarbsVal !== null ? { carbsPerBase: aiCarbsVal, carbsBasis: aiCarbsBasis } : {}),
-                minThreshold: 0,
-                stock: { lodowka: 0, kuchnia: 0, spizarnia: 0, zamrazarka: 0 }
-              };
-          state.products.push(prod);
-          createdProds++;
-        } else if (
-          prod.mode === "quantity" &&
-          aiCarbsVal !== null &&
-          (prod.carbsPerBase === undefined || prod.carbsPerBase === null || prod.carbsPerBase === "")
-        ) {
-          prod.carbsPerBase = aiCarbsVal;
-          prod.carbsBasis = validCarbsBases.has(ing.carbsBasis)
-            ? ing.carbsBasis
-            : getDefaultCarbsBasis(prod.unit, prod.packageAmount, prod.packageUnit);
-          updatedCarbs++;
-        }
-
-        addIngredientRow({
-          productId: prod.id,
-          amount: prod.mode === "status" ? 1 : amt,
-          unit: prod.mode === "status" ? "status" : unit
-        });
-      });
-
-      if (createdProds > 0 || updatedCarbs > 0) saveState();
-      showToast(createdProds > 0 ? `${toastPrefix} (nowych produktów w bazie: ${createdProds})` : toastPrefix);
+      const normalizedIngs = normalizeAiIngredientsForRecipe(parsed.ingredients);
+      normalizedIngs.forEach((ing) => addIngredientRow(ing));
+      showToast(toastPrefix);
     } else {
       showToast("Odczytano treść, ale nie znaleziono listy składników");
     }
@@ -2818,24 +3473,68 @@ window.__SPIZARNIA_BOOTED__ = true;
     }
   });
 
-  function collectCurrentRecipeFormObj() {
+  function collectFormIngredientsList() {
     const rows = Array.from(document.querySelectorAll("#recipe-ingredients-rows .ing-row-edit"));
-    const ingredients = rows
+    return rows
       .map((row) => {
-        const prod = getProductById(row.querySelector(".ing-prod-select").value);
-        if (!prod) return null;
-        if (prod.mode === "status") {
-          return { name: prod.name, mode: "status", amount: 1, unit: "status", category: prod.category };
+        const rawInput = (row.querySelector(".ing-name-input")?.value || "").trim();
+        if (!rawInput) return null;
+        let name = rawInput.charAt(0).toUpperCase() + rawInput.slice(1);
+        const unitVal = row.querySelector(".ing-unit-select")?.value || "g";
+        const isStatus = unitVal === "status";
+        let amount = isStatus ? 1 : Math.max(0.01, Number(row.querySelector(".ing-amt-input")?.value) || 1);
+        let unit = isStatus ? "status" : unitVal;
+
+        const linkedById = row.dataset.productId ? getProductById(row.dataset.productId) : null;
+        const matched =
+          linkedById && normSimple(linkedById.name) === normSimple(name) ? linkedById : findMatchingProduct(name);
+        const prod = matched && isCategoryIncludedInRecipes(matched.category) ? matched : null;
+        if (prod) {
+          name = prod.name;
+        } else {
+          const stapleMatch = findMatchingStaple(name);
+          if (stapleMatch) name = stapleMatch;
         }
-        return {
-          name: prod.name,
-          mode: "quantity",
-          amount: Math.max(0.01, Number(row.querySelector(".ing-amt-input").value) || 1),
-          unit: row.querySelector(".ing-unit-select").value,
-          category: prod.category
+
+        const cat = migrateCategoryName(
+          prod?.category || row.dataset.category || (isStatus ? "Przyprawy" : guessCategoryByName(name)),
+          name
+        );
+
+        const ingObj = {
+          productId: prod ? prod.id : null,
+          name,
+          mode: isStatus ? "status" : "quantity",
+          amount,
+          unit,
+          category: cat
         };
+
+        if (!isStatus) {
+          if (row.dataset.carbsPerBase !== undefined && row.dataset.carbsPerBase !== "") {
+            const cVal = Number(row.dataset.carbsPerBase);
+            if (!Number.isNaN(cVal) && cVal >= 0) {
+              ingObj.carbsPerBase = Number(cVal.toFixed(1));
+              ingObj.carbsBasis = row.dataset.carbsBasis || getDefaultCarbsBasis(unit, 0, "ml");
+            }
+          } else if (
+            prod &&
+            prod.carbsPerBase !== undefined &&
+            prod.carbsPerBase !== null &&
+            prod.carbsPerBase !== ""
+          ) {
+            ingObj.carbsPerBase = Number(Number(prod.carbsPerBase).toFixed(1));
+            ingObj.carbsBasis =
+              prod.carbsBasis || getDefaultCarbsBasis(prod.unit, prod.packageAmount, prod.packageUnit);
+          }
+        }
+        return ingObj;
       })
       .filter(Boolean);
+  }
+
+  function collectCurrentRecipeFormObj() {
+    const ingredients = collectFormIngredientsList();
     return {
       name: document.getElementById("rec-name").value.trim() || "Przepis",
       mealCategory: document.getElementById("rec-category")?.value || "Obiady",
@@ -2844,9 +3543,62 @@ window.__SPIZARNIA_BOOTED__ = true;
       tags: Array.from(document.querySelectorAll("#rec-tags input:checked")).map((cb) => cb.value),
       kidsSideNote: document.getElementById("rec-kids-side")?.value.trim() || "",
       notes: document.getElementById("rec-notes").value.trim() || "",
+      macrosPerPortion: pendingRecipeMacros || null,
       ingredients
     };
   }
+
+  document.getElementById("btn-ai-read-text")?.addEventListener("click", async () => {
+    const raw = (document.getElementById("rec-import-text")?.value || "").trim();
+    if (!raw) {
+      showToast("Wklej najpierw skopiowany tekst przepisu");
+      return;
+    }
+    const apiKey = requireGeminiKeyOrOpenSettings();
+    if (!apiKey) return;
+    const btn = document.getElementById("btn-ai-read-text");
+    const orig = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "⏳ Wyciągam przepis (AI)...";
+    try {
+      const parsed = await callGeminiFromPastedText(apiKey, raw);
+      document.getElementById("rec-import-text").value = "";
+      applyParsedRecipeToForm(parsed, "✨ Wyodrębniono kompletny przepis z tekstu!");
+      setRecipeImportTab("");
+    } catch (err) {
+      showToast(`Błąd AI: ${err.message}`);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = orig;
+    }
+  });
+
+  document.getElementById("btn-rec-expand-idea")?.addEventListener("click", async () => {
+    const title = (document.getElementById("rec-name")?.value || "").trim();
+    if (!title) {
+      showToast("Wpisz nazwę dania");
+      return;
+    }
+    const apiKey = requireGeminiKeyOrOpenSettings();
+    if (!apiKey) return;
+    const btn = document.getElementById("btn-rec-expand-idea");
+    const orig = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "⏳ AI rozpisuje składniki i kroki...";
+    try {
+      const parsed = await callGeminiGenerateFilteredRecipe(apiKey, {
+        audienceInstruction: getAiAudienceInstruction(),
+        mealCategory: document.getElementById("rec-category")?.value || "Obiady",
+        customCraving: `Rozpisz dokładny przepis na danie: „${title}”`
+      });
+      applyParsedRecipeToForm(parsed, "✨ Rozpisano pomysł na kompletny przepis!");
+    } catch (err) {
+      showToast(`Błąd AI: ${err.message}`);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = orig;
+    }
+  });
 
   async function runRecipeFormAiModify(instruction) {
     const apiKey = requireGeminiKeyOrOpenSettings();
@@ -2909,16 +3661,32 @@ window.__SPIZARNIA_BOOTED__ = true;
       showToast("Wklej najpierw listę składników");
       return;
     }
-    const { addedIngs, createdProds } = parseIngredientsText(raw);
+    const existingRows = Array.from(document.querySelectorAll("#recipe-ingredients-rows .ing-row-edit"));
+    if (
+      existingRows.length === 1 &&
+      !(existingRows[0].querySelector(".ing-name-input")?.value || "").trim()
+    ) {
+      existingRows[0].remove();
+    }
+    const { addedIngs } = parseIngredientsText(raw);
     document.getElementById("rec-import-text").value = "";
-    showToast(
-      createdProds > 0
-        ? `Dodano ${addedIngs} składników (nowych produktów: ${createdProds})`
-        : `Dodano ${addedIngs} składników`
-    );
+    setRecipeImportTab("");
+    showToast(`Dodano ${addedIngs} składników (przeliczono na dokładne miary)`);
   });
 
   document.getElementById("recipes-list").addEventListener("click", (e) => {
+    const favBtn = e.target.closest("[data-action='toggle-fav-card']");
+    if (favBtn) {
+      e.stopPropagation();
+      const rec = state.recipes.find((r) => r.id === favBtn.dataset.id);
+      if (rec) {
+        rec.favorite = !rec.favorite;
+        saveState();
+        renderRecipes();
+        showToast(rec.favorite ? `⭐ Dodano „${rec.name}” do ulubionych` : `Usunięto „${rec.name}” z ulubionych`);
+      }
+      return;
+    }
     const collapseHdr = e.target.closest("[data-action='toggle-collapse']");
     if (collapseHdr && collapseHdr.dataset.collapseKey) {
       toggleSectionCollapsed(collapseHdr.dataset.collapseKey);
@@ -2936,10 +3704,6 @@ window.__SPIZARNIA_BOOTED__ = true;
 
   document.getElementById("btn-add-recipe").addEventListener("click", () => openRecipeModal());
   document.getElementById("btn-add-ing-row").addEventListener("click", () => {
-    if (state.products.length === 0) {
-      showToast("Dodaj najpierw produkt w Spiżarni albo użyj zrzutu (AI) / szybkiego importu");
-      return;
-    }
     addIngredientRow();
   });
 
@@ -2956,9 +3720,9 @@ window.__SPIZARNIA_BOOTED__ = true;
 
     const scored = candidates.map((r) => {
       const ev = evaluateRecipe(r);
-      const expiringNames = r.ingredients
-        .map((ing) => getProductById(ing.productId))
-        .filter((p) => p && getExpiryStatus(p)?.urgent)
+      const expiringNames = (r.ingredients || [])
+        .map((ing) => resolveIngredientProd(ing))
+        .filter((p) => p && (getExpiryStatus(p)?.urgent || p.isOpened))
         .map((p) => p.name);
       return { recipe: r, missingCount: ev.missingCount, expiringNames };
     });
@@ -2995,34 +3759,26 @@ window.__SPIZARNIA_BOOTED__ = true;
     }
   });
 
-  document.getElementById("form-recipe").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const id = document.getElementById("rec-id").value;
-    const prevRec = id ? state.recipes.find((r) => r.id === id) : null;
-    const rows = Array.from(document.querySelectorAll("#recipe-ingredients-rows .ing-row-edit"));
-    const ingredients = rows
-      .map((row) => {
-        const productId = row.querySelector(".ing-prod-select").value;
-        const prod = getProductById(productId);
-        if (!prod) return null;
-        if (prod.mode === "status") {
-          return { productId, amount: 1, unit: "status" };
-        }
-        return {
-          productId,
-          amount: Math.max(0.01, Number(row.querySelector(".ing-amt-input").value) || 1),
-          unit: row.querySelector(".ing-unit-select").value
-        };
-      })
-      .filter(Boolean);
+  async function persistRecipeFromModal({ saveAsVariant = false } = {}) {
+    const existingId = document.getElementById("rec-id").value;
+    const isVariantCopy = Boolean(saveAsVariant && existingId);
+    const id = isVariantCopy ? "" : existingId;
+    const prevRec = existingId ? state.recipes.find((r) => r.id === existingId) : null;
 
+    const ingredients = collectFormIngredientsList();
     const tags = Array.from(document.querySelectorAll("#rec-tags input:checked")).map((cb) => cb.value);
     const memberIds = Array.from(document.querySelectorAll("#rec-members input:checked")).map((cb) => cb.value);
     const prepTimeRaw = document.getElementById("rec-time").value;
 
+    let cleanName = document.getElementById("rec-name").value.trim();
+    if (!cleanName) return;
+    if (isVariantCopy && prevRec && normSimple(cleanName) === normSimple(prevRec.name)) {
+      cleanName = `${cleanName} (wariant)`;
+    }
+
     const recId = id || uid("r");
     let finalImageDataUrl = pendingRecipeImage;
-    let finalImagePath = pendingRecipeImagePath;
+    let finalImagePath = isVariantCopy ? "" : pendingRecipeImagePath;
 
     if (
       pendingRecipeImage &&
@@ -3034,19 +3790,23 @@ window.__SPIZARNIA_BOOTED__ = true;
         finalImagePath = uploaded.path;
         finalImageDataUrl = "";
       }
-    } else if (prevRec?.imagePath && !finalImagePath && window.SpizarniaCloud?.getUser()) {
+    } else if (!isVariantCopy && prevRec?.imagePath && !finalImagePath && window.SpizarniaCloud?.getUser()) {
       window.SpizarniaCloud.deleteRecipeImage(prevRec.imagePath);
     }
 
     const rec = {
       id: recId,
-      name: document.getElementById("rec-name").value.trim(),
+      name: cleanName,
       mealCategory: document.getElementById("rec-category")?.value || "Obiady",
       sourceUrl: (document.getElementById("rec-source-url")?.value || "").trim(),
       portions: Math.max(1, Number(document.getElementById("rec-portions").value) || 2),
       prepTime: prepTimeRaw ? Math.max(1, Number(prepTimeRaw)) : null,
       tags,
       memberIds,
+      favorite: Boolean(pendingRecipeFavorite),
+      lastCookedAt: !isVariantCopy && prevRec?.lastCookedAt ? prevRec.lastCookedAt : null,
+      cookedCount: !isVariantCopy && prevRec?.cookedCount ? prevRec.cookedCount : 0,
+      macrosPerPortion: normalizeMacrosObj(pendingRecipeMacros),
       imageDataUrl: finalImageDataUrl,
       imagePath: finalImagePath,
       kidsSideNote: (document.getElementById("rec-kids-side")?.value || "").trim(),
@@ -3061,11 +3821,20 @@ window.__SPIZARNIA_BOOTED__ = true;
     } else {
       state.recipes.unshift(rec);
       selectedRecipeId = rec.id;
-      showToast("Dodano przepis");
+      showToast(isVariantCopy ? `📑 Zapisano nowy wariant: „${rec.name}”` : "Dodano przepis");
     }
     saveState();
     closeModal("modal-recipe");
     renderAll();
+  }
+
+  document.getElementById("form-recipe").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    await persistRecipeFromModal({ saveAsVariant: false });
+  });
+
+  document.getElementById("btn-save-recipe-variant")?.addEventListener("click", async () => {
+    await persistRecipeFromModal({ saveAsVariant: true });
   });
 
   document.getElementById("btn-delete-recipe").addEventListener("click", () => {
@@ -3084,6 +3853,85 @@ window.__SPIZARNIA_BOOTED__ = true;
     showToast("Usunięto przepis");
   });
 
+  function buildStoredRecipeFromAiObject(r, { existingRecipe = null, asVariant = false } = {}) {
+    const validTags = new Set(["szybkie", "czasochlonne", "keto", "slodkie"]);
+    const ingredients = normalizeAiIngredientsForRecipe(r?.ingredients);
+    let cleanName = String(r?.name || existingRecipe?.name || "Przepis AI").trim();
+    if (asVariant && existingRecipe && normSimple(cleanName) === normSimple(existingRecipe.name)) {
+      cleanName = `${cleanName} (wariant)`;
+    }
+    return {
+      id: !asVariant && existingRecipe ? existingRecipe.id : uid("r"),
+      name: cleanName,
+      mealCategory: r?.mealCategory || existingRecipe?.mealCategory || guessRecipeMealCategory(r),
+      sourceUrl: !asVariant && existingRecipe?.sourceUrl ? existingRecipe.sourceUrl : "",
+      portions: Math.max(1, Number(r?.portions) || existingRecipe?.portions || 2),
+      prepTime: r?.prepTime ? Math.max(1, Number(r.prepTime)) : existingRecipe?.prepTime || null,
+      tags: (Array.isArray(r?.tags) ? r.tags : existingRecipe?.tags || []).filter((t) => validTags.has(t)),
+      memberIds: existingRecipe?.memberIds?.length
+        ? [...existingRecipe.memberIds]
+        : state.familyMembers.map((m) => m.id),
+      favorite: !asVariant && existingRecipe ? Boolean(existingRecipe.favorite) : false,
+      lastCookedAt: !asVariant && existingRecipe ? existingRecipe.lastCookedAt || null : null,
+      cookedCount: !asVariant && existingRecipe ? existingRecipe.cookedCount || 0 : 0,
+      macrosPerPortion: normalizeMacrosObj(r?.macrosPerPortion) || existingRecipe?.macrosPerPortion || null,
+      imageDataUrl: !asVariant && existingRecipe ? existingRecipe.imageDataUrl || "" : "",
+      imagePath: !asVariant && existingRecipe ? existingRecipe.imagePath || "" : "",
+      kidsSideNote: String(r?.kidsSideNote ?? existingRecipe?.kidsSideNote ?? "").trim(),
+      notes: String(r?.notes ?? existingRecipe?.notes ?? "").trim(),
+      ingredients
+    };
+  }
+
+  function addEvaluatedMissingToShopping(evalDetails, sourceLabel, targetListId = getTargetShoppingListId()) {
+    let added = 0;
+    evalDetails.forEach((d) => {
+      const isStatus = d.ing.mode === "status" || d.ing.unit === "status" || d.prod?.mode === "status";
+      const needsBuy = isStatus ? d.status === "out" : d.missingAmount > 0;
+      if (!needsBuy) return;
+
+      const itemName = d.prod ? d.prod.name : d.displayName;
+      if (!itemName) return;
+
+      const existing = state.shoppingList.find((s) => {
+        if (s.checked) return false;
+        if (d.prod && s.productId === d.prod.id) return true;
+        return normSimple(s.name) === normSimple(itemName);
+      });
+      if (existing) return;
+
+      let buyAmount = isStatus ? null : d.missingAmount;
+      let buyUnit = isStatus ? "status" : d.missingUnit;
+      if (d.prod && d.prod.mode === "quantity" && d.prod.unit === "szt." && d.prod.packageAmount > 0 && buyUnit !== "szt.") {
+        const inSzt = convertForProduct(buyAmount, buyUnit, "szt.", d.prod);
+        if (inSzt !== null) {
+          buyAmount = Math.ceil(inSzt);
+          buyUnit = "szt.";
+        }
+      }
+
+      const cat = migrateCategoryName(
+        d.prod?.category || d.ing?.category || guessCategoryByName(itemName),
+        itemName
+      );
+      state.shoppingList.unshift({
+        id: uid("s"),
+        productId: d.prod ? d.prod.id : null,
+        name: itemName,
+        category: cat,
+        listId: targetListId,
+        amount: buyAmount,
+        unit: buyUnit,
+        source: "recipe",
+        sourceLabel,
+        checked: false,
+        targetLocation: d.prod ? getPreferredLocation(d.prod) : getDefaultLocationForCategory(cat)
+      });
+      added++;
+    });
+    return added;
+  }
+
   document.getElementById("recipe-detail").addEventListener("click", async (e) => {
     const btn = e.target.closest("[data-action]");
     if (!btn) return;
@@ -3091,62 +3939,191 @@ window.__SPIZARNIA_BOOTED__ = true;
 
     if (action === "close-recipe-detail") {
       selectedRecipeId = null;
+      if (wakeLockActive) releaseCookingWakeLock();
       renderRecipes();
       return;
     }
 
     if (action === "edit-prod-carbs") {
+      e.stopPropagation();
       const prodId = btn.dataset.prodId;
       if (prodId) openProductModal(prodId, true);
+      return;
+    }
+
+    if (action === "start-step-timer") {
+      e.stopPropagation();
+      startKitchenTimer(Number(btn.dataset.seconds) || 60, btn.dataset.label || "Minutnik");
       return;
     }
 
     const recipe = state.recipes.find((r) => r.id === btn.dataset.id);
     if (!recipe) return;
 
-    if (action === "ai-estimate-carbs") {
-      const apiKey = (localStorage.getItem(GEMINI_KEY_STORAGE) || "").trim();
-      if (!apiKey) {
-        showToast("Wpisz najpierw klucz Gemini API w ⚙️ Ustawieniach (lub kliknij produkt, aby wpisać ręcznie)");
-        renderFamilySettings();
-        renderGeminiKeyStatus();
-        openModal("modal-settings");
+    if (action === "toggle-fav-detail") {
+      recipe.favorite = !recipe.favorite;
+      saveState();
+      renderRecipes();
+      showToast(recipe.favorite ? `⭐ Dodano „${recipe.name}” do ulubionych` : `Usunięto z ulubionych`);
+      return;
+    }
+
+    if (action === "toggle-wake-lock") {
+      if (wakeLockActive) {
+        await releaseCookingWakeLock();
+        showToast("Wygaszanie ekranu przywrócone");
+      } else {
+        const ok = await requestCookingWakeLock();
+        if (ok) showToast("🔆 Ekran pozostanie włączony podczas gotowania");
+      }
+      renderRecipes();
+      return;
+    }
+
+    if (action === "toggle-prep-ing") {
+      const idx = Number(btn.dataset.ingIdx);
+      if (Number.isNaN(idx)) return;
+      if (!preppedIngsByRecipe[recipe.id]) preppedIngsByRecipe[recipe.id] = new Set();
+      if (preppedIngsByRecipe[recipe.id].has(idx)) preppedIngsByRecipe[recipe.id].delete(idx);
+      else preppedIngsByRecipe[recipe.id].add(idx);
+      renderRecipes();
+      return;
+    }
+
+    if (action === "toggle-cook-step") {
+      const idx = Number(btn.dataset.stepIdx);
+      if (Number.isNaN(idx)) return;
+      if (!doneStepsByRecipe[recipe.id]) doneStepsByRecipe[recipe.id] = new Set();
+      if (doneStepsByRecipe[recipe.id].has(idx)) doneStepsByRecipe[recipe.id].delete(idx);
+      else doneStepsByRecipe[recipe.id].add(idx);
+      renderRecipes();
+      return;
+    }
+
+    if (action === "reset-cook-progress") {
+      delete preppedIngsByRecipe[recipe.id];
+      delete doneStepsByRecipe[recipe.id];
+      renderRecipes();
+      return;
+    }
+
+    if (action === "toggle-inline-ai") {
+      if (inlineRecipeAiOpen.has(recipe.id)) inlineRecipeAiOpen.delete(recipe.id);
+      else inlineRecipeAiOpen.add(recipe.id);
+      renderRecipes();
+      return;
+    }
+
+    if (action === "discard-inline-ai") {
+      delete inlineRecipeAiDraftMap[recipe.id];
+      renderRecipes();
+      return;
+    }
+
+    if (action === "inline-ai-mod" || action === "inline-ai-mod-custom") {
+      const instruction =
+        action === "inline-ai-mod"
+          ? btn.dataset.mod
+          : (document.getElementById("inline-rec-ai-input")?.value || "").trim();
+      if (!instruction) {
+        showToast("Wpisz, co zmienić w tym przepisie");
         return;
       }
-      const cInfo = calculateRecipeCarbs(recipe, getTargetPortions(recipe));
-      if (cInfo.missingProds.length === 0) {
-        showToast("Wszystkie składniki mają już węglowodany");
-        return;
-      }
+      const apiKey = requireGeminiKeyOrOpenSettings();
+      if (!apiKey) return;
       const origText = btn.textContent;
       btn.disabled = true;
-      btn.textContent = "⏳ Szacuję...";
+      btn.textContent = "⏳ Przerabiam...";
       try {
-        const res = await callGeminiEstimateCarbs(apiKey, cInfo.missingProds);
-        const items = Array.isArray(res?.items) ? res.items : [];
+        const currentObj = {
+          name: recipe.name,
+          mealCategory: recipe.mealCategory || "Obiady",
+          portions: recipe.portions || 2,
+          prepTime: recipe.prepTime || 20,
+          tags: recipe.tags || [],
+          kidsSideNote: recipe.kidsSideNote || "",
+          notes: recipe.notes || "",
+          ingredients: (recipe.ingredients || []).map((ing) => ({
+            name: getIngredientName(ing),
+            mode: ing.mode || (ing.unit === "status" ? "status" : "quantity"),
+            amount: ing.amount,
+            unit: ing.unit,
+            category: ing.category
+          }))
+        };
+        const updated = await callGeminiModifyRecipe(apiKey, currentObj, instruction);
+        inlineRecipeAiDraftMap[recipe.id] = updated;
+        renderRecipes();
+        showToast("✨ Gotowy podgląd wersji AI — wybierz wariant lub nadpisanie");
+      } catch (err) {
+        showToast(`Błąd AI: ${err.message}`);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = origText;
+      }
+      return;
+    }
+
+    if (action === "apply-inline-ai-variant" || action === "apply-inline-ai-overwrite") {
+      const draft = inlineRecipeAiDraftMap[recipe.id];
+      if (!draft) return;
+      const asVariant = action === "apply-inline-ai-variant";
+      const built = buildStoredRecipeFromAiObject(draft, { existingRecipe: recipe, asVariant });
+      if (asVariant) {
+        state.recipes.unshift(built);
+        selectedRecipeId = built.id;
+        showToast(`📑 Zapisano nowy wariant: „${built.name}”`);
+      } else {
+        const idx = state.recipes.findIndex((r) => r.id === recipe.id);
+        if (idx !== -1) state.recipes[idx] = built;
+        showToast(`✏️ Zaktualizowano przepis „${built.name}”`);
+      }
+      delete inlineRecipeAiDraftMap[recipe.id];
+      inlineRecipeAiOpen.delete(recipe.id);
+      saveState();
+      renderAll();
+      return;
+    }
+
+    if (action === "ai-estimate-macros" || action === "ai-estimate-carbs") {
+      const apiKey = requireGeminiKeyOrOpenSettings();
+      if (!apiKey) return;
+      const origText = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "⏳ Liczę makro...";
+      try {
+        const res = await callGeminiEstimateRecipeMacros(apiKey, recipe);
         const validBases = new Set(["100g", "100ml", "1szt"]);
-        let updated = 0;
-        items.forEach((it) => {
-          const matched = cInfo.missingProds.find(
-            (mp) => normalizeText(mp.name) === normalizeText(String(it.name || ""))
-          );
-          if (!matched) return;
-          const val = Number(it.carbsPerBase);
-          if (!Number.isNaN(val) && val >= 0) {
-            matched.carbsPerBase = Number(val.toFixed(1));
-            matched.carbsBasis = validBases.has(it.carbsBasis)
-              ? it.carbsBasis
-              : getDefaultCarbsBasis(matched.unit, matched.packageAmount, matched.packageUnit);
-            updated++;
-          }
-        });
-        if (updated > 0) {
-          saveState();
-          renderAll();
-          showToast(`✨ Oszacowano węglowodany dla ${updated} produktów`);
-        } else {
-          showToast("AI nie zwróciło pasujących wartości — spróbuj wpisać ręcznie");
+        if (res?.macrosPerPortion) {
+          recipe.macrosPerPortion = normalizeMacrosObj(res.macrosPerPortion);
         }
+        if (Array.isArray(res?.ingredientCarbs)) {
+          res.ingredientCarbs.forEach((ic) => {
+            const val = Number(ic?.carbsPerBase);
+            if (Number.isNaN(val) || val < 0) return;
+            const cleanVal = Number(val.toFixed(1));
+            (recipe.ingredients || []).forEach((ing) => {
+              if (normSimple(getIngredientName(ing)) === normSimple(ic.name)) {
+                ing.carbsPerBase = cleanVal;
+                if (validBases.has(ic.carbsBasis)) ing.carbsBasis = ic.carbsBasis;
+                const linkedProd = resolveIngredientProd(ing);
+                if (
+                  linkedProd &&
+                  linkedProd.mode === "quantity" &&
+                  (linkedProd.carbsPerBase === undefined || linkedProd.carbsPerBase === null || linkedProd.carbsPerBase === "")
+                ) {
+                  linkedProd.carbsPerBase = cleanVal;
+                  linkedProd.carbsBasis = validBases.has(ic.carbsBasis)
+                    ? ic.carbsBasis
+                    : getDefaultCarbsBasis(linkedProd.unit, linkedProd.packageAmount, linkedProd.packageUnit);
+                }
+              }
+            });
+          });
+        }
+        saveState();
+        renderAll();
+        showToast("✨ Przeliczono makroskładniki i węglowodany na porcję!");
       } catch (err) {
         showToast(`Błąd AI: ${err.message}`);
       } finally {
@@ -3187,14 +4164,8 @@ window.__SPIZARNIA_BOOTED__ = true;
         showToast("Zapisano dodatek dla dzieci w przepisie");
       }
     } else if (action === "ai-kids-side") {
-      const apiKey = (localStorage.getItem(GEMINI_KEY_STORAGE) || "").trim();
-      if (!apiKey) {
-        showToast("Wpisz najpierw klucz Gemini API w ⚙️ Ustawieniach");
-        renderFamilySettings();
-        renderGeminiKeyStatus();
-        openModal("modal-settings");
-        return;
-      }
+      const apiKey = requireGeminiKeyOrOpenSettings();
+      if (!apiKey) return;
       const origText = btn.textContent;
       btn.disabled = true;
       btn.textContent = "⏳ Szukam pomysłów...";
@@ -3228,38 +4199,7 @@ window.__SPIZARNIA_BOOTED__ = true;
     } else if (action === "add-recipe-missing") {
       const targetPortions = getTargetPortions(recipe);
       const evalRes = evaluateRecipe(recipe, targetPortions);
-      let added = 0;
-      evalRes.details.forEach((d) => {
-        if (!d.prod) return;
-        const needsBuy = d.prod.mode === "status" ? d.status === "out" : d.missingAmount > 0;
-        if (!needsBuy) return;
-        const existing = state.shoppingList.find((s) => s.productId === d.prod.id && !s.checked);
-        if (!existing) {
-          let buyAmount = d.prod.mode === "status" ? null : d.missingAmount;
-          let buyUnit = d.prod.mode === "status" ? "status" : d.missingUnit;
-          if (d.prod.mode === "quantity" && d.prod.unit === "szt." && d.prod.packageAmount > 0 && buyUnit !== "szt.") {
-            const inSzt = convertForProduct(buyAmount, buyUnit, "szt.", d.prod);
-            if (inSzt !== null) {
-              buyAmount = Math.ceil(inSzt);
-              buyUnit = "szt.";
-            }
-          }
-          state.shoppingList.unshift({
-            id: uid("s"),
-            productId: d.prod.id,
-            name: d.prod.name,
-            category: migrateCategoryName(d.prod.category, d.prod.name),
-            listId: getTargetShoppingListId(),
-            amount: buyAmount,
-            unit: buyUnit,
-            source: "recipe",
-            sourceLabel: `Przepis: ${recipe.name}`,
-            checked: false,
-            targetLocation: getPreferredLocation(d.prod)
-          });
-          added++;
-        }
-      });
+      const added = addEvaluatedMissingToShopping(evalRes.details, `Przepis: ${recipe.name}`);
       saveState();
       renderAll();
       showToast(added > 0 ? `Dodano ${added} brakujących składników do zakupów` : "Braki są już na liście zakupów");
@@ -3268,22 +4208,19 @@ window.__SPIZARNIA_BOOTED__ = true;
       const scale = targetPortions / (recipe.portions || 1);
       const snapshotProducts = JSON.parse(JSON.stringify(state.products));
       const snapshotMealPlan = JSON.parse(JSON.stringify(state.mealPlan));
+      const prevLastCooked = recipe.lastCookedAt || null;
+      const prevCookedCount = recipe.cookedCount || 0;
 
-      recipe.ingredients.forEach((ing) => {
-        const prod = getProductById(ing.productId);
-        if (!prod || prod.mode === "status") return;
-        let toDeductInProdUnit = convertForProduct(ing.amount * scale, ing.unit, prod.unit, prod);
-        if (toDeductInProdUnit === null) return;
-
-        for (const locId of DEDUCT_ORDER) {
-          if (toDeductInProdUnit <= 0) break;
-          const avail = Number(prod.stock?.[locId]) || 0;
-          if (avail <= 0) continue;
-          const take = Math.min(avail, toDeductInProdUnit);
-          prod.stock[locId] = Number((avail - take).toFixed(2));
-          toDeductInProdUnit = Number((toDeductInProdUnit - take).toFixed(2));
-        }
+      (recipe.ingredients || []).forEach((ing) => {
+        const prod = resolveIngredientProd(ing);
+        if (!prod || prod.mode === "status" || ing.mode === "status" || ing.unit === "status") return;
+        deductProductStockForCooking(prod, (ing.amount || 1) * scale, ing.unit);
       });
+
+      recipe.lastCookedAt = Date.now();
+      recipe.cookedCount = prevCookedCount + 1;
+      delete preppedIngsByRecipe[recipe.id];
+      delete doneStepsByRecipe[recipe.id];
 
       // Remove first matching entry from meal plan if present
       const planIdx = state.mealPlan.findIndex((m) => m.recipeId === recipe.id);
@@ -3296,11 +4233,13 @@ window.__SPIZARNIA_BOOTED__ = true;
       saveState();
       renderAll();
       const msg = removedFromPlan
-        ? `Ugotowano „${recipe.name}” (${targetPortions} porcji) i zdjęto z planu`
-        : `Ugotowano „${recipe.name}” (${targetPortions} porcji) — odjęto składniki`;
+        ? `Ugotowano „${recipe.name}” (${targetPortions} porcji) — rozliczono otwarte i zdjęto z planu`
+        : `Ugotowano „${recipe.name}” (${targetPortions} porcji) — rozliczono zapasy i 🔓 otwarte`;
       showToast(msg, () => {
         state.products = snapshotProducts;
         state.mealPlan = snapshotMealPlan;
+        recipe.lastCookedAt = prevLastCooked;
+        recipe.cookedCount = prevCookedCount;
         saveState();
         renderAll();
         showToast("Cofnięto odjęcie składników");
@@ -4100,7 +5039,8 @@ ${ctx}`;
         openRecipeModal(null, {
           name: item.customTitle || "",
           notes: item.prepNote ? `Wskazówka: ${item.prepNote}` : "",
-          mealCategory: "Obiady"
+          mealCategory: "Obiady",
+          fromCalendarIdea: true
         });
       }
       return;
@@ -4112,20 +5052,27 @@ ${ctx}`;
       const missing = evaluateMealPlan(weekItems);
       let added = 0;
       missing.forEach((m) => {
-        const existing = state.shoppingList.find((s) => s.productId === m.prod.id && !s.checked);
+        const itemName = m.prod ? m.prod.name : m.name;
+        if (!itemName) return;
+        const existing = state.shoppingList.find((s) => {
+          if (s.checked) return false;
+          if (m.prod && s.productId === m.prod.id) return true;
+          return normSimple(s.name) === normSimple(itemName);
+        });
         if (!existing) {
+          const cat = migrateCategoryName(m.prod?.category || m.category || guessCategoryByName(itemName), itemName);
           state.shoppingList.unshift({
             id: uid("s"),
-            productId: m.prod.id,
-            name: m.prod.name,
-            category: migrateCategoryName(m.prod.category, m.prod.name),
+            productId: m.prod ? m.prod.id : null,
+            name: itemName,
+            category: cat,
             listId: getTargetShoppingListId(),
             amount: m.amount,
             unit: m.unit,
             source: "recipe",
             sourceLabel: "Kalendarz obiadów (tydzień)",
             checked: false,
-            targetLocation: getPreferredLocation(m.prod)
+            targetLocation: m.prod ? getPreferredLocation(m.prod) : getDefaultLocationForCategory(cat)
           });
           added++;
         }
@@ -4249,12 +5196,112 @@ ${ctx}`;
     }
   }
 
+  function renderZeroStockCleanupSettings(expandBox = false) {
+    const summaryEl = document.getElementById("zero-stock-cleanup-summary");
+    const boxEl = document.getElementById("zero-stock-cleanup-box");
+    const btnEl = document.getElementById("btn-open-zero-cleanup");
+    const empties = findZeroProducts();
+
+    if (summaryEl) {
+      summaryEl.textContent =
+        empties.length === 0
+          ? "✅ Brak pustych produktów ze stanem 0 (bez progu alertu) — w Spiżarni jest czysto."
+          : `Znaleziono ${empties.length} pustych pozycji ze stanem 0 i progiem alertu 0.`;
+    }
+    if (btnEl) {
+      btnEl.disabled = empties.length === 0;
+    }
+    if (!boxEl) return;
+    if (empties.length === 0 || !expandBox) {
+      boxEl.classList.add("hidden");
+      boxEl.innerHTML = "";
+      return;
+    }
+
+    boxEl.classList.remove("hidden");
+    boxEl.innerHTML = `
+      <div class="muted" style="font-size:0.8rem;">Odznacz pozycje, które mimo stanu 0 chcesz zostawić w Spiżarni:</div>
+      <div class="zero-cleanup-list">
+        ${empties
+          .map((p) => {
+            const recCnt = state.recipes.filter((r) => (r.ingredients || []).some((i) => i.productId === p.id)).length;
+            const recInfo = recCnt > 0 ? ` · w ${recCnt} przep. (nazwa zostanie w przepisie)` : "";
+            return `
+              <label class="zero-cleanup-item">
+                <input type="checkbox" class="zero-cleanup-cb" value="${escapeHtml(p.id)}" checked />
+                <span><strong>${escapeHtml(p.name)}</strong> <span class="muted">(${escapeHtml(p.category)}${recInfo})</span></span>
+              </label>
+            `;
+          })
+          .join("")}
+      </div>
+      <div style="display:flex; gap:6px; justify-content:flex-end;">
+        <button type="button" class="btn btn-sm btn-secondary" data-zero-act="cancel">Ukryj</button>
+        <button type="button" class="btn btn-sm btn-danger" data-zero-act="confirm">🧹 Usuń zaznaczone ze Spiżarni</button>
+      </div>
+    `;
+  }
+
+  document.getElementById("btn-open-zero-cleanup")?.addEventListener("click", () => {
+    const box = document.getElementById("zero-stock-cleanup-box");
+    const shouldOpen = box ? box.classList.contains("hidden") : true;
+    renderZeroStockCleanupSettings(shouldOpen);
+  });
+
+  document.getElementById("zero-stock-cleanup-box")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-zero-act]");
+    if (!btn) return;
+    if (btn.dataset.zeroAct === "cancel") {
+      renderZeroStockCleanupSettings(false);
+      return;
+    }
+    if (btn.dataset.zeroAct === "confirm") {
+      const idsToDelete = new Set(
+        Array.from(document.querySelectorAll("#zero-stock-cleanup-box .zero-cleanup-cb:checked")).map((cb) => cb.value)
+      );
+      if (idsToDelete.size === 0) {
+        showToast("Zaznacz przynajmniej jeden produkt do usunięcia");
+        return;
+      }
+      const snapshotProducts = JSON.parse(JSON.stringify(state.products));
+      const snapshotRecipes = JSON.parse(JSON.stringify(state.recipes));
+
+      // Preserve ingredient names in all recipes before unlinking removed products
+      state.recipes.forEach((r) => {
+        (r.ingredients || []).forEach((ing) => {
+          if (ing.productId && idsToDelete.has(ing.productId)) {
+            const p = getProductById(ing.productId);
+            if (p) {
+              if (!ing.name) ing.name = p.name;
+              if (!ing.category) ing.category = p.category;
+            }
+            ing.productId = null;
+          }
+        });
+      });
+
+      state.products = state.products.filter((p) => !idsToDelete.has(p.id));
+      saveState();
+      renderZeroStockCleanupSettings(false);
+      renderAll();
+      showToast(`🧹 Usunięto ${idsToDelete.size} pustych kart ze Spiżarni`, () => {
+        state.products = snapshotProducts;
+        state.recipes = snapshotRecipes;
+        saveState();
+        renderZeroStockCleanupSettings(false);
+        renderAll();
+        showToast("Cofnięto czyszczenie pustych kart");
+      });
+    }
+  });
+
   document.getElementById("btn-settings").addEventListener("click", () => {
     renderFamilySettings();
     renderGeminiKeyStatus();
     renderCategoriesSettings();
     renderStaplesSettings();
     renderRecipeRulesSettings();
+    renderZeroStockCleanupSettings(false);
     openModal("modal-settings");
   });
 
@@ -4683,9 +5730,15 @@ ${ctx}`;
     });
   }
 
-  // AI Analyst
-  let lastAiGeneratedRecipe = null;
-  let lastAiPlanMissing = [];
+  // =========================================================================
+  // Conversational AI Assistant (✨ Asystent AI) with Memory, Filters, Voice & Actions
+  // =========================================================================
+  let aiChatHistory = []; // [{ id, role: "user"|"assistant", text, recipe?, targetExistingRecipeId?, plan?, audit?, proposedActions?, loading? }]
+  let rejectedAiRecipeNames = [];
+  let aiFilterMealCat = "any";
+  let aiFilterMaxTime = "";
+  let aiFilterStyle = "";
+  const aiSelectedPriorityIngs = new Set();
 
   function populateAiDietTargetSelect() {
     const sel = document.getElementById("ai-diet-target");
@@ -4734,155 +5787,267 @@ ${ctx}`;
     return hasKey;
   }
 
-  function setAiModalScreen(screen, titleText = "✨ Analityk AI") {
-    const menuEl = document.getElementById("ai-menu-screen");
-    const outEl = document.getElementById("ai-analyst-output");
-    const backBtn = document.getElementById("btn-ai-back");
-    const titleEl = document.getElementById("modal-ai-title");
-    const card = document.querySelector("#modal-ai-analyst .modal-card");
-    const isResult = screen === "result";
-    menuEl?.classList.toggle("hidden", isResult);
-    outEl?.classList.toggle("hidden", !isResult);
-    backBtn?.classList.toggle("hidden", !isResult);
-    if (titleEl) titleEl.textContent = titleText;
-    if (card) card.scrollTop = 0;
+  function renderAiPriorityIngredientsBar() {
+    const row = document.getElementById("ai-priority-ing-row");
+    const box = document.getElementById("ai-filter-ings");
+    if (!row || !box) return;
+
+    const priorityProds = (state.products || [])
+      .filter((p) => {
+        if (!isCategoryIncludedInRecipes(p.category)) return false;
+        if (p.mode === "status") return false;
+        if (getTotalStock(p) <= 0) return false;
+        return Boolean(p.isOpened || getExpiryStatus(p)?.urgent);
+      })
+      .slice(0, 10);
+
+    if (priorityProds.length === 0) {
+      row.classList.add("hidden");
+      box.innerHTML = "";
+      return;
+    }
+
+    row.classList.remove("hidden");
+    box.innerHTML = priorityProds
+      .map((p) => {
+        const icon = p.isOpened ? "🔓" : "⏰";
+        const active = aiSelectedPriorityIngs.has(p.name);
+        return `<button type="button" class="chip ${active ? "active" : ""}" data-ai-prio-ing="${escapeHtml(p.name)}">${icon} ${escapeHtml(p.name)}</button>`;
+      })
+      .join("");
   }
 
-  function setAiButtonsDisabled(disabled) {
-    document.querySelectorAll("#modal-ai-analyst .ai-action-card, #btn-ai-custom-send").forEach((b) => {
-      b.disabled = disabled;
-    });
+  function syncAiToolsVisibility() {
+    const hasMsgs = aiChatHistory.length > 0;
+    document.getElementById("btn-ai-clear-chat")?.classList.toggle("hidden", !hasMsgs);
+    document.getElementById("btn-ai-toggle-tools")?.classList.toggle("hidden", !hasMsgs);
   }
 
-  function renderAiPlanResult(res) {
-    const out = document.getElementById("ai-analyst-output");
-    const days = Array.isArray(res?.days) ? res.days : [];
-    const allMissing = [];
-    const seen = new Set();
-    days.forEach((d) => {
-      (Array.isArray(d.missingIngredients) ? d.missingIngredients : []).forEach((m) => {
-        const key = normSimple(m.name);
-        if (key && !seen.has(key)) {
-          seen.add(key);
-          allMissing.push(m);
-        }
+  function setAiControlsDisabled(disabled) {
+    document
+      .querySelectorAll(
+        "#modal-ai-analyst .ai-action-card, #btn-ai-generate-filtered, #btn-ai-chat-send"
+      )
+      .forEach((b) => {
+        b.disabled = disabled;
       });
-    });
-    lastAiPlanMissing = allMissing;
+  }
 
-    const daysHtml = days
+  function scrollAiChatToBottom() {
+    requestAnimationFrame(() => {
+      const area = document.getElementById("ai-scroll-area");
+      if (area) area.scrollTop = area.scrollHeight;
+    });
+  }
+
+  function renderAiEmbeddedRecipeCard(msgId, rec, targetExistingRecipeId = null) {
+    const tempStored = buildStoredRecipeFromAiObject(rec);
+    const evalRes = evaluateRecipe(tempStored);
+    const carbsInfo = calculateRecipeCarbs(tempStored);
+    const mac = normalizeMacrosObj(rec?.macrosPerPortion);
+    const wVal = carbsInfo.hasAny ? carbsInfo.perPortion : mac?.netCarbs ?? null;
+
+    const tagsHtml = (Array.isArray(rec?.tags) ? rec.tags : [])
+      .map((t) => (TAG_META[t] ? `<span class="tag-pill ${TAG_META[t].cls}">${TAG_META[t].label}</span>` : ""))
+      .join("");
+
+    const macroChips = [];
+    if (mac?.kcal !== null && mac?.kcal !== undefined) macroChips.push(`<span class="macro-chip">🔥 ${Math.round(mac.kcal)} kcal</span>`);
+    if (mac?.protein !== null && mac?.protein !== undefined) macroChips.push(`<span class="macro-chip">🥩 B: ${formatNum(mac.protein)} g</span>`);
+    if (mac?.fat !== null && mac?.fat !== undefined) macroChips.push(`<span class="macro-chip">🧈 T: ${formatNum(mac.fat)} g</span>`);
+    if (wVal !== null) macroChips.push(`<span class="macro-chip carbs-highlight">🥑 W netto: ${formatNum(wVal)} g</span>`);
+
+    const ingRowsHtml = evalRes.details
       .map((d) => {
-        const expTag =
-          Array.isArray(d.usesExpiring) && d.usesExpiring.length > 0
-            ? `<div class="muted" style="font-size:0.78rem">⏰ Zużywa krótki termin: ${escapeHtml(d.usesExpiring.join(", "))}</div>`
-            : "";
-        const kidsHtml = d.kidsSide
-          ? `<div style="font-size:0.83rem; color: var(--warn)">👶 Dla dzieci: ${escapeHtml(d.kidsSide)}</div>`
-          : "";
-        const missStr =
-          Array.isArray(d.missingIngredients) && d.missingIngredients.length > 0
-            ? `<div class="muted" style="font-size:0.78rem">🛒 Dokupić: ${d.missingIngredients
-                .map((m) => `${escapeHtml(m.name)}${m.amount ? ` (${formatNum(m.amount)} ${escapeHtml(m.unit || "szt.")})` : ""}`)
-                .join(", ")}</div>`
-            : `<div style="font-size:0.78rem; color: var(--ok)">✅ Wszystko masz w domu</div>`;
+        const isStatus = d.ing.mode === "status" || d.ing.unit === "status" || d.prod?.mode === "status";
+        const cls = d.status === "out" ? "is-missing" : d.status === "warn" ? "is-warn" : "";
+        const icon = d.status === "ok" ? "✅" : d.status === "warn" ? "⚠️" : "🛒";
+        const qtyStr = isStatus ? "(przyprawa)" : `<strong>${formatNum(d.scaledAmount)} ${escapeHtml(d.ing.unit)}</strong>`;
         return `
-          <div class="ai-day-card">
-            <div class="ai-report-row-top">
-              <strong>${escapeHtml(d.day || "Dzień")}: ${escapeHtml(d.mealName || "")}</strong>
-              ${d.isKeto ? `<span class="tag-pill tag-keto">🥑 Keto</span>` : ""}
-            </div>
-            ${expTag}
-            ${kidsHtml}
-            ${missStr}
+          <div class="ai-ing-status-row ${cls}">
+            <span>${icon} ${escapeHtml(d.displayName)} — ${qtyStr}</span>
+            <span class="muted" style="font-size:0.77rem;">${escapeHtml(d.haveText)}</span>
           </div>
         `;
       })
       .join("");
 
-    out.innerHTML = `
-      <div class="ai-section-title">📅 Plan obiadów (zero marnowania)</div>
-      ${res?.summary ? `<div class="muted" style="font-size:0.86rem">${escapeHtml(res.summary)}</div>` : ""}
-      ${daysHtml || `<div class="muted">Brak propozycji.</div>`}
-      ${
-        allMissing.length > 0
-          ? `<button type="button" class="btn btn-primary" data-ai-action="add-plan-missing">🛒 Dodaj brakujące składniki na zakupy (${allMissing.length})</button>`
-          : ""
-      }
-      <button type="button" class="btn btn-secondary" data-ai-action="back-to-menu" style="margin-top:4px;">← Wróć do menu Analityka AI</button>
-    `;
-  }
-
-  function renderAiRecipeResult(rec) {
-    const out = document.getElementById("ai-analyst-output");
-    lastAiGeneratedRecipe = rec;
-    const ings = Array.isArray(rec?.ingredients) ? rec.ingredients : [];
-    const tagsHtml = (Array.isArray(rec?.tags) ? rec.tags : [])
-      .map((t) => (TAG_META[t] ? `<span class="tag-pill ${TAG_META[t].cls}">${TAG_META[t].label}</span>` : ""))
+    const stepsHtml = splitRecipeSteps(rec?.notes || "")
+      .map((s, idx) => `<div><strong>${idx + 1}.</strong> ${escapeHtml(s)}</div>`)
       .join("");
 
-    out.innerHTML = `
-      <div class="ai-section-title">🍳 Propozycja przepisu z Twoich zapasów</div>
+    const existingTarget = targetExistingRecipeId
+      ? state.recipes.find((r) => r.id === targetExistingRecipeId)
+      : null;
+
+    const saveButtonsHtml = existingTarget
+      ? `
+        <button type="button" class="btn btn-sm btn-primary" data-ai-act="save-rec-variant" data-msg-id="${msgId}">📑 Zapisz jako wariant</button>
+        <button type="button" class="btn btn-sm btn-secondary" data-ai-act="save-rec-overwrite" data-msg-id="${msgId}">✏️ Nadpisz „${escapeHtml(
+          existingTarget.name
+        )}”</button>
+      `
+      : `
+        <button type="button" class="btn btn-sm btn-primary" data-ai-act="save-rec-new" data-msg-id="${msgId}">💾 Zapisz przepis</button>
+        <button type="button" class="btn btn-sm btn-secondary" data-ai-act="save-and-plan-rec" data-msg-id="${msgId}">📅 Zapisz i zaplanuj</button>
+      `;
+
+    return `
       <div class="ai-recipe-preview">
         <div>
-          <strong>${escapeHtml(rec?.name || "Nowy przepis")}</strong>
-          <div class="muted" style="font-size:0.8rem; margin-top:2px">
-            🍽️ ${rec?.portions || 2} ${formatPortionWord(rec?.portions || 2)}${rec?.prepTime ? ` · ⏱️ ${rec.prepTime} min` : ""}
+          <div class="ai-report-row-top">
+            <strong style="font-size:1rem;">${escapeHtml(rec?.name || "Propozycja przepisu")}</strong>
+            <span class="alert-pill ${evalRes.missingCount === 0 ? "ok" : "warn"}">
+              ${evalRes.missingCount === 0 ? "✅ Masz wszystko" : `🛒 Brakuje: ${evalRes.missingCount}`}
+            </span>
           </div>
-          ${tagsHtml ? `<div class="tag-row" style="margin-top:6px">${tagsHtml}</div>` : ""}
+          <div class="muted" style="font-size:0.8rem; margin-top:2px;">
+            🍽️ ${tempStored.portions} ${formatPortionWord(tempStored.portions)}${
+              tempStored.prepTime ? ` · ⏱️ ${tempStored.prepTime} min` : ""
+            } · 📂 ${escapeHtml(tempStored.mealCategory)}
+          </div>
+          ${rec?.whyItFits ? `<div style="font-size:0.81rem; color:var(--primary); margin-top:3px;">💡 ${escapeHtml(rec.whyItFits)}</div>` : ""}
+          ${tagsHtml ? `<div class="tag-row" style="margin-top:6px;">${tagsHtml}</div>` : ""}
         </div>
+
+        ${
+          macroChips.length > 0
+            ? `<div class="macro-pills-row"><span class="muted" style="font-size:0.76rem;">1 porcja:</span>${macroChips.join("")}</div>`
+            : ""
+        }
+
         ${
           rec?.kidsSideNote
             ? `<div class="kids-side-saved">👶 <strong>Dla dzieci:</strong> ${escapeHtml(rec.kidsSideNote)}</div>`
             : ""
         }
-        <ul class="ai-recipe-ings">
-          ${ings
-            .map((i) =>
-              i.mode === "status"
-                ? `<li>${escapeHtml(i.name)} (przyprawa)</li>`
-                : `<li>${escapeHtml(i.name)} — <strong>${formatNum(i.amount)} ${escapeHtml(i.unit || "g")}</strong></li>`
-            )
-            .join("")}
-        </ul>
-        ${rec?.notes ? `<div class="recipe-notes" style="margin:0">${escapeHtml(rec.notes)}</div>` : ""}
-        <div class="ai-modify-box">
-          <div class="ai-modify-header">
-            <strong>✨ Zmodyfikuj tę propozycję</strong>
-            <span class="muted" style="font-size:0.78rem">Kliknij szybkie pytanie albo napisz, co zmienić przed zapisaniem</span>
-          </div>
-          <div class="filter-chips rec-modify-chips">
-            <button type="button" class="chip" data-ai-action="modify-ai-recipe" data-mod="Przerób na ścisłą wersję Keto (poniżej 10g węglowodanów netto na porcję)">🥑 Przerób na Keto</button>
-            <button type="button" class="chip" data-ai-action="modify-ai-recipe" data-mod="Użyj wyłącznie produktów które mam w domu (zamień brakujące)">🔄 Tylko z moich zapasów</button>
-            <button type="button" class="chip" data-ai-action="modify-ai-recipe" data-mod="Uprość i skróć czas przygotowania do 20 minut">⚡ Szybciej / prościej</button>
-            <button type="button" class="chip" data-ai-action="modify-ai-recipe" data-mod="Zwiększ ilość białka i zmniejsz węglowodany">⚖️ Więcej białka</button>
-          </div>
-          <div class="inline-add-form" style="padding:5px; margin-bottom:0; margin-top:6px;">
-            <input type="text" id="ai-rec-mod-input" placeholder="Np. bez cebuli, dla 4 osób, zamień kurczaka na indyka..." />
-            <button type="button" class="btn btn-sm btn-secondary" data-ai-action="modify-ai-recipe-custom">✨ Zmień</button>
-          </div>
+
+        <div class="ai-ing-list-live">${ingRowsHtml}</div>
+
+        ${
+          stepsHtml
+            ? `<div class="recipe-notes" style="margin:0; display:flex; flex-direction:column; gap:4px; font-size:0.86rem;">${stepsHtml}</div>`
+            : ""
+        }
+
+        <div class="filter-chips rec-modify-chips">
+          <button type="button" class="chip" data-ai-act="quick-followup" data-prompt="Przerób ten przepis na ścisłą wersję Keto (poniżej 10g węglowodanów netto na porcję)">🥑 Na Keto</button>
+          <button type="button" class="chip" data-ai-act="quick-followup" data-prompt="Zamień brakujące składniki na to, co aktualnie mam w spiżarni">🔄 Tylko z moich zapasów</button>
+          <button type="button" class="chip" data-ai-act="quick-followup" data-prompt="Uprość i skróć czas przygotowania tego przepisu do 15-20 minut">⚡ Szybciej</button>
+          <button type="button" class="chip" data-ai-act="quick-followup" data-prompt="Zwiększ ilość białka i obniż kalorie w tym przepisie">⚖️ Więcej białka</button>
         </div>
+
         <div class="ai-recipe-footer-actions">
-          <button type="button" class="btn btn-primary" data-ai-action="save-ai-recipe">💾 Zapisz do Przepisów</button>
-          <button type="button" class="btn btn-secondary" data-ai-action="reject-ai-recipe">🔄 Odrzuć / Wymyśl inny</button>
+          ${saveButtonsHtml}
+          ${
+            evalRes.missingCount > 0
+              ? `<button type="button" class="btn btn-sm btn-secondary" data-ai-act="add-rec-missing" data-msg-id="${msgId}">🛒 Braki na zakupy (${evalRes.missingCount})</button>`
+              : ""
+          }
+          <button type="button" class="btn btn-sm btn-ghost" data-ai-act="reject-rec" data-msg-id="${msgId}">🔄 Inny pomysł</button>
         </div>
       </div>
     `;
   }
 
-  function renderAiAuditResult(res) {
-    const out = document.getElementById("ai-analyst-output");
-    const urgent = Array.isArray(res?.urgentExpiring) ? res.urgentExpiring : [];
-    const dupes = Array.isArray(res?.shoppingDuplicates) ? res.shoppingDuplicates : [];
-    const restock = Array.isArray(res?.restockSuggestions) ? res.restockSuggestions : [];
+  function renderAiEmbeddedPlanCard(msgId, plan) {
+    const days = Array.isArray(plan?.days) ? plan.days : [];
+    const seenMissing = new Set();
+    const allMissing = [];
+    days.forEach((d) => {
+      (Array.isArray(d.missingIngredients) ? d.missingIngredients : []).forEach((m) => {
+        const key = normSimple(m.name);
+        if (key && !seenMissing.has(key)) {
+          seenMissing.add(key);
+          allMissing.push(m);
+        }
+      });
+    });
+
+    const daysHtml = days
+      .map((d, dIdx) => {
+        const expTag =
+          Array.isArray(d.usesExpiring) && d.usesExpiring.length > 0
+            ? `<div class="muted" style="font-size:0.77rem;">⏰ Zużywa: ${escapeHtml(d.usesExpiring.join(", "))}</div>`
+            : "";
+        const macrosTag = d.macrosSummary
+          ? `<div class="muted" style="font-size:0.76rem;">🔥 ${escapeHtml(d.macrosSummary)}</div>`
+          : "";
+        const kidsHtml = d.kidsSide
+          ? `<div style="font-size:0.81rem; color: var(--warn);">👶 Dla dzieci: ${escapeHtml(d.kidsSide)}</div>`
+          : "";
+        const prepHtml = d.prepNote
+          ? `<div style="font-size:0.78rem; color: var(--primary);">🔔 ${escapeHtml(d.prepNote)}</div>`
+          : "";
+        const missStr =
+          Array.isArray(d.missingIngredients) && d.missingIngredients.length > 0
+            ? `<div class="muted" style="font-size:0.77rem;">🛒 Dokupić: ${d.missingIngredients
+                .map((m) => `${escapeHtml(m.name)}${m.amount ? ` (${formatNum(m.amount)} ${escapeHtml(m.unit || "szt.")})` : ""}`)
+                .join(", ")}</div>`
+            : `<div style="font-size:0.77rem; color: var(--ok);">✅ Wszystko masz w domu</div>`;
+
+        return `
+          <div class="ai-day-card">
+            <div class="ai-report-row-top">
+              <strong>${escapeHtml(d.day || getPolishDayName(d.dateStr))}: ${escapeHtml(d.mealName || "")}</strong>
+              ${d.isKeto ? `<span class="tag-pill tag-keto">🥑 Keto</span>` : ""}
+            </div>
+            ${macrosTag}
+            ${expTag}
+            ${kidsHtml}
+            ${prepHtml}
+            ${missStr}
+            <div class="ai-plan-card-actions">
+              <button type="button" class="btn btn-sm btn-secondary" data-ai-act="expand-plan-day" data-meal="${escapeHtml(
+                d.mealName || ""
+              )}">📖 Rozwiń w pełny przepis</button>
+              <button type="button" class="btn btn-sm btn-ghost" data-ai-act="save-plan-day" data-msg-id="${msgId}" data-day-idx="${dIdx}">📅 Dodaj ten dzień</button>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    return `
+      <div class="ai-output-box" style="padding:10px;">
+        <div class="ai-section-title">📅 Plan obiadów (zero marnowania)</div>
+        ${daysHtml || `<div class="muted">Brak dni w planie.</div>`}
+        <div class="ai-recipe-footer-actions" style="margin-top:6px;">
+          ${
+            days.length > 0
+              ? `<button type="button" class="btn btn-sm btn-primary" data-ai-act="save-full-plan" data-msg-id="${msgId}">📅 Wstaw cały plan do Kalendarza (${days.length} dni)</button>`
+              : ""
+          }
+          ${
+            allMissing.length > 0
+              ? `<button type="button" class="btn btn-sm btn-secondary" data-ai-act="add-plan-missing" data-msg-id="${msgId}">🛒 Dodaj braki na zakupy (${allMissing.length})</button>`
+              : ""
+          }
+        </div>
+      </div>
+    `;
+  }
+
+  function renderAiEmbeddedAuditCard(audit) {
+    const urgent = Array.isArray(audit?.urgentExpiring) ? audit.urgentExpiring : [];
+    const dupes = Array.isArray(audit?.shoppingDuplicates) ? audit.shoppingDuplicates : [];
+    const restock = Array.isArray(audit?.restockSuggestions) ? audit.restockSuggestions : [];
+    const zeroItems = findZeroProducts();
 
     const urgentHtml = urgent.length
       ? `<div class="ai-section-title">⏰ Zużyj w pierwszej kolejności</div>
          ${urgent
            .map(
-             (u) =>
-               `<div class="ai-report-row warn"><strong>${escapeHtml(u.item)}</strong><span class="muted">${escapeHtml(
-                 u.advice
-               )}</span></div>`
+             (u) => `
+             <div class="ai-report-row warn">
+               <div class="ai-report-row-top">
+                 <strong>${escapeHtml(u.item)}</strong>
+                 <button type="button" class="btn btn-sm btn-secondary" data-ai-act="quick-followup" data-prompt="${escapeHtml(
+                   `Wymyśl szybki przepis wykorzystujący: ${u.item}`
+                 )}">🍳 Przepis z tym</button>
+               </div>
+               <span class="muted">${escapeHtml(u.advice)}</span>
+             </div>`
            )
            .join("")}`
       : "";
@@ -4907,7 +6072,7 @@ ${ctx}`;
              <div class="ai-report-row">
                <div class="ai-report-row-top">
                  <strong>${escapeHtml(r.name)}</strong>
-                 <button type="button" class="btn btn-sm btn-secondary" data-ai-action="add-single-shop" data-name="${escapeHtml(
+                 <button type="button" class="btn btn-sm btn-secondary" data-ai-act="add-single-shop" data-name="${escapeHtml(
                    r.name
                  )}" data-cat="${escapeHtml(r.category || "")}">+ Zakupy</button>
                </div>
@@ -4917,20 +6082,87 @@ ${ctx}`;
            .join("")}`
       : "";
 
-    out.innerHTML = `
-      <div class="ai-section-title">📊 Raport spiżarni i zakupów</div>
-      ${res?.summary ? `<div style="font-size:0.88rem">${escapeHtml(res.summary)}</div>` : ""}
-      ${urgentHtml}
-      ${dupesHtml}
-      ${restockHtml}
-      ${!urgent.length && !dupes.length && !restock.length ? `<div class="muted">Wszystko wygląda świetnie — brak pilnych uwag! ✅</div>` : ""}
-      <button type="button" class="btn btn-secondary" data-ai-action="back-to-menu" style="margin-top:6px;">← Wróć do menu Analityka AI</button>
+    const zeroCleanupBanner =
+      zeroItems.length > 0
+        ? `
+          <div class="ai-action-confirm-card">
+            <span>🧹 W Spiżarni masz <strong>${zeroItems.length}</strong> pustych kart ze stanem 0 (np. po starych przepisach).</span>
+            <button type="button" class="btn btn-sm btn-secondary" data-ai-act="open-zero-cleanup">Przejrzyj i wyczyść</button>
+          </div>
+        `
+        : "";
+
+    return `
+      <div class="ai-output-box" style="padding:10px;">
+        <div class="ai-section-title">📊 Raport spiżarni i zakupów</div>
+        ${urgentHtml}
+        ${dupesHtml}
+        ${restockHtml}
+        ${zeroCleanupBanner}
+        ${!urgent.length && !dupes.length && !restock.length && !zeroItems.length ? `<div class="muted">Wszystko wygląda świetnie — brak pilnych uwag! ✅</div>` : ""}
+      </div>
     `;
   }
 
-  let rejectedAiRecipeNames = [];
+  function renderAiProposedActions(msgId, actions) {
+    if (!Array.isArray(actions) || actions.length === 0) return "";
+    return actions
+      .map((act, idx) => {
+        const done = Boolean(act._executed);
+        return `
+          <div class="ai-action-confirm-card">
+            <span>⚡ ${escapeHtml(act.label || "Proponowana akcja w aplikacji")}</span>
+            <button
+              type="button"
+              class="btn btn-sm ${done ? "btn-secondary" : "btn-primary"}"
+              data-ai-act="confirm-proposed"
+              data-msg-id="${msgId}"
+              data-act-idx="${idx}"
+              ${done ? "disabled" : ""}
+            >${done ? "✓ Wykonano" : "✅ Zatwierdź"}</button>
+          </div>
+        `;
+      })
+      .join("");
+  }
 
-  async function runAiAnalyst(mode, customQuestion = "") {
+  function renderAiChatStream() {
+    const stream = document.getElementById("ai-chat-stream");
+    if (!stream) return;
+    syncAiToolsVisibility();
+
+    if (aiChatHistory.length === 0) {
+      stream.innerHTML = "";
+      return;
+    }
+
+    stream.innerHTML = aiChatHistory
+      .map((msg) => {
+        if (msg.role === "user") {
+          return `<div class="ai-msg-user">${escapeHtml(msg.text)}</div>`;
+        }
+        if (msg.loading) {
+          return `<div class="ai-msg-bot"><div class="ai-loading">⏳ ${escapeHtml(msg.text || "Asystent AI analizuje Twoją spiżarnię...")}</div></div>`;
+        }
+        const textHtml = msg.text ? `<div class="ai-answer-text">${escapeHtml(msg.text)}</div>` : "";
+        const recHtml = msg.recipe ? renderAiEmbeddedRecipeCard(msg.id, msg.recipe, msg.targetExistingRecipeId) : "";
+        const planHtml = msg.plan ? renderAiEmbeddedPlanCard(msg.id, msg.plan) : "";
+        const auditHtml = msg.audit ? renderAiEmbeddedAuditCard(msg.audit) : "";
+        const actionsHtml = renderAiProposedActions(msg.id, msg.proposedActions);
+        return `
+          <div class="ai-msg-bot" data-msg-id="${msg.id}">
+            ${textHtml}
+            ${recHtml}
+            ${planHtml}
+            ${auditHtml}
+            ${actionsHtml}
+          </div>
+        `;
+      })
+      .join("");
+  }
+
+  async function sendAiUserTurn(displayUserText, runnerFn) {
     const apiKey = (localStorage.getItem(GEMINI_KEY_STORAGE) || "").trim();
     if (!apiKey) {
       updateAiModalKeyBanner();
@@ -4938,126 +6170,199 @@ ${ctx}`;
       return;
     }
 
-    const screenTitles = {
-      plan: "📅 Plan obiadów AI",
-      recipe: "🍳 Przepis z zapasów",
-      audit: "📊 Raport spiżarni",
-      custom: "💬 Odpowiedź AI"
-    };
-    setAiModalScreen("result", screenTitles[mode] || "✨ Analityk AI");
+    const historySnapshot = aiChatHistory.filter((m) => !m.loading);
+    const userMsg = { id: uid("aim"), role: "user", text: displayUserText };
+    const botMsg = { id: uid("aim"), role: "assistant", text: "Asystent AI analizuje dane domu...", loading: true };
+    aiChatHistory.push(userMsg, botMsg);
 
-    const out = document.getElementById("ai-analyst-output");
-    out.innerHTML = `<div class="ai-loading">⏳ Analityk AI sprawdza Twoją spiżarnię, daty ważności i rodzinę...</div>`;
-    setAiButtonsDisabled(true);
+    // Auto-collapse tools panel so chat conversation is front and center
+    document.getElementById("ai-tools-panel")?.classList.add("hidden");
+    renderAiChatStream();
+    scrollAiChatToBottom();
+    setAiControlsDisabled(true);
 
-    const ctx = buildAiContextSummary();
     try {
-      if (mode === "plan") {
-        const prompt = `Jesteś domowym analitykiem kuchni „Spiżarnia Domowa”. Na podstawie poniższych danych ułóż praktyczny plan obiadów na 4 dni („Dziś”, „Jutro”, „Pojutrze”, „Za 3 dni”), priorytetowo zużywając produkty z krótkim terminem ważności i to, co już jest w domu. Jeśli wśród dorosłych jest dieta KETO a w rodzinie są dzieci (BEZ keto), zaproponuj danie bazowe keto + konkretny dodatek węglowodanowy dla dzieci w polu "kidsSide".
-Zwróć WYŁĄCZNIE poprawny JSON po polsku:
-{
-  "summary": "Krótkie 1-2 zdaniowe podsumowanie planu",
-  "days": [
-    {
-      "day": "Dziś",
-      "mealName": "Nazwa obiadu",
-      "isKeto": true,
-      "kidsSide": "np. ugotować makaron lub ziemniaki",
-      "usesExpiring": ["Masło"],
-      "missingIngredients": [{ "name": "Brokuł", "amount": 1, "unit": "szt.", "category": "Warzywa" }]
-    }
-  ]
-}
-Dozwolone kategorie: "Warzywa", "Owoce", "Pieczywo", "Wędliny", "Nabiał", "Mięso i ryby", "Mrożonki", "Sypkie", "Przetwory", "Przyprawy", "Napoje", "Słodycze", "Inne".
-Dozwolone jednostki: "g", "kg", "ml", "l", "szt.".
-
-DANE DOMU:
-${ctx}`;
-        const res = await callGeminiTextOrJson(apiKey, prompt, true, 0.4);
-        renderAiPlanResult(res);
-      } else if (mode === "recipe") {
-        const avoidStr = rejectedAiRecipeNames.length
-          ? `\n- NIE proponuj ponownie tych odrzuconych dań: ${rejectedAiRecipeNames.slice(-5).join(", ")}. Wymyśl coś zupełnie innego!`
-          : "";
-        const prompt = `Jesteś domowym szefem kuchni. Wymyśl 1 konkretny, smaczny przepis, który najlepiej wykorzystuje obecne zapasy (zwłaszcza produkty z krótkim terminem ważności). Jeśli dorośli są na KETO a w rodzinie są dzieci bez keto, zrób bazę keto ("tags" z "keto") i wpisz konkretny dodatek dla dzieci w "kidsSideNote".
-Zwróć WYŁĄCZNIE poprawny JSON po polsku:
-{
-  "name": "Nazwa przepisu",
-  "portions": 3,
-  "prepTime": 25,
-  "tags": ["szybkie", "keto"],
-  "kidsSideNote": "Dla dzieci ugotować ryż lub makaron",
-  "notes": "Krótki opis przygotowania (3-4 zdania)",
-  "ingredients": [
-    { "name": "Pierś z kurczaka", "mode": "quantity", "amount": 500, "unit": "g", "category": "Mięso i ryby", "carbsPerBase": 0, "carbsBasis": "100g" },
-    { "name": "Sól", "mode": "status", "amount": 1, "unit": "status", "category": "Przyprawy" }
-  ]
-}
-Zasady:
-- Tagi tylko z: ["szybkie", "czasochlonne", "keto", "slodkie"].
-- Jednostki dla mode="quantity" WYŁĄCZNIE: "g", "kg", "ml", "l", "szt." (bez szklanek i łyżek!).
-- Kategorie tylko z: "Warzywa", "Owoce", "Pieczywo", "Wędliny", "Nabiał", "Mięso i ryby", "Mrożonki", "Sypkie", "Przetwory", "Przyprawy", "Napoje", "Słodycze", "Inne".
-- Używaj dokładnych nazw produktów z listy ZAPASY W DOMU, jeśli pasują.${avoidStr}
-
-DANE DOMU:
-${ctx}`;
-        const res = await callGeminiTextOrJson(apiKey, prompt, true, 0.55);
-        renderAiRecipeResult(res);
-      } else if (mode === "audit") {
-        const prompt = `Jesteś analitykiem domowej spiżarni i zakupów. Przeanalizuj poniższe dane i przygotuj krótki, konkretny raport:
-1. Co ma krótki termin i jak to szybko zużyć ("urgentExpiring").
-2. Czy na liście zakupów są produkty, które już są w domu w dużym zapasie ("shoppingDuplicates").
-3. Co ważnego kończy się w domu i warto dopisać na zakupy ("restockSuggestions").
-Zwróć WYŁĄCZNIE poprawny JSON po polsku:
-{
-  "summary": "Krótkie podsumowanie stanu spiżarni (1-2 zdania)",
-  "urgentExpiring": [{ "item": "Nazwa", "advice": "Jak szybko zużyć" }],
-  "shoppingDuplicates": [{ "item": "Nazwa z zakupów", "reason": "Masz już X w Spiżarni" }],
-  "restockSuggestions": [{ "name": "Nazwa", "reason": "Kończy się", "category": "Nabiał" }]
-}
-Dozwolone kategorie: "Warzywa", "Owoce", "Pieczywo", "Wędliny", "Nabiał", "Mięso i ryby", "Mrożonki", "Sypkie", "Przetwory", "Przyprawy", "Napoje", "Słodycze", "Inne".
-
-DANE DOMU:
-${ctx}`;
-        const res = await callGeminiTextOrJson(apiKey, prompt, true, 0.25);
-        renderAiAuditResult(res);
-      } else if (mode === "custom") {
-        const prompt = `Jesteś pomocnym, konkretnym asystentem kuchennym aplikacji „Spiżarnia Domowa”. Odpowiedz krótko i praktycznie po polsku (bez zbędnego lania wody, z konkretnymi miarami w g/ml/szt. zamiast szklanek, uwzględniając dietę Keto dla dorosłych i brak keto dla dzieci jeśli są w rodzinie).
-
-DANE DOMU:
-${ctx}
-
-PYTANIE UŻYTKOWNICZKI:
-${customQuestion}`;
-        const answer = await callGeminiTextOrJson(apiKey, prompt, false, 0.45);
-        out.innerHTML = `
-          <div class="ai-section-title">💬 Odpowiedź Analityka AI</div>
-          <div class="ai-answer-text">${escapeHtml(answer)}</div>
-          <button type="button" class="btn btn-secondary" data-ai-action="back-to-menu" style="margin-top:6px;">← Zadaj inne pytanie</button>
-        `;
-      }
+      const payload = await runnerFn(apiKey, historySnapshot);
+      botMsg.loading = false;
+      botMsg.text = payload.reply || "";
+      botMsg.recipe = payload.recipe || null;
+      botMsg.targetExistingRecipeId = payload.targetExistingRecipeId || null;
+      botMsg.plan = payload.plan || null;
+      botMsg.audit = payload.audit || null;
+      botMsg.proposedActions = Array.isArray(payload.proposedActions) ? payload.proposedActions : [];
     } catch (err) {
-      out.innerHTML = `
-        <div class="ai-report-row warn"><strong>⚠️ Błąd AI</strong><span>${escapeHtml(
-          err.message || "Nie udało się uzyskać odpowiedzi"
-        )}</span></div>
-        <button type="button" class="btn btn-secondary" data-ai-action="back-to-menu" style="margin-top:6px;">← Wróć do menu AI</button>
-      `;
+      botMsg.loading = false;
+      botMsg.text = `⚠️ ${err.message || "Nie udało się uzyskać odpowiedzi od Gemini AI."}`;
     } finally {
-      setAiButtonsDisabled(false);
+      setAiControlsDisabled(false);
+      renderAiChatStream();
+      scrollAiChatToBottom();
+    }
+  }
+
+  async function triggerAiFilteredRecipeGeneration() {
+    const craving = (document.getElementById("ai-builder-craving")?.value || "").trim();
+    const prioList = [...aiSelectedPriorityIngs];
+    const summaryParts = ["🍳 Wymyśl przepis z zapasów"];
+    if (aiFilterMealCat !== "any") summaryParts.push(aiFilterMealCat);
+    if (aiFilterMaxTime) summaryParts.push(`do ${aiFilterMaxTime} min`);
+    if (aiFilterStyle === "only_have") summaryParts.push("tylko z tego co mam");
+    else if (aiFilterStyle) summaryParts.push(aiFilterStyle);
+    if (prioList.length) summaryParts.push(`zużyj: ${prioList.join(", ")}`);
+    if (craving) summaryParts.push(`„${craving}”`);
+
+    await sendAiUserTurn(summaryParts.join(" · "), async (apiKey) => {
+      const rec = await callGeminiGenerateFilteredRecipe(apiKey, {
+        audienceInstruction: getAiAudienceInstruction(),
+        mealCategory: aiFilterMealCat,
+        maxTime: aiFilterMaxTime,
+        styleHint: aiFilterStyle,
+        mustUseIngredients: prioList,
+        customCraving: craving,
+        rejectedNames: rejectedAiRecipeNames
+      });
+      return {
+        reply: rec?.whyItFits ? "" : "Oto propozycja dopasowana do Twoich zapasów i filtrów:",
+        recipe: rec
+      };
+    });
+  }
+
+  function executeProposedAiAction(act) {
+    if (!act || act._executed) return;
+
+    if (act.type === "add_shopping") {
+      const requestedListName = normSimple(act.listName || "");
+      const foundList = requestedListName
+        ? state.shoppingLists.find((l) => normSimple(l.name).includes(requestedListName))
+        : null;
+      const targetListId = foundList ? foundList.id : getTargetShoppingListId();
+      let added = 0;
+      (Array.isArray(act.items) ? act.items : []).forEach((it) => {
+        const name = String(it?.name || "").trim();
+        if (!name) return;
+        const already = state.shoppingList.some(
+          (s) => !s.checked && s.listId === targetListId && normSimple(s.name) === normSimple(name)
+        );
+        if (already) return;
+        const matched = findMatchingProduct(name);
+        const cat = migrateCategoryName(it.category || matched?.category || guessCategoryByName(name), name);
+        state.shoppingList.unshift({
+          id: uid("s"),
+          productId: matched ? matched.id : null,
+          name: matched ? matched.name : name,
+          category: cat,
+          listId: targetListId,
+          amount: it.amount ? Number(it.amount) : null,
+          unit: it.amount ? it.unit || matched?.unit || "szt." : null,
+          source: "manual",
+          sourceLabel: "✨ Asystent AI",
+          checked: false,
+          targetLocation: matched ? getPreferredLocation(matched) : getDefaultLocationForCategory(cat)
+        });
+        added++;
+      });
+      act._executed = true;
+      saveState();
+      renderAll();
+      showToast(added > 0 ? `🛒 Dopisano ${added} poz. na zakupy` : "Te pozycje są już na liście zakupów");
+    } else if (act.type === "update_pantry") {
+      const prod = findMatchingProduct(act.productName || "");
+      if (!prod) {
+        showToast(`Nie znaleziono w Spiżarni produktu „${act.productName || ""}”`);
+        return;
+      }
+      const snapshot = JSON.parse(JSON.stringify(state.products));
+      if (prod.mode === "status" && act.setStatus && ["ok", "low", "out"].includes(act.setStatus)) {
+        prod.status = act.setStatus;
+        prod.explicitOut = act.setStatus === "out";
+      } else if (prod.mode === "quantity") {
+        const loc =
+          act.location && LOCATIONS.some((l) => l.id === act.location) ? act.location : getPreferredLocation(prod);
+        if (act.setStock !== null && act.setStock !== undefined && !Number.isNaN(Number(act.setStock))) {
+          prod.stock[loc] = Math.max(0, Number(Number(act.setStock).toFixed(2)));
+        } else if (act.stockDelta !== null && act.stockDelta !== undefined && !Number.isNaN(Number(act.stockDelta))) {
+          const delta = Number(act.stockDelta);
+          if (delta < 0) {
+            deductProductStockForCooking(prod, Math.abs(delta), act.unit || prod.unit);
+          } else {
+            const addInProd = convertForProduct(delta, act.unit || prod.unit, prod.unit, prod) ?? delta;
+            prod.stock[loc] = Number(((Number(prod.stock?.[loc]) || 0) + addInProd).toFixed(2));
+          }
+        }
+        if (act.setOpened === true) {
+          prod.isOpened = true;
+          prod.openedDate = new Date().toISOString().slice(0, 10);
+          if (act.openedRemaining > 0) {
+            prod.openedRemaining = Number(act.openedRemaining);
+            prod.openedUnit = act.openedUnit || prod.packageUnit || prod.unit;
+          } else if (act.openedFraction > 0) {
+            prod.openedFraction = Number(act.openedFraction);
+            if (prod.unit === "szt." && prod.packageAmount > 0 && prod.packageUnit) {
+              prod.openedRemaining = Math.round(prod.packageAmount * prod.openedFraction);
+              prod.openedUnit = prod.packageUnit;
+            }
+          }
+        } else if (act.setOpened === false) {
+          prod.isOpened = false;
+          delete prod.openedRemaining;
+          delete prod.openedFraction;
+          delete prod.openedUnit;
+          delete prod.openedDate;
+        }
+      }
+      act._executed = true;
+      saveState();
+      renderAll();
+      showToast(`✅ Zaktualizowano w Spiżarni: ${prod.name}`, () => {
+        state.products = snapshot;
+        saveState();
+        renderAll();
+        showToast("Cofnięto zmianę w Spiżarni");
+      });
+    } else if (act.type === "add_calendar") {
+      const dateStr =
+        act.dateStr && /^\d{4}-\d{2}-\d{2}$/.test(act.dateStr) ? act.dateStr : getDateStrWithOffset(0);
+      const day = getPolishDayName(dateStr);
+      const matchedRec = act.recipeId ? state.recipes.find((r) => r.id === act.recipeId) : null;
+      state.mealPlan.push({
+        id: uid("mp"),
+        recipeId: matchedRec ? matchedRec.id : null,
+        customTitle: matchedRec ? "" : act.title || "Obiad z AI",
+        dateStr,
+        day,
+        memberName: "",
+        prepNote: act.prepNote || ""
+      });
+      act._executed = true;
+      saveState();
+      renderAll();
+      showToast(`📅 Dodano do Kalendarza obiadów (${day})`, () => focusMealPlanBox(), "Zobacz plan");
     }
   }
 
   document.getElementById("btn-ai-analyst")?.addEventListener("click", () => {
     populateAiDietTargetSelect();
     updateAiModalKeyBanner();
-    rejectedAiRecipeNames = [];
-    setAiModalScreen("menu", "✨ Analityk AI");
+    renderAiPriorityIngredientsBar();
+    if (aiChatHistory.length === 0) {
+      document.getElementById("ai-tools-panel")?.classList.remove("hidden");
+    }
+    renderAiChatStream();
     openModal("modal-ai-analyst");
   });
 
-  document.getElementById("btn-ai-back")?.addEventListener("click", () => {
-    setAiModalScreen("menu", "✨ Analityk AI");
+  document.getElementById("btn-ai-toggle-tools")?.addEventListener("click", () => {
+    renderAiPriorityIngredientsBar();
+    document.getElementById("ai-tools-panel")?.classList.toggle("hidden");
+  });
+
+  document.getElementById("btn-ai-clear-chat")?.addEventListener("click", () => {
+    aiChatHistory = [];
+    rejectedAiRecipeNames = [];
+    document.getElementById("ai-tools-panel")?.classList.remove("hidden");
+    renderAiPriorityIngredientsBar();
+    renderAiChatStream();
   });
 
   document.getElementById("btn-ai-open-settings")?.addEventListener("click", () => {
@@ -5067,68 +6372,126 @@ ${customQuestion}`;
     renderCategoriesSettings();
     renderStaplesSettings();
     renderRecipeRulesSettings();
+    renderZeroStockCleanupSettings(false);
     openModal("modal-settings");
   });
 
-  document.querySelectorAll("#modal-ai-analyst .ai-action-card").forEach((btn) => {
-    btn.addEventListener("click", () => runAiAnalyst(btn.dataset.aiMode));
+  document.getElementById("btn-ai-toggle-recipe-builder")?.addEventListener("click", () => {
+    const builder = document.getElementById("ai-recipe-builder");
+    if (!builder) return;
+    builder.classList.toggle("hidden");
   });
 
-  document.getElementById("form-ai-custom")?.addEventListener("submit", (e) => {
-    e.preventDefault();
-    const input = document.getElementById("ai-custom-question");
-    const q = (input?.value || "").trim();
-    if (!q) return;
-    runAiAnalyst("custom", q);
+  document.getElementById("ai-filter-cat")?.addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-ai-cat]");
+    if (!chip) return;
+    aiFilterMealCat = chip.dataset.aiCat;
+    document.querySelectorAll("#ai-filter-cat .chip").forEach((c) => {
+      c.classList.toggle("active", c.dataset.aiCat === aiFilterMealCat);
+    });
   });
 
-  document.getElementById("ai-analyst-output")?.addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-ai-action]");
-    if (!btn) return;
-    const action = btn.dataset.aiAction;
+  document.getElementById("ai-filter-time")?.addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-ai-time]");
+    if (!chip) return;
+    aiFilterMaxTime = chip.dataset.aiTime;
+    document.querySelectorAll("#ai-filter-time .chip").forEach((c) => {
+      c.classList.toggle("active", c.dataset.aiTime === aiFilterMaxTime);
+    });
+  });
 
-    if (action === "back-to-menu") {
-      setAiModalScreen("menu", "✨ Analityk AI");
-      return;
-    }
+  document.getElementById("ai-filter-style")?.addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-ai-style]");
+    if (!chip) return;
+    aiFilterStyle = chip.dataset.aiStyle;
+    document.querySelectorAll("#ai-filter-style .chip").forEach((c) => {
+      c.classList.toggle("active", c.dataset.aiStyle === aiFilterStyle);
+    });
+  });
 
-    if (action === "reject-ai-recipe") {
-      if (lastAiGeneratedRecipe?.name) {
-        rejectedAiRecipeNames.push(lastAiGeneratedRecipe.name);
-      }
-      runAiAnalyst("recipe");
-      return;
-    }
+  document.getElementById("ai-filter-ings")?.addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-ai-prio-ing]");
+    if (!chip) return;
+    const name = chip.dataset.aiPrioIng;
+    if (aiSelectedPriorityIngs.has(name)) aiSelectedPriorityIngs.delete(name);
+    else aiSelectedPriorityIngs.add(name);
+    chip.classList.toggle("active", aiSelectedPriorityIngs.has(name));
+  });
 
-    if (action === "add-plan-missing") {
-      let added = 0;
-      const targetListId = getTargetShoppingListId();
-      lastAiPlanMissing.forEach((m) => {
-        const name = String(m.name || "").trim();
-        if (!name) return;
-        const already = state.shoppingList.some((s) => !s.checked && normSimple(s.name) === normSimple(name));
-        if (already) return;
-        const matched = findMatchingProduct(name);
-        const cat = migrateCategoryName(m.category || matched?.category || guessCategoryByName(name), name);
-        state.shoppingList.unshift({
-          id: uid("s"),
-          productId: matched ? matched.id : null,
-          name: matched ? matched.name : name,
-          category: cat,
-          listId: targetListId,
-          amount: m.amount ? Number(m.amount) : null,
-          unit: m.amount ? m.unit || "szt." : null,
-          source: "recipe",
-          sourceLabel: "Plan AI (zero marnowania)",
-          checked: false,
-          targetLocation: matched ? getPreferredLocation(matched) : getDefaultLocationForCategory(cat)
+  document.getElementById("btn-ai-generate-filtered")?.addEventListener("click", () => {
+    triggerAiFilteredRecipeGeneration();
+  });
+
+  document.querySelectorAll("#modal-ai-analyst [data-ai-quick]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mode = btn.dataset.aiQuick;
+      if (mode === "plan") {
+        sendAiUserTurn("📅 Ułóż plan obiadów na 4 dni (zero marnowania)", async (apiKey) => {
+          const plan = await callGeminiGenerateMealPlan(apiKey, {
+            audienceInstruction: getAiAudienceInstruction(),
+            daysCount: 4
+          });
+          return { reply: plan?.summary || "Oto plan obiadów na najbliższe 4 dni:", plan };
         });
-        added++;
-      });
-      saveState();
-      renderAll();
-      showToast(added > 0 ? `Dodano ${added} składników z planu AI na zakupy` : "Te składniki są już na liście zakupów");
-    } else if (action === "add-single-shop") {
+      } else if (mode === "audit") {
+        sendAiUserTurn("📊 Przygotuj raport spiżarni i listy zakupów", async (apiKey) => {
+          const audit = await callGeminiAuditPantry(apiKey);
+          return { reply: audit?.summary || "Oto aktualny raport Twojej spiżarni i zakupów:", audit };
+        });
+      }
+    });
+  });
+
+  document.getElementById("btn-ai-voice")?.addEventListener("click", (e) => {
+    const input = document.getElementById("ai-chat-input");
+    if (input) startVoiceDictation(input, e.currentTarget, true);
+  });
+
+  document.getElementById("form-ai-chat")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const input = document.getElementById("ai-chat-input");
+    const msg = (input?.value || "").trim();
+    if (!msg) return;
+    input.value = "";
+    sendAiUserTurn(msg, async (apiKey, prevHistory) => {
+      return callGeminiAssistantChat(apiKey, prevHistory, msg);
+    });
+  });
+
+  document.getElementById("ai-chat-stream")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-ai-act]");
+    if (!btn) return;
+    const act = btn.dataset.aiAct;
+    const msgObj = aiChatHistory.find((m) => m.id === btn.dataset.msgId);
+
+    if (act === "quick-followup") {
+      const prompt = (btn.dataset.prompt || "").trim();
+      if (!prompt) return;
+      sendAiUserTurn(prompt, async (apiKey, prevHistory) => callGeminiAssistantChat(apiKey, prevHistory, prompt));
+      return;
+    }
+
+    if (act === "expand-plan-day") {
+      const meal = (btn.dataset.meal || "").trim();
+      if (!meal) return;
+      const prompt = `Rozpisz pełny przepis z dokładną gramaturą i krokami 1. 2. 3. na obiad z planu: „${meal}”`;
+      sendAiUserTurn(prompt, async (apiKey, prevHistory) => callGeminiAssistantChat(apiKey, prevHistory, prompt));
+      return;
+    }
+
+    if (act === "open-zero-cleanup") {
+      closeModal("modal-ai-analyst");
+      renderFamilySettings();
+      renderGeminiKeyStatus();
+      renderCategoriesSettings();
+      renderStaplesSettings();
+      renderRecipeRulesSettings();
+      renderZeroStockCleanupSettings(true);
+      openModal("modal-settings");
+      return;
+    }
+
+    if (act === "add-single-shop") {
       const name = (btn.dataset.name || "").trim();
       if (!name) return;
       const matched = findMatchingProduct(name);
@@ -5151,94 +6514,155 @@ ${customQuestion}`;
       btn.disabled = true;
       btn.textContent = "✓ Dodano";
       showToast(`Dodano „${name}” na listę zakupów`);
-    } else if (action === "save-ai-recipe" && lastAiGeneratedRecipe) {
-      const r = lastAiGeneratedRecipe;
-      const validUnits = new Set(["g", "kg", "ml", "l", "szt."]);
-      const validTags = new Set(["szybkie", "czasochlonne", "keto", "slodkie"]);
-      const validBases = new Set(["100g", "100ml", "1szt"]);
-      const ingredients = [];
+      return;
+    }
 
-      (Array.isArray(r.ingredients) ? r.ingredients : []).forEach((ing) => {
-        const rawName = String(ing.name || "").trim();
-        if (!rawName) return;
-        const isStatus = ing.mode === "status" || ing.unit === "status";
-        const unit = isStatus ? "status" : validUnits.has(ing.unit) ? ing.unit : "g";
-        const cat = migrateCategoryName(ing.category || guessCategoryByName(rawName), rawName);
-        let prod = findMatchingProduct(rawName);
-        if (!prod) {
-          prod = isStatus
-            ? { id: uid("p"), name: rawName, category: cat, mode: "status", location: "kuchnia", status: "out" }
-            : {
-                id: uid("p"),
-                name: rawName,
-                category: cat,
-                mode: "quantity",
-                unit,
-                minThreshold: 0,
-                stock: { lodowka: 0, kuchnia: 0, spizarnia: 0, zamrazarka: 0 },
-                expiryEntries: []
-              };
-          if (!isStatus && ing.carbsPerBase !== undefined && ing.carbsPerBase !== null && !Number.isNaN(Number(ing.carbsPerBase))) {
-            prod.carbsPerBase = Number(Number(ing.carbsPerBase).toFixed(1));
-            prod.carbsBasis = validBases.has(ing.carbsBasis) ? ing.carbsBasis : getDefaultCarbsBasis(unit, 0, "ml");
-          }
-          state.products.push(prod);
-        }
-        ingredients.push({
-          productId: prod.id,
-          amount: isStatus ? 1 : Math.max(0.1, Number(ing.amount) || 1),
-          unit
-        });
+    if (act === "confirm-proposed" && msgObj) {
+      const idx = Number(btn.dataset.actIdx);
+      const prop = msgObj.proposedActions?.[idx];
+      if (prop) {
+        executeProposedAiAction(prop);
+        renderAiChatStream();
+      }
+      return;
+    }
+
+    if ((act === "save-rec-new" || act === "save-rec-variant" || act === "save-rec-overwrite" || act === "save-and-plan-rec") && msgObj?.recipe) {
+      const existingTarget = msgObj.targetExistingRecipeId
+        ? state.recipes.find((r) => r.id === msgObj.targetExistingRecipeId)
+        : null;
+      const isOverwrite = act === "save-rec-overwrite" && Boolean(existingTarget);
+      const asVariant = act === "save-rec-variant" && Boolean(existingTarget);
+      const stored = buildStoredRecipeFromAiObject(msgObj.recipe, {
+        existingRecipe: isOverwrite || asVariant ? existingTarget : null,
+        asVariant
       });
 
-      const newRec = {
-        id: uid("r"),
-        name: String(r.name || "Przepis AI").trim(),
-        mealCategory: r.mealCategory || guessRecipeMealCategory(r),
-        portions: Math.max(1, Number(r.portions) || 2),
-        prepTime: r.prepTime ? Math.max(1, Number(r.prepTime)) : null,
-        tags: (Array.isArray(r.tags) ? r.tags : []).filter((t) => validTags.has(t)),
-        memberIds: state.familyMembers.map((m) => m.id),
-        imageDataUrl: "",
-        imagePath: "",
-        kidsSideNote: String(r.kidsSideNote || "").trim(),
-        notes: String(r.notes || "").trim(),
-        ingredients
-      };
-      state.recipes.unshift(newRec);
-      selectedRecipeId = newRec.id;
+      if (isOverwrite) {
+        const idx = state.recipes.findIndex((r) => r.id === existingTarget.id);
+        if (idx !== -1) state.recipes[idx] = stored;
+      } else {
+        state.recipes.unshift(stored);
+      }
+      selectedRecipeId = stored.id;
+      saveState();
+
+      if (act === "save-and-plan-rec") {
+        closeModal("modal-ai-analyst");
+        switchTab("recipes");
+        openPlanModal({ mode: "recipe", recipeId: stored.id, dateStr: getDateStrWithOffset(0) });
+        showToast(`💾 Zapisano „${stored.name}” — wybierz dzień w Kalendarzu`);
+      } else {
+        closeModal("modal-ai-analyst");
+        switchTab("recipes");
+        showToast(
+          isOverwrite
+            ? `✏️ Nadpisano przepis „${stored.name}”!`
+            : asVariant
+            ? `📑 Zapisano nowy wariant „${stored.name}”!`
+            : `💾 Zapisano przepis „${stored.name}”!`
+        );
+      }
+      return;
+    }
+
+    if (act === "add-rec-missing" && msgObj?.recipe) {
+      const tempStored = buildStoredRecipeFromAiObject(msgObj.recipe);
+      const evalRes = evaluateRecipe(tempStored);
+      const added = addEvaluatedMissingToShopping(evalRes.details, `Propozycja AI: ${tempStored.name}`);
+      saveState();
+      renderAll();
+      showToast(added > 0 ? `🛒 Dodano ${added} brakujących składników na zakupy` : "Te składniki są już na liście");
+      return;
+    }
+
+    if (act === "reject-rec" && msgObj?.recipe) {
+      if (msgObj.recipe.name) rejectedAiRecipeNames.push(msgObj.recipe.name);
+      triggerAiFilteredRecipeGeneration();
+      return;
+    }
+
+    if (act === "save-full-plan" && msgObj?.plan) {
+      const days = Array.isArray(msgObj.plan.days) ? msgObj.plan.days : [];
+      let added = 0;
+      days.forEach((d, idx) => {
+        if (!d?.mealName) return;
+        const dateStr = d.dateStr && /^\d{4}-\d{2}-\d{2}$/.test(d.dateStr) ? d.dateStr : getDateStrWithOffset(idx);
+        const dayName = getPolishDayName(dateStr);
+        const noteParts = [d.prepNote, d.kidsSide ? `👶 ${d.kidsSide}` : ""].filter(Boolean).join(" · ");
+        state.mealPlan.push({
+          id: uid("mp"),
+          recipeId: null,
+          customTitle: d.mealName,
+          dateStr,
+          day: dayName,
+          memberName: "",
+          prepNote: noteParts
+        });
+        added++;
+      });
       saveState();
       closeModal("modal-ai-analyst");
-      switchTab("recipes");
-      showToast(`💾 Zapisano przepis „${newRec.name}”!`);
-    } else if ((action === "modify-ai-recipe" || action === "modify-ai-recipe-custom") && lastAiGeneratedRecipe) {
-      const instruction =
-        action === "modify-ai-recipe"
-          ? btn.dataset.mod
-          : (document.getElementById("ai-rec-mod-input")?.value || "").trim();
-      if (!instruction) {
-        showToast("Wpisz, co chcesz zmienić w przepisie");
-        return;
-      }
-      const apiKey = (localStorage.getItem(GEMINI_KEY_STORAGE) || "").trim();
-      if (!apiKey) {
-        showToast("Wpisz najpierw klucz Gemini API w ⚙️ Ustawieniach");
-        return;
-      }
-      const out = document.getElementById("ai-analyst-output");
-      out.innerHTML = `<div class="ai-loading">⏳ Analityk AI dostosowuje przepis (${escapeHtml(instruction.slice(0, 60))})...</div>`;
-      setAiButtonsDisabled(true);
-      callGeminiModifyRecipe(apiKey, lastAiGeneratedRecipe, instruction)
-        .then((updated) => {
-          renderAiRecipeResult(updated);
-          showToast("✨ Przepis zaktualizowany!");
-        })
-        .catch((err) => {
-          out.innerHTML = `<div class="ai-report-row warn"><strong>⚠️ Błąd AI</strong><span>${escapeHtml(
-            err.message || "Nie udało się zmodyfikować przepisu"
-          )}</span></div>`;
-        })
-        .finally(() => setAiButtonsDisabled(false));
+      focusMealPlanBox();
+      showToast(`📅 Wstawiono plan (${added} dni) do Kalendarza obiadów!`);
+      return;
+    }
+
+    if (act === "save-plan-day" && msgObj?.plan) {
+      const idx = Number(btn.dataset.dayIdx);
+      const d = msgObj.plan.days?.[idx];
+      if (!d?.mealName) return;
+      const dateStr = d.dateStr && /^\d{4}-\d{2}-\d{2}$/.test(d.dateStr) ? d.dateStr : getDateStrWithOffset(idx);
+      const dayName = getPolishDayName(dateStr);
+      const noteParts = [d.prepNote, d.kidsSide ? `👶 ${d.kidsSide}` : ""].filter(Boolean).join(" · ");
+      state.mealPlan.push({
+        id: uid("mp"),
+        recipeId: null,
+        customTitle: d.mealName,
+        dateStr,
+        day: dayName,
+        memberName: "",
+        prepNote: noteParts
+      });
+      saveState();
+      renderAll();
+      btn.disabled = true;
+      btn.textContent = "✓ W kalendarzu";
+      showToast(`📅 Dodano „${d.mealName}” (${dayName}) do Kalendarza`, () => focusMealPlanBox(), "Zobacz plan");
+      return;
+    }
+
+    if (act === "add-plan-missing" && msgObj?.plan) {
+      const days = Array.isArray(msgObj.plan.days) ? msgObj.plan.days : [];
+      const targetListId = getTargetShoppingListId();
+      let added = 0;
+      days.forEach((d) => {
+        (Array.isArray(d.missingIngredients) ? d.missingIngredients : []).forEach((m) => {
+          const name = String(m?.name || "").trim();
+          if (!name) return;
+          const already = state.shoppingList.some((s) => !s.checked && normSimple(s.name) === normSimple(name));
+          if (already) return;
+          const matched = findMatchingProduct(name);
+          const cat = migrateCategoryName(m.category || matched?.category || guessCategoryByName(name), name);
+          state.shoppingList.unshift({
+            id: uid("s"),
+            productId: matched ? matched.id : null,
+            name: matched ? matched.name : name,
+            category: cat,
+            listId: targetListId,
+            amount: m.amount ? Number(m.amount) : null,
+            unit: m.amount ? m.unit || "szt." : null,
+            source: "recipe",
+            sourceLabel: "Plan AI (zero marnowania)",
+            checked: false,
+            targetLocation: matched ? getPreferredLocation(matched) : getDefaultLocationForCategory(cat)
+          });
+          added++;
+        });
+      });
+      saveState();
+      renderAll();
+      showToast(added > 0 ? `🛒 Dodano ${added} składników z planu AI na zakupy` : "Braki są już na liście zakupów");
     }
   });
 
