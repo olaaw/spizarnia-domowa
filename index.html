@@ -83,8 +83,8 @@
 
           <div class="pantry-mode-row">
             <div class="segmented-control" id="pantry-group-mode">
-              <button type="button" class="seg-btn active" data-gmode="categories">📂 Kategorie</button>
-              <button type="button" class="seg-btn" data-gmode="view3d">🧊 Widok 3D</button>
+              <button type="button" class="seg-btn active" data-gmode="view3d">🧊 Widok 3D</button>
+              <button type="button" class="seg-btn" data-gmode="categories">📂 Lista wg kategorii</button>
             </div>
             <div class="pantry-quick-alerts" id="pantry-quick-alerts">
               <button type="button" class="quick-alert-pill" data-quick-loc="opened">🔓 Otwarte</button>
@@ -134,31 +134,53 @@
           </div>
         </div>
 
-        <div class="toolbar">
-          <div class="toolbar-top-row">
-            <div class="search-box" style="flex:1">
+        <div class="toolbar pantry-toolbar-clean">
+          <div class="toolbar-top-row pantry-search-row">
+            <div class="search-box" style="flex:1; min-width:0;">
               <span class="search-icon">🔍</span>
               <input type="search" id="recipe-search" placeholder="Szukaj przepisu lub składnika..." />
             </div>
-            <select id="recipe-sort-select" class="small-select" title="Sortowanie przepisów">
-              <option value="default">🗂️ Domyślnie</option>
-              <option value="ready">✅ Najmniej braków</option>
-              <option value="favorites">⭐ Ulubione wyżej</option>
-              <option value="fast">⏱️ Najszybsze</option>
-              <option value="uncooked">🕰️ Dawno niegotowane</option>
-              <option value="alpha">🔤 Alfabetycznie (A–Z)</option>
-            </select>
-            <select id="family-filter-select" class="small-select" title="Dla kogo szukasz przepisów?"></select>
+            <button type="button" class="toolbar-icon-btn pantry-filter-toggle" id="btn-recipe-filters" aria-expanded="false" aria-label="Filtry przepisów" title="Filtry: rodzaj posiłku, dla kogo, tagi, sortowanie">
+              <span>🎛️</span>
+              <span id="recipe-filter-badge" class="filter-count-badge hidden">0</span>
+            </button>
             <button type="button" class="btn btn-secondary" id="btn-toggle-recipe-view" title="Przełącz widok listy">📋 Spis</button>
           </div>
-          <div class="filter-chips" id="recipe-filters">
-            <button class="chip active" data-rfilter="all">Wszystkie</button>
-            <button class="chip" data-rfilter="favorite">⭐ Ulubione</button>
-            <button class="chip chip-ok" data-rfilter="ready">✅ Mam wszystko</button>
-            <button class="chip" data-rfilter="szybkie">⚡ Szybkie</button>
-            <button class="chip" data-rfilter="czasochlonne">🍲 Czasochłonne</button>
-            <button class="chip" data-rfilter="keto">🥑 Keto</button>
-            <button class="chip" data-rfilter="slodkie">🍰 Na słodko</button>
+
+          <div id="recipe-active-filters" class="pantry-active-filters hidden"></div>
+
+          <div id="recipe-filters-drawer" class="pantry-filters-drawer hidden">
+            <div class="filter-drawer-row">
+              <span class="filter-drawer-label">Posiłek</span>
+              <div class="filter-chips" id="recipe-cat-filters"></div>
+            </div>
+            <div class="filter-drawer-row">
+              <span class="filter-drawer-label">Dla kogo</span>
+              <select id="family-filter-select" class="small-select" style="flex:1; max-width:280px;" title="Dla kogo szukasz przepisów?"></select>
+            </div>
+            <div class="filter-drawer-row">
+              <span class="filter-drawer-label">Tagi</span>
+              <div class="filter-chips" id="recipe-filters">
+                <button class="chip active" data-rfilter="all">Wszystkie</button>
+                <button class="chip" data-rfilter="favorite">⭐ Ulubione</button>
+                <button class="chip chip-ok" data-rfilter="ready">✅ Mam wszystko</button>
+                <button class="chip" data-rfilter="szybkie">⚡ Szybkie</button>
+                <button class="chip" data-rfilter="czasochlonne">🍲 Czasochłonne</button>
+                <button class="chip" data-rfilter="keto">🥑 Keto</button>
+                <button class="chip" data-rfilter="slodkie">🍰 Na słodko</button>
+              </div>
+            </div>
+            <div class="filter-drawer-row">
+              <span class="filter-drawer-label">Sortuj</span>
+              <select id="recipe-sort-select" class="small-select" style="flex:1; max-width:280px;" title="Sortowanie przepisów">
+                <option value="default">🗂️ Domyślnie</option>
+                <option value="ready">✅ Najmniej braków</option>
+                <option value="favorites">⭐ Ulubione wyżej</option>
+                <option value="fast">⏱️ Najszybsze</option>
+                <option value="uncooked">🕰️ Dawno niegotowane</option>
+                <option value="alpha">🔤 Alfabetycznie (A–Z)</option>
+              </select>
+            </div>
           </div>
         </div>
 
@@ -268,13 +290,22 @@
           </label>
         </div>
 
-        <label class="field">
-          <span style="display:flex; justify-content:space-between; align-items:center;">
-            <span>🗄️ Półka / szuflada (opcjonalnie)</span>
-            <button type="button" class="link-mini-btn" id="btn-quick-add-shelf">+ Nowa półka</button>
-          </span>
-          <select id="prod-shelf"></select>
-        </label>
+        <div class="field-row">
+          <label class="field">
+            <span style="display:flex; justify-content:space-between; align-items:center;">
+              <span>🥣 Szafka w Kuchni (opcjonalnie)</span>
+              <button type="button" class="link-mini-btn" id="btn-quick-add-cabinet">+ Nowa szafka</button>
+            </span>
+            <select id="prod-kitchen-cabinet"></select>
+          </label>
+          <label class="field">
+            <span style="display:flex; justify-content:space-between; align-items:center;">
+              <span>🗄️ Półka / szuflada (opcjonalnie)</span>
+              <button type="button" class="link-mini-btn" id="btn-quick-add-shelf">+ Nowa półka</button>
+            </span>
+            <select id="prod-shelf"></select>
+          </label>
+        </div>
 
         <!-- Quantity fields -->
         <div id="prod-quantity-fields">
@@ -531,10 +562,22 @@
           </div>
         </div>
 
+        <div id="rec-ocr-audience-bar" class="rec-ocr-audience-bar hidden">
+          <div class="rec-ocr-audience-top">
+            <strong id="rec-ocr-summary-title">✨ Przepis odczytany i uzupełniony!</strong>
+            <span class="muted" style="font-size:0.8rem;">Wybierz, dla kogo ma być ten przepis, i kliknij Zapisz (albo sprawdź pola poniżej):</span>
+          </div>
+          <div class="filter-chips" id="rec-ocr-audience-chips"></div>
+          <div class="rec-ocr-audience-actions">
+            <button type="submit" class="btn btn-sm btn-primary">💾 Zapisz przepis</button>
+            <button type="button" class="btn btn-sm btn-ghost" id="btn-hide-ocr-audience">Sprawdzę pola poniżej</button>
+          </div>
+        </div>
+
         <div class="field-row">
           <label class="field" style="flex:2">
             <span>Nazwa przepisu</span>
-            <input type="text" id="rec-name" required placeholder="np. Naleśniki, Kurczak keto z airfryera" />
+            <input type="text" id="rec-name" required placeholder="np. Naleśniki, Kurczak keto z piekarnika" />
           </label>
           <label class="field" style="flex:1">
             <span>Porcje</span>
@@ -588,7 +631,7 @@
             <button type="button" class="chip" data-rec-mod="Obniż ilość węglowodanów i zwiększ ilość białka w porcji">⚖️ Mniej węgli / więcej białka</button>
           </div>
           <div class="inline-add-form" style="padding:5px; margin-bottom:0; margin-top:6px;">
-            <input type="text" id="rec-ai-modify-input" placeholder="Lub wpisz własną zmianę (np. bez cebuli, na Airfryer, śmietana → jogurt)..." />
+            <input type="text" id="rec-ai-modify-input" placeholder="Lub wpisz własną zmianę (np. bez cebuli, z piekarnika, śmietana → jogurt)..." />
             <button type="button" class="btn btn-sm btn-primary" id="btn-rec-ai-modify">✨ Zastosuj</button>
           </div>
         </div>
@@ -739,7 +782,6 @@
           <h4>📜 Reguły kuchni i tworzenia przepisów (AI)</h4>
           <p class="field-hint">Zaznacz styl, sprzęt i zasady — Analityk AI zawsze będzie się do nich stosował przy wymyślaniu, przerabianiu i planowaniu dań.</p>
           <div class="filter-chips" id="recipe-rules-presets" style="margin-bottom:10px;">
-            <button type="button" class="chip" data-rule-preset="Mam Airfryer (frytkownica beztłuszczowa)">🔥 Airfryer</button>
             <button type="button" class="chip" data-rule-preset="Lubię dania z piekarnika">🥘 Piekarnik</button>
             <button type="button" class="chip" data-rule-preset="Preferuję dania jednogarnkowe (mniej zmywania)">🍲 Jednogarnkowe</button>
             <button type="button" class="chip" data-rule-preset="Czas przygotowania maksymalnie 30 minut">⏱️ Max 30 min</button>
@@ -786,20 +828,31 @@
     <div class="modal-backdrop"></div>
     <div class="modal-card modal-sm">
       <div class="modal-header">
-        <h3 id="modal-plan-title">📅 Zaplanuj obiad</h3>
+        <h3 id="modal-plan-title">📅 Zaplanuj posiłek</h3>
         <button class="icon-btn modal-close" aria-label="Zamknij">✕</button>
       </div>
       <form id="form-plan" class="modal-body">
+        <input type="hidden" id="plan-edit-id" value="" />
         <input type="hidden" id="plan-mode" value="idea" />
         <div class="plan-mode-switch" id="plan-mode-switch">
           <button type="button" class="chip active" data-plan-mode="idea">💡 Własny pomysł</button>
           <button type="button" class="chip" data-plan-mode="recipe">📖 Zapisany przepis</button>
         </div>
 
+        <label class="field">
+          <span>Pora posiłku</span>
+          <select id="plan-slot">
+            <option value="sniadanie">🍳 Śniadanie</option>
+            <option value="obiad" selected>🍲 Obiad</option>
+            <option value="kolacja">🥗 Kolacja</option>
+            <option value="przekaska">🥪 Przekąska</option>
+          </select>
+        </label>
+
         <div id="plan-idea-fields">
           <label class="field">
             <span>Pomysł na obiad (bez zakładania przepisu)</span>
-            <input type="text" id="plan-custom-title" placeholder="np. Zupa pomidorowa z makaronem, kurczak z airfryera..." />
+            <input type="text" id="plan-custom-title" placeholder="np. Zupa pomidorowa z makaronem, kurczak z piekarnika..." />
           </label>
           <button type="button" class="btn btn-sm btn-secondary" id="btn-plan-ai-suggest" style="margin-top:6px; width:100%;">✨ Podpowiedź AI z zapasów na ten dzień</button>
         </div>
@@ -1005,6 +1058,13 @@
                   <span class="muted">Wybierz porę, czas, sprzęt lub składnik</span>
                 </div>
               </button>
+              <button type="button" class="ai-action-card" id="btn-ai-open-full-menu">
+                <span class="ai-action-icon">🗓️</span>
+                <div>
+                  <strong>Gotowy jadłospis (dzień / tydzień)</strong>
+                  <span class="muted">Śniadanie, obiad, kolacja + zapis do Kalendarza</span>
+                </div>
+              </button>
               <button type="button" class="ai-action-card" data-ai-quick="plan">
                 <span class="ai-action-icon">📅</span>
                 <div>
@@ -1047,7 +1107,6 @@
                 <div class="filter-chips" id="ai-filter-style">
                   <button type="button" class="chip active" data-ai-style="">Dowolny</button>
                   <button type="button" class="chip" data-ai-style="only_have">📦 Tylko z tego co mam</button>
-                  <button type="button" class="chip" data-ai-style="Airfryer (frytkownica beztłuszczowa)">🔥 Airfryer</button>
                   <button type="button" class="chip" data-ai-style="Danie z piekarnika">🥘 Piekarnik</button>
                   <button type="button" class="chip" data-ai-style="Danie jednogarnkowe / z jednej patelni">🍲 Jednogarnkowe</button>
                 </div>
@@ -1272,6 +1331,122 @@
       </form>
     </div>
   </div>
+
+  <!-- MODAL: „Co dziś ugotować?” 3-Step Wizard -->
+  <div id="modal-suggest-wizard" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-suggest-title">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card modal-md">
+      <div class="modal-header">
+        <div>
+          <h3 id="modal-suggest-title">🎲 Co dziś ugotować?</h3>
+          <span id="suggest-step-subtitle" class="muted" style="font-size:0.8rem;">Krok 1 z 3</span>
+        </div>
+        <button class="icon-btn modal-close" aria-label="Zamknij">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="wizard-progress">
+          <div class="wizard-progress-bar" id="suggest-progress-bar" style="width:33%"></div>
+        </div>
+        <div id="suggest-wizard-body"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Step-by-Step Cooking Assistant -->
+  <div id="modal-cook-assistant" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="cook-assist-title">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card modal-ai-card">
+      <div class="modal-header">
+        <div style="min-width:0;">
+          <h3 id="cook-assist-title" style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">👩‍🍳 Krok po kroku</h3>
+          <span id="cook-assist-step-counter" class="muted" style="font-size:0.8rem;">Krok 1 z 1</span>
+        </div>
+        <div class="ai-header-controls">
+          <button type="button" class="btn btn-sm btn-secondary" id="btn-cook-assist-wakelock" title="Nie wygaszaj ekranu">🔆 Ekran</button>
+          <button class="icon-btn modal-close" aria-label="Zamknij">✕</button>
+        </div>
+      </div>
+      <div class="modal-body cook-assist-body">
+        <div class="wizard-progress">
+          <div class="wizard-progress-bar" id="cook-assist-progress" style="width:20%"></div>
+        </div>
+        <div id="cook-assist-step-card" class="cook-assist-step-card"></div>
+        <div class="cook-assist-nav">
+          <button type="button" class="btn btn-secondary" id="btn-cook-prev">← Poprzedni</button>
+          <button type="button" class="btn btn-secondary" id="btn-cook-speak">🔊 Przeczytaj</button>
+          <button type="button" class="btn btn-primary" id="btn-cook-next">Następny →</button>
+        </div>
+        <div class="cook-assist-ai-box">
+          <div class="cook-assist-ai-header">
+            <strong>✨ Asystent gotowania</strong>
+            <span class="muted" style="font-size:0.78rem;">Zapytaj o ten krok, zamiennik albo czas</span>
+          </div>
+          <div class="filter-chips" id="cook-assist-quick-chips">
+            <button type="button" class="chip" data-cook-q="Czym mogę szybko zastąpić brakujący składnik w tym kroku na podstawie moich zapasów?">🔄 Zamiennik z domu</button>
+            <button type="button" class="chip" data-cook-q="Po czym poznam, że ten etap jest już idealnie gotowy?">🌡️ Czy już gotowe?</button>
+            <button type="button" class="chip" data-cook-q="Daj 1 krótką, praktyczną wskazówkę szefa kuchni do tego kroku.">💡 Wskazówka</button>
+          </div>
+          <div id="cook-assist-answer" class="cook-assist-answer hidden"></div>
+          <form id="form-cook-assist-q" class="ai-chat-composer" style="padding:0; border:none; background:transparent; margin-top:8px;">
+            <div class="voice-input-wrap" style="flex:1; min-width:0;">
+              <input type="text" id="cook-assist-input" placeholder="Zapytaj o ten krok (np. ile soli, jaka temperatura)..." autocomplete="off" />
+              <button type="button" class="voice-btn" id="btn-cook-assist-voice" title="Zapytaj głosowo" aria-label="Zapytaj głosowo">🎤</button>
+            </div>
+            <button type="submit" class="btn btn-sm btn-primary" id="btn-cook-assist-send">Zapytaj</button>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Gotowy jadłospis (dzień / tydzień — Śniadanie, Obiad, Kolacja) -->
+  <div id="modal-meal-menu" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-menu-title">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card modal-ai-card">
+      <div class="modal-header">
+        <h3 id="modal-menu-title">🗓️ Gotowy jadłospis (AI)</h3>
+        <button class="icon-btn modal-close" aria-label="Zamknij">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="menu-gen-controls">
+          <div class="filter-drawer-row">
+            <span class="filter-drawer-label">Zakres</span>
+            <div class="filter-chips" id="menu-scope-chips">
+              <button type="button" class="chip active" data-menu-scope="day">📅 Na 1 dzień</button>
+              <button type="button" class="chip" data-menu-scope="week">🗓️ Na cały tydzień (7 dni)</button>
+            </div>
+          </div>
+          <div class="field-row" style="margin-top:8px;">
+            <label class="field">
+              <span>Od dnia</span>
+              <input type="date" id="menu-start-date" />
+            </label>
+            <label class="field">
+              <span>Dla kogo</span>
+              <select id="menu-audience-select"></select>
+            </label>
+          </div>
+          <div class="field-row" style="margin-top:6px; align-items:center;">
+            <label class="tag-check">
+              <input type="checkbox" id="menu-include-snacks" /> 🥪 Dodaj też Przekąski
+            </label>
+          </div>
+          <label class="field" style="margin-top:8px;">
+            <span>Dodatkowe życzenie (opcjonalnie)</span>
+            <input type="text" id="menu-custom-hint" placeholder="np. szybkie śniadania, zużyj kurczaka i cukinię..." />
+          </label>
+          <button type="button" class="btn btn-primary" id="btn-generate-full-menu" style="width:100%; margin-top:10px;">✨ Wygeneruj gotowy jadłospis</button>
+        </div>
+        <div id="menu-gen-result" class="menu-gen-result hidden"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Floating Background AI Status Pill -->
+  <button type="button" id="ai-bg-pill" class="ai-bg-pill hidden" aria-live="polite">
+    <span id="ai-bg-pill-icon">⏳</span>
+    <span id="ai-bg-pill-text">AI analizuje w tle...</span>
+  </button>
 
   <!-- Toast notification -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite">

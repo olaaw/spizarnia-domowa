@@ -2,6 +2,7 @@ import {
   CATEGORY_KEYWORDS,
   CATEGORY_ORDER,
   DEDUCT_ORDER,
+  DEFAULT_KITCHEN_CABINETS,
   DEFAULT_PANTRY_STAPLES,
   DEFAULT_RECIPE_CATEGORIES,
   DEFAULT_RECIPE_RULES,
@@ -65,6 +66,35 @@ export function getAllRecipeCategories(state) {
     return [...DEFAULT_RECIPE_CATEGORIES.slice(0, inneIdx), ...custom, ...DEFAULT_RECIPE_CATEGORIES.slice(inneIdx)];
   }
   return [...DEFAULT_RECIPE_CATEGORIES, ...custom];
+}
+
+export function getKitchenCabinets(state) {
+  const builtIn = DEFAULT_KITCHEN_CABINETS.map((c) => ({ ...c, builtIn: true }));
+  const builtInIds = new Set(builtIn.map((c) => c.id));
+  const custom = (Array.isArray(state?.kitchenCabinets) ? state.kitchenCabinets : [])
+    .filter((c) => c && c.id && c.name && !builtInIds.has(c.id))
+    .map((c) => ({ id: c.id, name: c.name, icon: c.icon || "🗄️", builtIn: false }));
+  const inneIdx = builtIn.findIndex((c) => c.id === "cab_inne");
+  if (inneIdx >= 0 && custom.length > 0) {
+    return [...builtIn.slice(0, inneIdx), ...custom, ...builtIn.slice(inneIdx)];
+  }
+  return [...builtIn, ...custom];
+}
+
+export function guessKitchenCabinetIdForCategory(category) {
+  if (category === "Przyprawy") return "cab_przyprawy";
+  if (category === "Słodycze") return "cab_slodkie";
+  if (category === "Przetwory" || category === "Pieczywo" || category === "Sypkie") return "cab_gotowe";
+  return "cab_inne";
+}
+
+export function resolveProductKitchenCabinetId(state, product) {
+  if (!product) return "cab_inne";
+  const cabinets = getKitchenCabinets(state);
+  if (product.kitchenCabinetId && cabinets.some((c) => c.id === product.kitchenCabinetId)) {
+    return product.kitchenCabinetId;
+  }
+  return guessKitchenCabinetIdForCategory(product.category);
 }
 
 export function guessRecipeMealCategory(recipe) {
@@ -404,6 +434,7 @@ export function createSeedState() {
     customRecipeCategories: [],
     pantryStaples: [...DEFAULT_PANTRY_STAPLES],
     shelves: [],
+    kitchenCabinets: [],
     pantryCategoryOrder: [],
     shoppingCategoryOrders: {},
     shoppingHistory: [],
@@ -425,6 +456,7 @@ export function createEmptyState() {
     customRecipeCategories: [],
     pantryStaples: [...DEFAULT_PANTRY_STAPLES],
     shelves: [],
+    kitchenCabinets: [],
     pantryCategoryOrder: [],
     shoppingCategoryOrders: {},
     shoppingHistory: [],
@@ -458,6 +490,7 @@ export function normalizeState(raw) {
   if (!Array.isArray(s.customRecipeCategories)) s.customRecipeCategories = [];
   if (!Array.isArray(s.pantryStaples)) s.pantryStaples = [...DEFAULT_PANTRY_STAPLES];
   if (!Array.isArray(s.shelves)) s.shelves = [];
+  if (!Array.isArray(s.kitchenCabinets)) s.kitchenCabinets = [];
   if (!Array.isArray(s.pantryCategoryOrder)) s.pantryCategoryOrder = [];
   if (!s.shoppingCategoryOrders || typeof s.shoppingCategoryOrders !== "object") s.shoppingCategoryOrders = {};
   s.shoppingHistory = pruneShoppingHistory(s.shoppingHistory);
@@ -465,6 +498,7 @@ export function normalizeState(raw) {
     s.recipeRules = { ...DEFAULT_RECIPE_RULES, presets: [...DEFAULT_RECIPE_RULES.presets] };
   } else {
     if (!Array.isArray(s.recipeRules.presets)) s.recipeRules.presets = [];
+    s.recipeRules.presets = s.recipeRules.presets.filter((p) => !/air\s?fry/i.test(String(p || "")));
     if (typeof s.recipeRules.dislikes !== "string") s.recipeRules.dislikes = "";
     if (typeof s.recipeRules.customRules !== "string") s.recipeRules.customRules = "";
   }

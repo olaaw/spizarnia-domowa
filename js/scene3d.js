@@ -9,8 +9,8 @@ const ZONES = [
     name: "Lodówka",
     accent: "rgba(96, 165, 250, 0.85)",
     glow: "rgba(96, 165, 250, 0.22)",
-    box: { left: 11.8, top: 18.5, width: 17.5, height: 43 },
-    origin: "20% 40%"
+    box: { left: 12.2, top: 28.5, width: 14.5, height: 36.5 },
+    origin: "19% 46%"
   },
   {
     key: "zamrazarka",
@@ -18,8 +18,8 @@ const ZONES = [
     name: "Zamrażarka",
     accent: "rgba(56, 189, 248, 0.9)",
     glow: "rgba(56, 189, 248, 0.24)",
-    box: { left: 12.2, top: 62, width: 17, height: 23.5 },
-    origin: "20% 74%"
+    box: { left: 12.2, top: 65.5, width: 14.5, height: 23.5 },
+    origin: "19% 77%"
   },
   {
     key: "kuchnia",
@@ -27,8 +27,8 @@ const ZONES = [
     name: "Kuchnia",
     accent: "rgba(82, 183, 136, 0.9)",
     glow: "rgba(82, 183, 136, 0.22)",
-    box: { left: 30.2, top: 18, width: 39.2, height: 67.5 },
-    origin: "50% 56%"
+    box: { left: 27.2, top: 14.5, width: 40.0, height: 74.5 },
+    origin: "47% 52%"
   },
   {
     key: "spizarnia",
@@ -36,7 +36,7 @@ const ZONES = [
     name: "Spiżarnia",
     accent: "rgba(245, 158, 11, 0.9)",
     glow: "rgba(245, 158, 11, 0.22)",
-    box: { left: 69.8, top: 19, width: 19, height: 66.5 },
+    box: { left: 69.5, top: 13.0, width: 19.2, height: 77.0 },
     origin: "79% 52%"
   }
 ];
@@ -79,8 +79,8 @@ export class Pantry3DScene {
       <div class="diorama-viewport" id="diorama-viewport">
         <div class="diorama-plane" id="diorama-plane">
           <img
-            src="icons/kitchen-3d.jpg"
-            alt="Kuchnia i spiżarnia 3D"
+            src="icons/kitchen-3d.jpg?v=2"
+            alt="Rustykalno-nowoczesna kuchnia i spiżarnia 3D"
             class="diorama-img"
             draggable="false"
           />

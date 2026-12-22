@@ -298,6 +298,7 @@
       customRecipeCategories: stateObj.customRecipeCategories || [],
       pantryStaples: Array.isArray(stateObj.pantryStaples) ? stateObj.pantryStaples : null,
       shelves: stateObj.shelves || [],
+      kitchenCabinets: stateObj.kitchenCabinets || [],
       pantryCategoryOrder: stateObj.pantryCategoryOrder || [],
       shoppingCategoryOrders: stateObj.shoppingCategoryOrders || {},
       shoppingHistory: Array.isArray(stateObj.shoppingHistory) ? stateObj.shoppingHistory : [],

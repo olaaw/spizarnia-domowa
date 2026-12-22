@@ -34,6 +34,20 @@ export const LOCATIONS = [
   { id: "zamrazarka", label: "Zamrażarka", icon: "🧊" }
 ];
 
+export const DEFAULT_KITCHEN_CABINETS = [
+  { id: "cab_przyprawy", name: "Przyprawy", icon: "🧂" },
+  { id: "cab_slodkie", name: "Słodkie", icon: "🍫" },
+  { id: "cab_gotowe", name: "Gotowe produkty", icon: "🥫" },
+  { id: "cab_inne", name: "Inne", icon: "📦" }
+];
+
+export const MEAL_SLOTS = [
+  { id: "sniadanie", label: "Śniadanie", icon: "🍳" },
+  { id: "obiad", label: "Obiad", icon: "🍲" },
+  { id: "kolacja", label: "Kolacja", icon: "🥗" },
+  { id: "przekaska", label: "Przekąska", icon: "🥪" }
+];
+
 export const DEDUCT_ORDER = ["kuchnia", "lodowka", "spizarnia", "zamrazarka"];
 
 export const STATUS_META = {

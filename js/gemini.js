@@ -301,7 +301,15 @@ export async function callGeminiVision(state, apiKey, dataUrls) {
         arr.length > 1
           ? `tych ${arr.length} zrzutów ekranu / zdjęć (połącz składniki i kroki w jeden spójny przepis)`
           : "tego zrzutu ekranu"
-      }.\n${buildRecipeExtractInstructions(state)}`
+      }.
+WAŻNE: Zawsze samodzielnie wywnioskuj i uzupełnij WSZYSTKIE pola (nawet jeśli nie są wprost napisane na zdjęciu):
+- "name": czytelna polska nazwa dania
+- "mealCategory": najlepiej pasująca kategoria posiłku
+- "portions": realistyczna liczba porcji (domyślnie 2 lub 4)
+- "prepTime": szacowany całkowity czas przygotowania w minutach
+- "tags": dobierz odpowiednie tagi (np. "szybkie" jeśli <= 30 min, "keto" jeśli <= 12g węglowodanów netto/porcję, "slodkie" dla deserów/słodkich śniadań)
+- "macrosPerPortion": realistyczne kcal, białko, tłuszcz i węglowodany netto na 1 porcję
+- "ingredients" i "notes" w ponumerowanych krokach 1. 2. 3.\n${buildRecipeExtractInstructions(state)}`
     }
   ];
   for (const url of arr) {
@@ -653,4 +661,120 @@ NOWA WIADOMOŚĆ UŻYTKOWNICZKI:
 ${userMessage}`;
 
   return callGeminiUnified(apiKey, [{ text: prompt }], { expectJson: true, temperature: 0.4 });
+}
+
+export async function callGeminiCookingStepHelp(state, apiKey, recipe, stepIdx, stepText, question) {
+  const ingLines = (recipe?.ingredients || [])
+    .map((ing) => {
+      const name = getRecipeIngredientName(state, ing);
+      if (ing.mode === "status" || ing.unit === "status") return `- ${name} (przyprawa)`;
+      return `- ${name}: ${formatNum(ing.amount)} ${ing.unit}`;
+    })
+    .join("\n");
+  const availableStock = (state?.products || [])
+    .filter((p) => isCategoryIncludedInRecipes(state, p.category) && (p.mode === "status" ? p.status !== "out" : getTotalStock(p) > 0))
+    .map((p) => p.name)
+    .slice(0, 60)
+    .join(", ");
+
+  const prompt = `Jesteś pomocnym asystentem gotowania na żywo w kuchni aplikacji „Spiżarnia Domowa”.
+Użytkowniczka właśnie gotuje przepis: „${recipe?.name || "Przepis"}” i jest na KROKU ${stepIdx + 1}:
+„${stepText}”
+
+Składniki przepisu:
+${ingLines || "- brak"}
+
+Dostępne produkty w domu użytkowniczki (na wypadek zamienników):
+${availableStock || "brak listy"}
+
+PYTANIE UŻYTKOWNICZKI:
+${question}
+
+Odpowiedz po polsku BARDZO zwięźle (2–4 konkretne zdania, bez lania wody, używaj dokładnych miar g/ml/°C/min, gotowe do szybkiego przeczytania w trakcie gotowania).`;
+
+  return callGeminiUnified(apiKey, [{ text: prompt }], { expectJson: false, temperature: 0.35, fast: true });
+}
+
+export async function callGeminiGenerateFullMenu(
+  state,
+  apiKey,
+  { audienceInstruction = "", scope = "day", startDateStr = "", includeSnacks = false, customHint = "" } = {}
+) {
+  const ctx = buildAiContextSummary(state, audienceInstruction);
+  const count = scope === "week" ? 7 : 1;
+  const baseDate = startDateStr ? new Date(`${startDateStr}T12:00:00`) : new Date();
+  const daysSpec = [];
+  for (let i = 0; i < count; i++) {
+    const d = new Date(baseDate.getTime());
+    d.setDate(d.getDate() + i);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const dayNum = String(d.getDate()).padStart(2, "0");
+    const iso = `${y}-${m}-${dayNum}`;
+    daysSpec.push(`- dzień ${i + 1}: dateStr="${iso}", day="${getPolishDayName(iso)}"`);
+  }
+
+  const allowedCats = getAllCategories(state)
+    .filter((c) => c.includeInRecipes !== false)
+    .map((c) => `"${c.key}"`)
+    .join(", ");
+
+  const slotsDesc = includeSnacks
+    ? `4 posiłki dziennie: "sniadanie" (Śniadanie), "obiad" (Obiad), "przekaska" (Przekąska), "kolacja" (Kolacja)`
+    : `3 posiłki dziennie: "sniadanie" (Śniadanie), "obiad" (Obiad), "kolacja" (Kolacja)`;
+
+  const prompt = `Jesteś dietetykiem i szefem kuchni aplikacji „Spiżarnia Domowa”.
+Ułóż gotowy, różnorodny i praktyczny jadłospis na ${count === 1 ? "1 dzień" : "cały tydzień (7 dni)"} — ${slotsDesc}.
+Priorytetowo wykorzystuj OTWARTE OPAKOWANIA, KRÓTKIE TERMINY i obecne zapasy w domu (zero marnowania!). Możesz też wykorzystywać pasujące ZAPISANE PRZEPISY UŻYTKOWNICZKI (wpisując ich "recipeId" jeśli używasz zapisanego przepisu).
+${customHint ? `DODATKOWE ŻYCZENIE UŻYTKOWNICZKI: ${customHint}\n` : ""}
+Dni do zaplanowania:
+${daysSpec.join("\n")}
+
+Zwróć WYŁĄCZNIE poprawny JSON po polsku:
+{
+  "summary": "Krótkie 1-2 zdaniowe podsumowanie jadłospisu",
+  "days": [
+    {
+      "dateStr": "${startDateStr || getDateStrWithOffset(0)}",
+      "day": "Poniedziałek",
+      "meals": [
+        {
+          "slot": "sniadanie",
+          "title": "Nazwa śniadania",
+          "recipeId": null,
+          "isKeto": true,
+          "macrosSummary": "~380 kcal · W: 5g",
+          "prepNote": ""
+        },
+        {
+          "slot": "obiad",
+          "title": "Nazwa obiadu",
+          "recipeId": null,
+          "isKeto": true,
+          "macrosSummary": "~520 kcal · W: 7g",
+          "prepNote": "np. 🧊 Wyjąć mięso rano"
+        },
+        {
+          "slot": "kolacja",
+          "title": "Nazwa kolacji",
+          "recipeId": null,
+          "isKeto": true,
+          "macrosSummary": "~340 kcal · W: 6g",
+          "prepNote": ""
+        }
+      ]
+    }
+  ],
+  "missingIngredients": [
+    { "name": "Brokuł", "amount": 1, "unit": "szt.", "category": "Warzywa" }
+  ]
+}
+Dozwolone wartości "slot": "sniadanie", "obiad", "kolacja"${includeSnacks ? ', "przekaska"' : ""}.
+Dozwolone kategorie w missingIngredients: ${allowedCats}.
+Dozwolone jednostki w missingIngredients: "g", "kg", "ml", "l", "szt.".
+
+DANE DOMU:
+${ctx}`;
+
+  return callGeminiUnified(apiKey, [{ text: prompt }], { expectJson: true, temperature: 0.45 });
 }
