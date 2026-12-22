@@ -1320,9 +1320,20 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
           </div>
         `;
 
+        const locGenitiveMap = {
+          lodowka: "Lodówki",
+          kuchnia: "Kuchni",
+          spizarnia: "Spiżarni",
+          zamrazarka: "Zamrażarki"
+        };
+        const locGenitive = locGenitiveMap[active3DZone] || locMeta?.label || active3DZone;
+        const addHereLabel = activeSecMeta
+          ? `+ Dodaj produkt do ${locGenitive} (${activeSecMeta.name})`
+          : `+ Dodaj produkt do ${locGenitive}`;
+
         const emptyLabel = activeSecMeta
-          ? `Brak produktów na półce „${escapeHtml(activeSecMeta.name)}” — kliknij „+ Dodaj tu” albo przenieś tu produkt plakietką półki na karcie.`
-          : `Brak produktów w strefie „${escapeHtml(locMeta?.label || active3DZone)}” — kliknij „+ Dodaj tu”, aby włożyć pierwszy produkt.`;
+          ? `Brak produktów na półce „${escapeHtml(activeSecMeta.name)}” — użyj przycisku powyżej albo przenieś tu produkt plakietką półki na karcie.`
+          : `Brak produktów w strefie „${escapeHtml(locMeta?.label || active3DZone)}” — użyj przycisku powyżej, aby dodać pierwszy produkt.`;
 
         const trayBody =
           zItems.length > 0
@@ -1338,15 +1349,13 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
                 <span>${escapeHtml(locMeta?.label || active3DZone)}</span>
                 <span class="muted" style="font-weight:500; font-size:0.86rem;">(${zItems.length})</span>
               </div>
-              <div class="drawer-header-actions">
-                <button type="button" class="btn btn-sm btn-primary" data-action="add-prod-to-loc" data-loc="${escapeHtml(active3DZone)}" data-shelf-id="${
-                  active3DZone !== "kuchnia" && curSec !== "all" ? escapeHtml(curSec) : ""
-                }" data-cab-id="${
-                  active3DZone === "kuchnia" && curSec !== "all" ? escapeHtml(curSec) : ""
-                }">+ Dodaj tu</button>
-                <button type="button" class="icon-btn" data-action="close-3d-tray" title="Zamknij mebel">✕</button>
-              </div>
+              <button type="button" class="btn btn-sm btn-ghost scene3d-close-btn" data-action="close-3d-tray" title="Zamknij widok strefy">Zamknij ✕</button>
             </div>
+            <button type="button" class="btn btn-primary scene3d-add-here-btn" data-action="add-prod-to-loc" data-loc="${escapeHtml(active3DZone)}" data-shelf-id="${
+              active3DZone !== "kuchnia" && curSec !== "all" ? escapeHtml(curSec) : ""
+            }" data-cab-id="${
+              active3DZone === "kuchnia" && curSec !== "all" ? escapeHtml(curSec) : ""
+            }">${escapeHtml(addHereLabel)}</button>
             ${sectionsBarHtml}
             ${trayBody}
           </div>

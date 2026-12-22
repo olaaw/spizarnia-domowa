@@ -5669,3 +5669,5 @@ body {
 .search-loc-right{display:inline-flex;align-items:center;gap:6px}
 .global-search-results{max-height:66vh;overflow-y:auto;display:flex;flex-direction:column;gap:10px}
 .shop-history-actions{display:inline-flex;align-items:center;gap:6px}
+.scene3d-close-btn{color:#b9ccc1;padding:6px 10px;border:1px solid #2a3530;border-radius:10px;white-space:nowrap}
+.scene3d-add-here-btn{width:100%;margin:6px 0 10px;justify-content:center;font-weight:600}
