@@ -42,6 +42,36 @@ export const DEFAULT_KITCHEN_CABINETS = [
   { id: "cab_inne", name: "Inne", icon: "📦" }
 ];
 
+export const DEFAULT_ZONE_SECTIONS = {
+  lodowka: [
+    { id: "sec_lod_nabial", name: "Nabiał i jajka", icon: "🥛" },
+    { id: "sec_lod_warzywa", name: "Warzywa i owoce", icon: "🥦" },
+    { id: "sec_lod_wedliny", name: "Wędliny i mięso", icon: "🥓" },
+    { id: "sec_lod_sloiki", name: "Słoiki i sosy", icon: "🥫" },
+    { id: "sec_lod_napoje", name: "Napoje", icon: "🥤" },
+    { id: "sec_lod_inne", name: "Inne", icon: "📦" }
+  ],
+  kuchnia: DEFAULT_KITCHEN_CABINETS,
+  spizarnia: [
+    { id: "sec_spi_sypkie", name: "Sypkie", icon: "🌾" },
+    { id: "sec_spi_przetwory", name: "Przetwory i puszki", icon: "🥫" },
+    { id: "sec_spi_przyprawy", name: "Przyprawy i dodatki", icon: "🧂" },
+    { id: "sec_spi_napoje", name: "Napoje", icon: "🥤" },
+    { id: "sec_spi_slodycze", name: "Słodycze i przekąski", icon: "🍫" },
+    { id: "sec_spi_warzywa", name: "Warzywa i owoce", icon: "🥔" },
+    { id: "sec_spi_dom", name: "Dom i apteczka", icon: "🧴" },
+    { id: "sec_spi_inne", name: "Inne", icon: "📦" }
+  ],
+  zamrazarka: [
+    { id: "sec_zam_mieso", name: "Mięso i ryby", icon: "🥩" },
+    { id: "sec_zam_warzywa", name: "Warzywa i owoce", icon: "🥦" },
+    { id: "sec_zam_gotowe", name: "Gotowe i mrożonki", icon: "🥟" },
+    { id: "sec_zam_slodkie", name: "Lody i słodkie", icon: "🍨" },
+    { id: "sec_zam_pieczywo", name: "Pieczywo", icon: "🥖" },
+    { id: "sec_zam_inne", name: "Inne", icon: "📦" }
+  ]
+};
+
 export const MEAL_SLOTS = [
   { id: "sniadanie", label: "Śniadanie", icon: "🍳" },
   { id: "obiad", label: "Obiad", icon: "🍲" },

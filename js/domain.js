@@ -7,6 +7,7 @@ import {
   DEFAULT_RECIPE_CATEGORIES,
   DEFAULT_RECIPE_RULES,
   DEFAULT_SHOPPING_LIST,
+  DEFAULT_ZONE_SECTIONS,
   LOCATIONS,
   SHOPPING_HISTORY_MAX_DAYS,
   SHOPPING_HISTORY_MAX_ITEMS,
@@ -89,12 +90,116 @@ export function guessKitchenCabinetIdForCategory(category) {
 }
 
 export function resolveProductKitchenCabinetId(state, product) {
-  if (!product) return "cab_inne";
-  const cabinets = getKitchenCabinets(state);
-  if (product.kitchenCabinetId && cabinets.some((c) => c.id === product.kitchenCabinetId)) {
-    return product.kitchenCabinetId;
+  return resolveProductZoneSectionId(state, product, "kuchnia");
+}
+
+export function getZoneSections(state, locId) {
+  if (locId === "kuchnia") {
+    return getKitchenCabinets(state).map((c) => ({ ...c, location: "kuchnia" }));
   }
-  return guessKitchenCabinetIdForCategory(product.category);
+  const defaults = DEFAULT_ZONE_SECTIONS[locId] || [];
+  const builtIn = defaults.map((s) => ({ ...s, location: locId, builtIn: true }));
+  const builtInIds = new Set(builtIn.map((s) => s.id));
+  const custom = (Array.isArray(state?.shelves) ? state.shelves : [])
+    .filter((sh) => sh && sh.id && sh.name && !builtInIds.has(sh.id) && (!sh.location || sh.location === locId))
+    .map((sh) => ({ id: sh.id, name: sh.name, icon: sh.icon || "🗄️", location: sh.location || locId, builtIn: false }));
+  const inneIdx = builtIn.findIndex((s) => s.id.endsWith("_inne"));
+  if (inneIdx >= 0 && custom.length > 0) {
+    return [...builtIn.slice(0, inneIdx), ...custom, ...builtIn.slice(inneIdx)];
+  }
+  return [...builtIn, ...custom];
+}
+
+export function guessZoneSectionId(locId, category, itemName = "") {
+  if (locId === "kuchnia") {
+    return guessKitchenCabinetIdForCategory(category);
+  }
+  if (locId === "lodowka") {
+    if (category === "Nabiał") return "sec_lod_nabial";
+    if (category === "Warzywa" || category === "Owoce") return "sec_lod_warzywa";
+    if (category === "Wędliny" || category === "Mięso i ryby") return "sec_lod_wedliny";
+    if (category === "Przetwory" || category === "Przyprawy") return "sec_lod_sloiki";
+    if (category === "Napoje") return "sec_lod_napoje";
+    return "sec_lod_inne";
+  }
+  if (locId === "spizarnia") {
+    if (category === "Sypkie" || category === "Pieczywo") return "sec_spi_sypkie";
+    if (category === "Przetwory") return "sec_spi_przetwory";
+    if (category === "Przyprawy") return "sec_spi_przyprawy";
+    if (category === "Napoje" || category === "Nabiał") return "sec_spi_napoje";
+    if (category === "Słodycze") return "sec_spi_slodycze";
+    if (category === "Warzywa" || category === "Owoce") return "sec_spi_warzywa";
+    if (category === "Apteczka" || category === "Chemia") return "sec_spi_dom";
+    return "sec_spi_inne";
+  }
+  if (locId === "zamrazarka") {
+    if (category === "Mięso i ryby" || category === "Wędliny") return "sec_zam_mieso";
+    if (category === "Warzywa" || category === "Owoce") return "sec_zam_warzywa";
+    if (category === "Pieczywo") return "sec_zam_pieczywo";
+    if (category === "Słodycze") return "sec_zam_slodkie";
+    if (category === "Mrożonki") {
+      const n = normSimple(itemName);
+      if (/lody|sorbet/.test(n)) return "sec_zam_slodkie";
+      if (/kurczak|indyk|wolow|wieprz|schab|mielon|ryb|losos|dorsz|krewetk|mieso/.test(n)) return "sec_zam_mieso";
+      if (/truskawk|malin|borowk|jagod|owoc|warzyw|szpinak|brokul|kalafior|groszek|fasolk|boczniak|grzyb/.test(n)) {
+        return "sec_zam_warzywa";
+      }
+      return "sec_zam_gotowe";
+    }
+    return "sec_zam_inne";
+  }
+  return "";
+}
+
+export function resolveProductZoneSectionId(state, product, locId) {
+  const sections = getZoneSections(state, locId);
+  const validIds = new Set(sections.map((s) => s.id));
+  const fallbackId = sections.find((s) => s.id.endsWith("_inne"))?.id || sections[0]?.id || "";
+  if (!product) return fallbackId;
+
+  const perZone = product.zoneShelves && typeof product.zoneShelves === "object" ? product.zoneShelves[locId] : "";
+  if (perZone && validIds.has(perZone)) return perZone;
+
+  if (locId === "kuchnia") {
+    if (product.kitchenCabinetId && validIds.has(product.kitchenCabinetId)) {
+      return product.kitchenCabinetId;
+    }
+  } else if (product.shelfId && validIds.has(product.shelfId)) {
+    return product.shelfId;
+  }
+
+  // Match custom shelf/cabinet whose name matches product category (e.g. custom "Warzywa" shelf in Kuchnia)
+  const catNorm = normSimple(product.category || "");
+  if (catNorm) {
+    const matchingCustom = sections.find((s) => !s.builtIn && normSimple(s.name) === catNorm);
+    if (matchingCustom) return matchingCustom.id;
+  }
+
+  const guessed = guessZoneSectionId(locId, product.category, product.name);
+  return validIds.has(guessed) ? guessed : fallbackId;
+}
+
+export function getProductZoneSectionMeta(state, product, locId) {
+  const sections = getZoneSections(state, locId);
+  const id = resolveProductZoneSectionId(state, product, locId);
+  return sections.find((s) => s.id === id) || sections[sections.length - 1] || { id: "", name: "Inne", icon: "📦" };
+}
+
+export function setProductZoneSection(product, locId, sectionId) {
+  if (!product || !locId) return;
+  if (!product.zoneShelves || typeof product.zoneShelves !== "object") {
+    product.zoneShelves = {};
+  }
+  if (sectionId) {
+    product.zoneShelves[locId] = sectionId;
+  } else {
+    delete product.zoneShelves[locId];
+  }
+  if (locId === "kuchnia") {
+    product.kitchenCabinetId = sectionId || "";
+  } else {
+    product.shelfId = sectionId || "";
+  }
 }
 
 export function guessRecipeMealCategory(recipe) {

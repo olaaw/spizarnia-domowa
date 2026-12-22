@@ -71,6 +71,10 @@ window.__SPIZARNIA_BOOTED__ = true;
   const getKitchenCabinets = () => Domain.getKitchenCabinets(state);
   const guessKitchenCabinetIdForCategory = (cat) => Domain.guessKitchenCabinetIdForCategory(cat);
   const resolveProductKitchenCabinetId = (prod) => Domain.resolveProductKitchenCabinetId(state, prod);
+  const getZoneSections = (locId) => Domain.getZoneSections(state, locId);
+  const resolveProductZoneSectionId = (prod, locId) => Domain.resolveProductZoneSectionId(state, prod, locId);
+  const getProductZoneSectionMeta = (prod, locId) => Domain.getProductZoneSectionMeta(state, prod, locId);
+  const setProductZoneSection = (prod, locId, secId) => Domain.setProductZoneSection(prod, locId, secId);
   const getPantryStaples = () => Domain.getPantryStaples(state);
   const isPantryStapleName = (name) => Domain.isPantryStapleName(state, name);
   const findMatchingStaple = (name) => Domain.findMatchingStaple(state, name);
@@ -163,7 +167,10 @@ window.__SPIZARNIA_BOOTED__ = true;
   let pantryGroupMode = "view3d"; // view3d | categories | shelves
   let activeOpenShelfId = null; // currently slid-out drawer in Shelves cabinet view
   let active3DZone = null; // currently opened furniture zone in 3D view (lodowka | zamrazarka | kuchnia | spizarnia)
-  let activeKitchenCabinetId = "all"; // all | cab_przyprawy | cab_slodkie | cab_gotowe | cab_inne | custom
+  let activeZoneShelf = {}; // zone -> sectionId | "all"
+  let activeKitchenCabinetId = "all"; // legacy alias synced with activeZoneShelf.kuchnia
+  let quickShelfContext = null; // { productId, locId }
+  let openShopLocPickerId = null; // shopping item id with open destination picker
   let pantry3DInstance = null;
 
   function destroyPantry3D() {
@@ -416,22 +423,47 @@ window.__SPIZARNIA_BOOTED__ = true;
     return getOrderedCategoriesByKeys(listOrder);
   }
 
+  function createCustomSectionInZone(locId, rawName) {
+    const clean = String(rawName || "").trim();
+    if (!clean || !locId) return null;
+    if (locId === "kuchnia") {
+      if (!Array.isArray(state.kitchenCabinets)) state.kitchenCabinets = [];
+      const existing = getZoneSections("kuchnia").find((s) => normSimple(s.name) === normSimple(clean));
+      if (existing) return existing;
+      const newCab = { id: uid("cab"), name: clean, icon: "🗄️" };
+      state.kitchenCabinets.push(newCab);
+      populateKitchenCabinetSelect();
+      return { ...newCab, location: "kuchnia", builtIn: false };
+    }
+    if (!Array.isArray(state.shelves)) state.shelves = [];
+    const existing = getZoneSections(locId).find((s) => normSimple(s.name) === normSimple(clean));
+    if (existing) return existing;
+    const newShelf = { id: uid("sh"), name: clean, icon: "🗄️", location: locId };
+    state.shelves.push(newShelf);
+    populateShelfSelect();
+    return { ...newShelf, builtIn: false };
+  }
+
   function populateShelfSelect() {
     const sel = document.getElementById("prod-shelf");
     if (!sel) return;
     const prev = sel.value;
-    const shelves = Array.isArray(state?.shelves) ? state.shelves : [];
-    sel.innerHTML = [
-      `<option value="">— Bez przypisanej półki —</option>`,
-      ...shelves.map((s) => {
-        const locObj = LOCATIONS.find((l) => l.id === s.location);
-        const locStr = locObj ? ` (${locObj.label})` : "";
-        return `<option value="${escapeHtml(s.id)}">${escapeHtml(s.icon || "🗄️")} ${escapeHtml(s.name)}${locStr}</option>`;
+    const nonKitchenLocs = LOCATIONS.filter((l) => l.id !== "kuchnia");
+    const validValues = new Set([""]);
+    const groupsHtml = nonKitchenLocs
+      .map((loc) => {
+        const secs = getZoneSections(loc.id);
+        const opts = secs
+          .map((s) => {
+            validValues.add(s.id);
+            return `<option value="${escapeHtml(s.id)}">${escapeHtml(s.icon || "🗄️")} ${escapeHtml(s.name)}</option>`;
+          })
+          .join("");
+        return `<optgroup label="${loc.icon} ${escapeHtml(loc.label)}">${opts}</optgroup>`;
       })
-    ].join("");
-    if (prev && shelves.some((s) => s.id === prev)) {
-      sel.value = prev;
-    }
+      .join("");
+    sel.innerHTML = `<option value="">(Automatycznie wg produktu)</option>${groupsHtml}`;
+    sel.value = prev && validValues.has(prev) ? prev : "";
   }
 
   function populateKitchenCabinetSelect() {
@@ -550,7 +582,65 @@ window.__SPIZARNIA_BOOTED__ = true;
 
   let toastTimer = null;
   let toastUndoHandler = null;
-  function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
+  function askDialog({ message, withInput = false, okLabel = "OK", cancelLabel = "Anuluj", danger = false }) {
+  return new Promise((resolve) => {
+    const wrap = document.createElement("div");
+    wrap.className = "ask-dialog-backdrop";
+    const box = document.createElement("div");
+    box.className = "ask-dialog";
+    box.setAttribute("role", "dialog");
+    const msg = document.createElement("p");
+    msg.className = "ask-dialog-msg";
+    msg.textContent = message;
+    box.appendChild(msg);
+    let input = null;
+    if (withInput) {
+      input = document.createElement("input");
+      input.type = "text";
+      input.className = "ask-dialog-input";
+      box.appendChild(input);
+    }
+    const row = document.createElement("div");
+    row.className = "ask-dialog-actions";
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "btn";
+    cancel.textContent = cancelLabel;
+    const ok = document.createElement("button");
+    ok.type = "button";
+    ok.className = "btn " + (danger ? "btn-danger" : "btn-primary");
+    ok.textContent = okLabel;
+    row.append(cancel, ok);
+    box.appendChild(row);
+    wrap.appendChild(box);
+    document.body.appendChild(wrap);
+    const done = (val) => {
+      wrap.remove();
+      resolve(val);
+    };
+    cancel.addEventListener("click", () => done(withInput ? null : false));
+    ok.addEventListener("click", () => done(withInput ? input.value : true));
+    wrap.addEventListener("click", (ev) => {
+      if (ev.target === wrap) done(withInput ? null : false);
+    });
+    wrap.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape") done(withInput ? null : false);
+      if (ev.key === "Enter" && withInput) done(input.value);
+    });
+    (input || ok).focus();
+  });
+}
+
+function askConfirm(message) {
+  const isDelete = /^(Usuń|Wyczyść|Czy na pewno)/.test(message);
+  return askDialog({ message, okLabel: isDelete ? "Tak, usuń" : "Tak", cancelLabel: isDelete ? "Anuluj" : "Nie", danger: isDelete });
+}
+
+function askPrompt(message) {
+  return askDialog({ message, withInput: true, okLabel: "Dodaj" });
+}
+
+function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     const el = document.getElementById("toast");
     const msgEl = document.getElementById("toast-msg");
     const undoBtn = document.getElementById("toast-undo");
@@ -793,6 +883,78 @@ window.__SPIZARNIA_BOOTED__ = true;
   }
 
   // Render: Pantry
+  function renderHomeStockSearchCardsHtml(rawQuery) {
+    const trimmed = String(rawQuery || "").trim();
+    const qLower = trimmed.toLowerCase();
+    if (!qLower) {
+      return `<div class="muted" style="text-align:center; padding:14px 6px;">Wpisz nazwę produktu (np. <strong>mąka</strong>, <strong>jajka</strong>, <strong>mleko</strong>), aby od razu zobaczyć gdzie i ile masz w całym domu.</div>`;
+    }
+    const matches = state.products.filter(
+      (p) =>
+        p.name.toLowerCase().includes(qLower) ||
+        (p.category || "").toLowerCase().includes(qLower)
+    );
+    if (matches.length === 0) {
+      return `
+        <div class="empty-state">
+          Nie masz <strong>„${escapeHtml(trimmed)}”</strong> w żadnym miejscu w domu<br />
+          <span class="muted">(❄️ Lodówka: brak · 🥣 Kuchnia: brak · 📦 Spiżarnia: brak · 🧊 Zamrażarka: brak)</span>
+          <div style="margin-top:12px; display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm btn-primary" data-action="add-query-to-shop" data-query="${escapeHtml(trimmed)}">🛒 Dopisz „${escapeHtml(trimmed)}” do zakupów</button>
+          </div>
+        </div>
+      `;
+    }
+
+    return matches
+      .map((p) => {
+        const step = p.mode === "quantity" ? getStepForUnit(p.unit) : 1;
+        const rowsHtml = LOCATIONS.map((l) => {
+          if (p.mode === "status") {
+            const inLoc = (p.location || "kuchnia") === l.id && p.status !== "out";
+            const isAssignedLoc = (p.location || "kuchnia") === l.id;
+            const sec = isAssignedLoc ? getProductZoneSectionMeta(p, l.id) : null;
+            const statusLabel = isAssignedLoc
+              ? ({ ok: "🟢 mam", low: "🟡 kończy się", out: "brak" }[p.status] || "mam")
+              : "brak";
+            return `
+              <div class="search-loc-row ${inLoc ? "" : "is-none"}">
+                <span>${l.icon} ${l.label}${sec ? ` <span class="muted" style="font-size:0.78rem;">· ${escapeHtml(sec.name)}</span>` : ""}</span>
+                <strong>${statusLabel}</strong>
+              </div>
+            `;
+          }
+          const amt = Number(p.stock?.[l.id]) || 0;
+          const has = amt > 0;
+          const sec = has ? getProductZoneSectionMeta(p, l.id) : null;
+          return `
+            <div class="search-loc-row ${has ? "" : "is-none"}">
+              <span>${l.icon} ${l.label}${sec ? ` <span class="muted" style="font-size:0.78rem;">· ${escapeHtml(sec.name)}</span>` : ""}</span>
+              <span class="search-loc-right">
+                ${has ? `<button type="button" class="qty-btn" data-action="adj-stock" data-loc="${l.id}" data-delta="${-step}" title="Odejmij">−</button>` : ""}
+                <strong>${has ? formatStockValue(amt, p) : "brak"}</strong>
+                <button type="button" class="qty-btn" data-action="adj-stock" data-loc="${l.id}" data-delta="${step}" title="Dodaj w tym miejscu">+</button>
+              </span>
+            </div>
+          `;
+        }).join("");
+
+        return `
+          <article class="product-card search-result-card" data-id="${p.id}">
+            <div class="prod-top">
+              <h3 class="prod-title">${escapeHtml(p.name)}</h3>
+              <div style="display:flex; gap:4px;">
+                <button type="button" class="btn btn-sm btn-ghost" data-action="add-to-shop" title="Dodaj na listę zakupów">🛒</button>
+                <button type="button" class="btn btn-sm btn-ghost" data-action="edit-product" title="Edytuj">✏️</button>
+              </div>
+            </div>
+            <div class="search-loc-list">${rowsHtml}</div>
+          </article>
+        `;
+      })
+      .join("");
+  }
+
   function renderPantry() {
     const summaryEl = document.getElementById("pantry-summary-line");
     const totalCount = state.products.length;
@@ -808,7 +970,7 @@ window.__SPIZARNIA_BOOTED__ = true;
     const prepBar = document.getElementById("pantry-prep-reminders");
     if (prepBar) {
       const planCount = (state.mealPlan || []).length;
-      const notes = (state.mealPlan || []).filter((m) => m.prepNote && m.prepNote.trim());
+      const notes = (state.mealPlan || []).filter((m) => m.prepNote && m.prepNote.trim() && !m.prepDone);
       if (planCount === 0 && notes.length === 0) {
         prepBar.classList.add("hidden");
         prepBar.innerHTML = "";
@@ -827,7 +989,7 @@ window.__SPIZARNIA_BOOTED__ = true;
                    const title = rec ? rec.name : m.customTitle || "Posiłek";
                    return `<span class="prep-reminder-pill">${escapeHtml(m.day)} (${escapeHtml(title)}): ${escapeHtml(
                      m.prepNote
-                   )}</span>`;
+                   )} <button type="button" class="prep-done-btn" data-prep-done="${escapeHtml(m.id)}">✓ Zrobione</button></span>`;
                  })
                  .join("")}`
             : "";
@@ -841,10 +1003,27 @@ window.__SPIZARNIA_BOOTED__ = true;
 
     const q = pantrySearch.trim().toLowerCase();
 
+    // When searching by text, always search across the ENTIRE home regardless of active zone/scope filters!
+    if (q) {
+      destroyPantry3D();
+      const matchCount = state.products.filter(
+        (p) => p.name.toLowerCase().includes(q) || (p.category || "").toLowerCase().includes(q)
+      ).length;
+      listEl.innerHTML = `
+        <div class="pantry-search-direct-panel">
+          <div class="pantry-search-direct-header">
+            <strong>🔍 „${escapeHtml(pantrySearch.trim())}” — stan w całym domu (${matchCount})</strong>
+            <button type="button" class="btn btn-sm btn-secondary" data-action="clear-pantry-search-3d">🧊 Wróć do Widoku 3D</button>
+          </div>
+          <div class="cards-grid">
+            ${renderHomeStockSearchCardsHtml(pantrySearch)}
+          </div>
+        </div>
+      `;
+      return;
+    }
+
     const filtered = state.products.filter((p) => {
-      if (q && !p.name.toLowerCase().includes(q) && !p.category.toLowerCase().includes(q)) {
-        return false;
-      }
       if (pantryScopeFilter === "food" && !isCategoryIncludedInRecipes(p.category)) return false;
       if (pantryScopeFilter === "nonfood" && isCategoryIncludedInRecipes(p.category)) return false;
       if (locationFilter === "all") return true;
@@ -856,6 +1035,7 @@ window.__SPIZARNIA_BOOTED__ = true;
     });
 
     if (filtered.length === 0) {
+      destroyPantry3D();
       listEl.innerHTML = `<div class="empty-state">Brak produktów pasujących do filtra.</div>`;
       return;
     }
@@ -878,6 +1058,12 @@ window.__SPIZARNIA_BOOTED__ = true;
           ? `<img src="${prodImgSrc}" alt="${escapeHtml(p.name)}" class="prod-thumb" data-action="zoom-prod-img" />`
           : "";
 
+        const renderShelfPill = (locId, inline = false) => {
+          const sec = getProductZoneSectionMeta(p, locId);
+          const cls = inline ? "prod-shelf-pill prod-shelf-pill-inline" : "prod-shelf-pill";
+          return `<button type="button" class="${cls}" data-action="quick-pick-shelf" data-loc="${escapeHtml(locId)}" title="Zmień półkę / szafkę jednym kliknięciem">${escapeHtml(sec.icon || "🗄️")} ${escapeHtml(sec.name)} ▾</button>`;
+        };
+
         if (p.mode === "status") {
           const locObj = LOCATIONS.find((l) => l.id === p.location) || LOCATIONS[1];
           return `
@@ -889,7 +1075,10 @@ window.__SPIZARNIA_BOOTED__ = true;
                 </div>
                 <button class="btn btn-sm btn-ghost" data-action="edit-product" title="Edytuj">✏️</button>
               </div>
-              <div class="muted" style="font-size:0.82rem">${locObj.icon} ${locObj.label}</div>
+              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <span class="muted" style="font-size:0.82rem">${locObj.icon} ${locObj.label}</span>
+                ${renderShelfPill(locObj.id, true)}
+              </div>
               <div class="status-pills">
                 <button class="status-pill-btn ${p.status === "ok" ? "active-ok" : ""}" data-action="set-status" data-status="ok">🟢 Mam</button>
                 <button class="status-pill-btn ${p.status === "low" ? "active-low" : ""}" data-action="set-status" data-status="low">🟡 Kończy się</button>
@@ -935,6 +1124,7 @@ window.__SPIZARNIA_BOOTED__ = true;
                       <div class="loc-row-left">
                         <span>${l.icon}</span>
                         <span>${l.label}</span>
+                        ${!active3DZone ? renderShelfPill(l.id, true) : ""}
                       </div>
                       <div class="loc-qty-controls">
                         <button class="qty-btn" data-action="adj-stock" data-loc="${l.id}" data-delta="${-step}" title="Odejmij">−</button>
@@ -973,7 +1163,7 @@ window.__SPIZARNIA_BOOTED__ = true;
               <button class="btn btn-sm btn-ghost" data-action="edit-product" title="Edytuj">✏️</button>
             </div>
             <div class="prod-total-line">
-              Łącznie: <strong>${formatStockValue(total, p)}</strong> ${statusBadge} ${expBadge} ${openedBadge}
+              Łącznie: <strong>${formatStockValue(total, p)}</strong> ${active3DZone ? renderShelfPill(active3DZone, true) : ""} ${statusBadge} ${expBadge} ${openedBadge}
             </div>
             ${expDetailsHtml}
             <div class="loc-breakdown">${locRowsHtml}</div>
@@ -991,10 +1181,13 @@ window.__SPIZARNIA_BOOTED__ = true;
       const low = isProductLow(p);
       const out = isProductOut(p);
       const rowCls = out ? "is-out" : low ? "is-low" : "";
+      const shelfPillCompact = active3DZone
+        ? `<button type="button" class="prod-shelf-pill prod-shelf-pill-inline" data-action="quick-pick-shelf" data-loc="${escapeHtml(active3DZone)}" title="Zmień półkę">${escapeHtml(getProductZoneSectionMeta(p, active3DZone).icon || "🗄️")} ${escapeHtml(getProductZoneSectionMeta(p, active3DZone).name)} ▾</button>`
+        : "";
       if (p.mode === "status") {
         return `
           <div class="compact-pantry-row product-card-ref ${rowCls}" data-id="${p.id}">
-            <div class="compact-pantry-name">${escapeHtml(p.name)}</div>
+            <div class="compact-pantry-name">${escapeHtml(p.name)} ${shelfPillCompact}</div>
             <div class="compact-pantry-controls">
               <button class="status-pill-btn ${p.status === "ok" ? "active-ok" : ""}" data-action="set-status" data-status="ok">🟢 Mam</button>
               <button class="status-pill-btn ${p.status === "low" ? "active-low" : ""}" data-action="set-status" data-status="low">🟡 Kończy się</button>
@@ -1028,7 +1221,7 @@ window.__SPIZARNIA_BOOTED__ = true;
       return `
         <div class="compact-pantry-row product-card-ref ${rowCls}" data-id="${p.id}">
           <div class="compact-pantry-name">
-            ${escapeHtml(p.name)} <span class="muted">(${formatNum(getTotalStock(p))} ${p.unit})</span> ${expBadge}
+            ${escapeHtml(p.name)} <span class="muted">(${formatNum(getTotalStock(p))} ${p.unit})</span> ${shelfPillCompact} ${expBadge}
           </div>
           <div class="compact-pantry-controls">
             ${ctrlHtml}
@@ -1039,16 +1232,14 @@ window.__SPIZARNIA_BOOTED__ = true;
     };
 
     if (pantryGroupMode === "view3d") {
-      // If user is searching by text or viewing a quick alert filter, show direct results with location badges immediately!
-      if (q || locationFilter === "opened" || locationFilter === "low" || locationFilter === "expiring") {
+      if (locationFilter === "opened" || locationFilter === "low" || locationFilter === "expiring") {
         destroyPantry3D();
-        const headingText = q
-          ? `🔍 Wyniki wyszukiwania dla „${escapeHtml(pantrySearch.trim())}” (${filtered.length})`
-          : locationFilter === "opened"
-          ? `🔓 Otwarte opakowania (${filtered.length})`
-          : locationFilter === "low"
-          ? `⚠️ Kończy się (${filtered.length})`
-          : `⏰ Krótki termin (${filtered.length})`;
+        const headingText =
+          locationFilter === "opened"
+            ? `🔓 Otwarte opakowania (${filtered.length})`
+            : locationFilter === "low"
+            ? `⚠️ Kończy się (${filtered.length})`
+            : `⏰ Krótki termin (${filtered.length})`;
         listEl.innerHTML = `
           <div class="pantry-search-direct-panel">
             <div class="pantry-search-direct-header">
@@ -1083,51 +1274,54 @@ window.__SPIZARNIA_BOOTED__ = true;
       if (active3DZone) {
         const locMeta = LOCATIONS.find((l) => l.id === active3DZone);
         const allZoneItems = zoneItemsMap[active3DZone] || [];
-        let zItems = allZoneItems;
-        let kitchenCabinetsBarHtml = "";
+        const sections = getZoneSections(active3DZone);
+        const validIds = new Set(sections.map((s) => s.id));
+        const curSec =
+          activeZoneShelf[active3DZone] && validIds.has(activeZoneShelf[active3DZone])
+            ? activeZoneShelf[active3DZone]
+            : "all";
+        activeZoneShelf[active3DZone] = curSec;
 
-        if (active3DZone === "kuchnia") {
-          const cabinets = getKitchenCabinets();
-          if (activeKitchenCabinetId !== "all" && !cabinets.some((c) => c.id === activeKitchenCabinetId)) {
-            activeKitchenCabinetId = "all";
-          }
-          const cabCounts = {};
-          cabinets.forEach((c) => {
-            cabCounts[c.id] = 0;
-          });
-          allZoneItems.forEach((p) => {
-            const cid = resolveProductKitchenCabinetId(p);
-            cabCounts[cid] = (cabCounts[cid] || 0) + 1;
-          });
-          if (activeKitchenCabinetId !== "all") {
-            zItems = allZoneItems.filter((p) => resolveProductKitchenCabinetId(p) === activeKitchenCabinetId);
-          }
-          kitchenCabinetsBarHtml = `
-            <div class="kitchen-cabinets-bar" id="kitchen-cabinets-bar">
-              <button type="button" class="chip ${activeKitchenCabinetId === "all" ? "active" : ""}" data-action="select-kitchen-cabinet" data-cab-id="all">
-                Wszystkie (${allZoneItems.length})
-              </button>
-              ${cabinets
-                .map(
-                  (c) => `
-                  <button type="button" class="chip ${activeKitchenCabinetId === c.id ? "active" : ""}" data-action="select-kitchen-cabinet" data-cab-id="${escapeHtml(
-                    c.id
-                  )}">
-                    ${escapeHtml(c.icon || "🗄️")} ${escapeHtml(c.name)} (${cabCounts[c.id] || 0})
-                  </button>`
-                )
-                .join("")}
-              <button type="button" class="chip chip-add-cab" data-action="add-kitchen-cabinet" title="Dodaj własną szafkę w Kuchni">+ Szafka</button>
-            </div>
-          `;
-        }
+        const secCounts = {};
+        sections.forEach((s) => {
+          secCounts[s.id] = 0;
+        });
+        allZoneItems.forEach((p) => {
+          const sid = resolveProductZoneSectionId(p, active3DZone);
+          secCounts[sid] = (secCounts[sid] || 0) + 1;
+        });
 
-        const activeCabMeta =
-          active3DZone === "kuchnia" && activeKitchenCabinetId !== "all"
-            ? getKitchenCabinets().find((c) => c.id === activeKitchenCabinetId)
-            : null;
-        const emptyLabel = activeCabMeta
-          ? `Brak produktów w szafce „${escapeHtml(activeCabMeta.name)}” — kliknij „+ Dodaj tu”, aby włożyć pierwszy produkt.`
+        const zItems =
+          curSec === "all"
+            ? allZoneItems
+            : allZoneItems.filter((p) => resolveProductZoneSectionId(p, active3DZone) === curSec);
+
+        // Hide empty (0) built-in sections so they don't clutter the bar; ALWAYS show user's custom shelves (+ currently selected section)
+        const visibleSections = sections.filter(
+          (s) => !s.builtIn || (secCounts[s.id] || 0) > 0 || curSec === s.id
+        );
+        const addBtnLabel = active3DZone === "kuchnia" ? "+ Szafka" : "+ Półka";
+        const activeSecMeta = curSec !== "all" ? sections.find((s) => s.id === curSec) : null;
+
+        const sectionsBarHtml = `
+          <div class="kitchen-cabinets-bar">
+            <button type="button" class="chip ${curSec === "all" ? "active" : ""}" data-action="select-zone-shelf" data-shelf-id="all">
+              Wszystkie (${allZoneItems.length})
+            </button>
+            ${visibleSections
+              .map(
+                (s) => `
+              <button type="button" class="chip ${curSec === s.id ? "active" : ""}" data-action="select-zone-shelf" data-shelf-id="${escapeHtml(s.id)}">
+                ${escapeHtml(s.icon || "🗄️")} ${escapeHtml(s.name)} (${secCounts[s.id] || 0})
+              </button>`
+              )
+              .join("")}
+            <button type="button" class="chip chip-add-cab" data-action="add-zone-shelf" data-loc="${escapeHtml(active3DZone)}">${addBtnLabel}</button>
+          </div>
+        `;
+
+        const emptyLabel = activeSecMeta
+          ? `Brak produktów na półce „${escapeHtml(activeSecMeta.name)}” — kliknij „+ Dodaj tu” albo przenieś tu produkt plakietką półki na karcie.`
           : `Brak produktów w strefie „${escapeHtml(locMeta?.label || active3DZone)}” — kliknij „+ Dodaj tu”, aby włożyć pierwszy produkt.`;
 
         const trayBody =
@@ -1145,13 +1339,15 @@ window.__SPIZARNIA_BOOTED__ = true;
                 <span class="muted" style="font-weight:500; font-size:0.86rem;">(${zItems.length})</span>
               </div>
               <div class="drawer-header-actions">
-                <button type="button" class="btn btn-sm btn-primary" data-action="add-prod-to-loc" data-loc="${escapeHtml(active3DZone)}" data-cab-id="${
-                  active3DZone === "kuchnia" && activeKitchenCabinetId !== "all" ? escapeHtml(activeKitchenCabinetId) : ""
+                <button type="button" class="btn btn-sm btn-primary" data-action="add-prod-to-loc" data-loc="${escapeHtml(active3DZone)}" data-shelf-id="${
+                  active3DZone !== "kuchnia" && curSec !== "all" ? escapeHtml(curSec) : ""
+                }" data-cab-id="${
+                  active3DZone === "kuchnia" && curSec !== "all" ? escapeHtml(curSec) : ""
                 }">+ Dodaj tu</button>
                 <button type="button" class="icon-btn" data-action="close-3d-tray" title="Zamknij mebel">✕</button>
               </div>
             </div>
-            ${kitchenCabinetsBarHtml}
+            ${sectionsBarHtml}
             ${trayBody}
           </div>
         `;
@@ -2552,6 +2748,21 @@ window.__SPIZARNIA_BOOTED__ = true;
         ? state.shoppingList
         : state.shoppingList.filter((i) => (i.listId || DEFAULT_SHOPPING_LIST.id) === activeShoppingListId);
 
+    const resolveShoppingItemTargetLoc = (item) => {
+      const prod = (item.productId && getProductById(item.productId)) || findMatchingProduct(item.name);
+      if (prod?.mode === "status") {
+        const sl = prod.location || "kuchnia";
+        return LOCATIONS.find((l) => l.id === sl) || LOCATIONS[1];
+      }
+      const locId =
+        item.targetLocation && LOCATIONS.some((l) => l.id === item.targetLocation)
+          ? item.targetLocation
+          : prod
+          ? getPreferredLocation(prod)
+          : getDefaultLocationForCategory(migrateCategoryName(item.category, item.name));
+      return LOCATIONS.find((l) => l.id === locId) || LOCATIONS[2];
+    };
+
     const buildHistoryHtml = () => {
       const hist = pruneShoppingHistory(state.shoppingHistory || []);
       if (hist.length === 0) return "";
@@ -2568,7 +2779,10 @@ window.__SPIZARNIA_BOOTED__ = true;
                 <strong>${escapeHtml(h.name)}</strong>
                 <span class="muted">${badge}${qty}${dt ? ` · ${dt}` : ""}</span>
               </div>
-              <button type="button" class="btn btn-sm btn-secondary" data-action="restore-history-item" data-hist-id="${h.id}">+ Dodaj</button>
+              <div class="shop-history-actions">
+                <button type="button" class="btn btn-sm btn-secondary" data-action="restore-history-item" data-hist-id="${h.id}">+ Dodaj</button>
+                <button type="button" class="icon-btn" data-action="delete-history-item" data-hist-id="${h.id}" title="Usuń z historii">✕</button>
+              </div>
             </div>
           `;
         })
@@ -2623,6 +2837,26 @@ window.__SPIZARNIA_BOOTED__ = true;
         ? `<img src="${imgSrc}" alt="Zdjęcie produktu" class="shop-thumb" data-action="zoom-shop-img" />`
         : "";
 
+      const targetLocMeta = resolveShoppingItemTargetLoc(item);
+      const isLocPickerOpen = item.checked && openShopLocPickerId === item.id;
+      const targetLocHtml = item.checked
+        ? `
+          <button type="button" class="shop-target-loc-pill" data-action="pick-shop-target-loc" title="Kliknij, aby zmienić gdzie trafi po zakupach">
+            Do domu: → ${targetLocMeta.icon} ${escapeHtml(targetLocMeta.label)} ▾
+          </button>
+          ${
+            isLocPickerOpen
+              ? `<div class="shop-loc-picker-inline">
+                  ${LOCATIONS.map(
+                    (l) =>
+                      `<button type="button" class="chip ${l.id === targetLocMeta.id ? "active" : ""}" data-action="set-shop-target-loc" data-loc="${l.id}">${l.icon} ${escapeHtml(l.label)}</button>`
+                  ).join("")}
+                </div>`
+              : ""
+          }
+        `
+        : "";
+
       return `
         <div class="shop-item ${item.checked ? "checked" : ""}" data-shop-id="${item.id}">
           <div class="shop-left">
@@ -2631,6 +2865,7 @@ window.__SPIZARNIA_BOOTED__ = true;
             <div class="shop-item-info">
               <div class="shop-item-name">${escapeHtml(item.name)} ${listTagHtml}</div>
               <div class="shop-source">${escapeHtml(item.sourceLabel || "Zakupy")}</div>
+              ${targetLocHtml}
               ${noteHtml}
             </div>
           </div>
@@ -2674,6 +2909,14 @@ window.__SPIZARNIA_BOOTED__ = true;
     const checkedRestockable = checked;
     const checkedSecKey = "shop:__checked__";
     const checkedCollapsed = isSectionCollapsed(checkedSecKey);
+    const destCounts = {};
+    checked.forEach((it) => {
+      const tl = resolveShoppingItemTargetLoc(it);
+      destCounts[tl.id] = (destCounts[tl.id] || 0) + 1;
+    });
+    const destSummaryText = LOCATIONS.filter((l) => destCounts[l.id] > 0)
+      .map((l) => `${l.icon} ${l.label} (${destCounts[l.id]})`)
+      .join(" · ");
     const checkedHtml =
       checked.length > 0
         ? `
@@ -2684,6 +2927,7 @@ window.__SPIZARNIA_BOOTED__ = true;
             <div class="collapsible-body">
               ${checked.map(renderShopItem).join("")}
               <div class="checked-footer-actions">
+                ${destSummaryText ? `<div class="checked-dest-summary">📍 Trafią do domu: <strong>${destSummaryText}</strong> <span class="muted">(kliknij plakietkę wyżej, aby zmienić)</span></div>` : ""}
                 ${
                   checkedRestockable.length > 0
                     ? `<button type="button" class="btn btn-sm btn-primary" id="btn-restock-all-checked">📥 Dodaj wszystkie kupione do domu (${checkedRestockable.length})</button>`
@@ -2867,14 +3111,50 @@ window.__SPIZARNIA_BOOTED__ = true;
     document.getElementById("prod-carbs-basis").value = getDefaultCarbsBasis(unit, pkgAmt, pkgUnit);
   }
 
+  function syncShelfFieldVisibility() {
+    const cabSel = document.getElementById("prod-kitchen-cabinet");
+    const shSel = document.getElementById("prod-shelf");
+    if (!cabSel || !shSel) return;
+    const cabField = cabSel.closest(".field");
+    const shField = shSel.closest(".field");
+    const mode = document.getElementById("prod-mode").value;
+    let kitchen = false;
+    let other = false;
+    if (mode === "status") {
+      const loc = document.getElementById("prod-status-loc").value;
+      kitchen = loc === "kuchnia";
+      other = !kitchen;
+    } else {
+      LOCATIONS.forEach((l) => {
+        const v = Number(document.getElementById(`stock-${l.id}`)?.value) || 0;
+        if (v > 0) {
+          if (l.id === "kuchnia") kitchen = true;
+          else other = true;
+        }
+      });
+    }
+    if (!kitchen && !other) {
+      kitchen = true;
+      other = true;
+    }
+    cabField.classList.toggle("hidden", !kitchen);
+    shField.classList.toggle("hidden", !other);
+  }
+
   function toggleProductModeFields() {
     const mode = document.getElementById("prod-mode").value;
     document.getElementById("prod-quantity-fields").classList.toggle("hidden", mode !== "quantity");
     document.getElementById("prod-status-fields").classList.toggle("hidden", mode !== "status");
+    document.getElementById("prod-expiry-wrap")?.classList.toggle("hidden", mode !== "quantity");
+    document.getElementById("prod-quantity-more")?.classList.toggle("hidden", mode !== "quantity");
     const unit = document.getElementById("prod-unit").value;
     document.getElementById("prod-package-fields").classList.toggle("hidden", mode !== "quantity" || unit !== "szt.");
     syncCarbsBasisFromUnit();
+    syncShelfFieldVisibility();
   }
+
+  document.getElementById("form-product")?.addEventListener("input", syncShelfFieldVisibility);
+  document.getElementById("form-product")?.addEventListener("change", syncShelfFieldVisibility);
 
   // Recipe Modal — Smart Ingredient Rows (culinary autocomplete + custom names + unit conversion)
   function getCulinaryPantryProducts() {
@@ -3419,8 +3699,8 @@ window.__SPIZARNIA_BOOTED__ = true;
   document.getElementById("btn-toggle-pantry-view").addEventListener("click", (e) => {
     pantryCompactView = !pantryCompactView;
     const btn = e.currentTarget;
-    btn.textContent = pantryCompactView ? "▦" : "☰";
-    btn.title = pantryCompactView ? "Przełącz na widok kart" : "Przełącz na widok listy";
+    btn.textContent = pantryCompactView ? "▦ Karty" : "☰ Lista";
+    btn.title = pantryCompactView ? "Pokaż produkty jako karty" : "Pokaż produkty jako zwartą listę";
     btn.classList.toggle("is-active", pantryCompactView);
     renderPantry();
   });
@@ -3566,11 +3846,11 @@ window.__SPIZARNIA_BOOTED__ = true;
     document.getElementById("prod-image-preview-wrap")?.classList.add("hidden");
   });
 
-  document.getElementById("btn-quick-add-cat")?.addEventListener("click", () => {
-    const name = prompt("Nazwa nowej kategorii Spiżarni (np. Suplementy, Dla zwierząt, Kosmetyki):");
+  document.getElementById("btn-quick-add-cat")?.addEventListener("click", async () => {
+    const name = await askPrompt("Nazwa nowej kategorii Spiżarni (np. Suplementy, Dla zwierząt, Kosmetyki):");
     if (!name || !name.trim()) return;
     const clean = name.trim();
-    const includeInRecipes = confirm(`Czy produkty z kategorii „${clean}” mają się wliczać do przepisów i Analityka AI?\n\nOK = Tak (jedzenie)\nAnuluj = Nie (np. apteczka, chemia, dom)`);
+    const includeInRecipes = await askConfirm(`Czy produkty z kategorii „${clean}” mają się wliczać do przepisów i Analityka AI?\n\nTak = jedzenie, Nie = np. apteczka, chemia, dom`);
     if (!state.customCategories.some((c) => normSimple(c.key) === normSimple(clean))) {
       state.customCategories.push({ key: clean, icon: includeInRecipes ? "🍽️" : "🧴", includeInRecipes });
       state.categoryRecipeFlags[clean] = includeInRecipes;
@@ -3581,8 +3861,8 @@ window.__SPIZARNIA_BOOTED__ = true;
     showToast(`Dodano kategorię „${clean}”`);
   });
 
-  document.getElementById("btn-quick-add-rec-cat")?.addEventListener("click", () => {
-    const name = prompt("Nazwa nowej kategorii przepisów (np. Koktajle, Grill, Lunchbox):");
+  document.getElementById("btn-quick-add-rec-cat")?.addEventListener("click", async () => {
+    const name = await askPrompt("Nazwa nowej kategorii przepisów (np. Koktajle, Grill, Lunchbox):");
     if (!name || !name.trim()) return;
     const clean = name.trim();
     if (!state.customRecipeCategories.some((c) => normSimple(c.key) === normSimple(clean))) {
@@ -3620,8 +3900,18 @@ window.__SPIZARNIA_BOOTED__ = true;
       category: document.getElementById("prod-category").value,
       shelfId: document.getElementById("prod-shelf")?.value || "",
       kitchenCabinetId: document.getElementById("prod-kitchen-cabinet")?.value || "",
+      zoneShelves: prevProd?.zoneShelves && typeof prevProd.zoneShelves === "object" ? { ...prevProd.zoneShelves } : {},
       mode
     };
+    if (base.kitchenCabinetId) base.zoneShelves.kuchnia = base.kitchenCabinetId;
+    else delete base.zoneShelves.kuchnia;
+    if (base.shelfId) {
+      LOCATIONS.filter((l) => l.id !== "kuchnia").forEach((l) => {
+        if (getZoneSections(l.id).some((s) => s.id === base.shelfId)) {
+          base.zoneShelves[l.id] = base.shelfId;
+        }
+      });
+    }
     if (pendingProductEan || prevProd?.ean) {
       base.ean = pendingProductEan || prevProd.ean;
     }
@@ -3710,14 +4000,14 @@ window.__SPIZARNIA_BOOTED__ = true;
     renderAll();
   });
 
-  document.getElementById("btn-delete-product").addEventListener("click", () => {
+  document.getElementById("btn-delete-product").addEventListener("click", async () => {
     const id = document.getElementById("prod-id").value;
     if (!id) return;
     const prod = getProductById(id);
     const usedInCount = state.recipes.filter((r) => (r.ingredients || []).some((i) => i.productId === id)).length;
     const warnExtra =
       usedInCount > 0 ? ` (nazwa składnika w ${usedInCount} przepisach zostanie bezpiecznie zachowana)` : "";
-    if (!confirm(`Usunąć produkt „${prod?.name || ""}” ze spiżarni${warnExtra}?`)) return;
+    if (!(await askConfirm(`Usunąć produkt „${prod?.name || ""}” ze spiżarni${warnExtra}?`))) return;
     if (prod) {
       state.recipes.forEach((r) => {
         (r.ingredients || []).forEach((ing) => {
@@ -3740,7 +4030,7 @@ window.__SPIZARNIA_BOOTED__ = true;
   });
 
   // Pantry card actions
-  document.getElementById("pantry-list").addEventListener("click", (e) => {
+  document.getElementById("pantry-list").addEventListener("click", async (e) => {
     if (e.target.closest(".direct-drag-grip")) return;
     const select3DZoneBtn = e.target.closest("[data-action='select-3d-zone']");
     if (select3DZoneBtn) {
@@ -3780,25 +4070,70 @@ window.__SPIZARNIA_BOOTED__ = true;
       renderPantry();
       return;
     }
+    const addQueryShopBtn = e.target.closest("[data-action='add-query-to-shop']");
+    if (addQueryShopBtn) {
+      const qName = (addQueryShopBtn.dataset.query || "").trim();
+      if (qName) {
+        const cat = guessCategoryByName(qName);
+        state.shoppingList.unshift({
+          id: uid("s"),
+          productId: null,
+          name: qName,
+          category: cat,
+          listId: getTargetShoppingListId(),
+          amount: 1,
+          unit: "szt.",
+          source: "manual",
+          sourceLabel: "Z wyszukiwarki",
+          checked: false,
+          targetLocation: getDefaultLocationForCategory(cat)
+        });
+        saveState();
+        renderAll();
+        showToast(`🛒 Dopisano „${qName}” do listy zakupów`);
+      }
+      return;
+    }
     const selCabBtn = e.target.closest("[data-action='select-kitchen-cabinet']");
     if (selCabBtn) {
-      activeKitchenCabinetId = selCabBtn.dataset.cabId || "all";
+      activeZoneShelf.kuchnia = selCabBtn.dataset.cabId || "all";
       renderPantry();
+      return;
+    }
+    const selZoneShelfBtn = e.target.closest("[data-action='select-zone-shelf']");
+    if (selZoneShelfBtn) {
+      activeZoneShelf[active3DZone] = selZoneShelfBtn.dataset.shelfId || "all";
+      renderPantry();
+      return;
+    }
+    const addZoneShelfBtn = e.target.closest("[data-action='add-zone-shelf']");
+    if (addZoneShelfBtn) {
+      const targetLoc = addZoneShelfBtn.dataset.loc || active3DZone || "spizarnia";
+      const isKitchen = targetLoc === "kuchnia";
+      const zname = await askPrompt(
+        isKitchen
+          ? "Nazwa nowej szafki w Kuchni (np. Warzywa, Kawa i herbata, Makarony):"
+          : "Nazwa nowej półki / szuflady (np. Warzywa, Nabiał, Szuflada na mięso):"
+      );
+      if (!zname || !zname.trim()) return;
+      const created = createCustomSectionInZone(targetLoc, zname.trim());
+      if (!created) return;
+      activeZoneShelf[targetLoc] = created.id;
+      saveState();
+      renderPantry();
+      showToast(`Dodano ${isKitchen ? "szafkę" : "półkę"} „${created.name}”`);
       return;
     }
     const addCabBtn = e.target.closest("[data-action='add-kitchen-cabinet']");
     if (addCabBtn) {
-      const name = prompt("Nazwa nowej szafki w Kuchni (np. Kawa i herbata, Makarony, Zdrowe przekąski):");
+      const name = await askPrompt("Nazwa nowej szafki w Kuchni (np. Warzywa, Kawa i herbata, Makarony):");
       if (!name || !name.trim()) return;
-      const cleanName = name.trim();
-      const newCab = { id: uid("cab"), name: cleanName, icon: "🗄️" };
-      if (!Array.isArray(state.kitchenCabinets)) state.kitchenCabinets = [];
-      state.kitchenCabinets.push(newCab);
-      activeKitchenCabinetId = newCab.id;
+      const created = createCustomSectionInZone("kuchnia", name.trim());
+      if (!created) return;
+      activeZoneShelf.kuchnia = created.id;
       saveState();
-      populateKitchenCabinetSelect();
       renderPantry();
-      showToast(`Dodano szafkę „${cleanName}” w Kuchni`);
+      showToast(`Dodano szafkę „${created.name}” w Kuchni`);
       return;
     }
     const addToLocBtn = e.target.closest("[data-action='add-prod-to-loc']");
@@ -3806,6 +4141,7 @@ window.__SPIZARNIA_BOOTED__ = true;
       e.stopPropagation();
       openProductModal(null, false, {
         location: addToLocBtn.dataset.loc,
+        shelfId: addToLocBtn.dataset.shelfId || "",
         kitchenCabinetId: addToLocBtn.dataset.cabId || ""
       });
       return;
@@ -3906,14 +4242,20 @@ window.__SPIZARNIA_BOOTED__ = true;
       });
       switchTab("recipes");
       showToast(`Przepisy z produktem: ${prod.name}`);
+    } else if (action === "quick-pick-shelf") {
+      e.stopPropagation();
+      openQuickShelfModal(prod.id, btn.dataset.loc || active3DZone || getPreferredLocation(prod));
+      return;
     } else if (action === "transfer") {
       document.getElementById("transfer-prod-id").value = prod.id;
       document.getElementById("transfer-prod-name").textContent = `${prod.name} (${formatLocationBreakdown(prod)})`;
       document.getElementById("transfer-unit-label").textContent = prod.unit;
       const nonEmpty = LOCATIONS.find((l) => (prod.stock?.[l.id] || 0) > 0);
       if (nonEmpty) document.getElementById("transfer-from").value = nonEmpty.id;
-      document.getElementById("transfer-to").value = nonEmpty?.id === "kuchnia" ? "spizarnia" : "kuchnia";
+      const defTo = nonEmpty?.id === "kuchnia" ? "spizarnia" : "kuchnia";
+      document.getElementById("transfer-to").value = defTo;
       document.getElementById("transfer-amount").value = getStepForUnit(prod.unit);
+      populateTransferShelfSelect(defTo, prod);
       openModal("modal-transfer");
     } else if (action === "add-to-shop") {
       const existing = state.shoppingList.find((s) => s.productId === prod.id && !s.checked);
@@ -3940,12 +4282,194 @@ window.__SPIZARNIA_BOOTED__ = true;
     }
   });
 
+  function populateTransferShelfSelect(toLoc, prod = null) {
+    const sel = document.getElementById("transfer-to-shelf");
+    if (!sel) return;
+    const secs = getZoneSections(toLoc);
+    const currentId = prod ? resolveProductZoneSectionId(prod, toLoc) : "";
+    sel.innerHTML = [
+      `<option value="">(Automatycznie)</option>`,
+      ...secs.map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.icon || "🗄️")} ${escapeHtml(s.name)}</option>`)
+    ].join("");
+    sel.value = currentId && secs.some((s) => s.id === currentId) ? currentId : "";
+  }
+
+  document.getElementById("transfer-to")?.addEventListener("change", (e) => {
+    const prod = getProductById(document.getElementById("transfer-prod-id")?.value);
+    populateTransferShelfSelect(e.target.value, prod);
+  });
+
+  document.getElementById("btn-transfer-new-shelf")?.addEventListener("click", async () => {
+    const toLoc = document.getElementById("transfer-to")?.value || "kuchnia";
+    const locLabel = LOCATIONS.find((l) => l.id === toLoc)?.label || toLoc;
+    const name = await askPrompt(`Nazwa nowej półki / szafki w „${locLabel}” (np. Warzywa):`);
+    if (!name || !name.trim()) return;
+    const created = createCustomSectionInZone(toLoc, name.trim());
+    if (!created) return;
+    saveState();
+    const prod = getProductById(document.getElementById("transfer-prod-id")?.value);
+    populateTransferShelfSelect(toLoc, prod);
+    document.getElementById("transfer-to-shelf").value = created.id;
+    showToast(`Dodano półkę „${created.name}”`);
+  });
+
+  function openQuickShelfModal(productId, locId) {
+    const prod = getProductById(productId);
+    if (!prod || !locId) return;
+    quickShelfContext = { productId, locId };
+    const locMeta = LOCATIONS.find((l) => l.id === locId) || LOCATIONS[1];
+    const titleEl = document.getElementById("quick-shelf-title");
+    const subEl = document.getElementById("quick-shelf-subtitle");
+    const gridEl = document.getElementById("quick-shelf-options");
+    const newInput = document.getElementById("quick-shelf-new-name");
+    if (titleEl) titleEl.textContent = `${locMeta.icon} Półka w: ${locMeta.label}`;
+    if (subEl) subEl.innerHTML = `Wybierz półkę dla <strong>${escapeHtml(prod.name)}</strong> (1 kliknięcie):`;
+    if (newInput) newInput.value = "";
+    const secs = getZoneSections(locId);
+    const curId = resolveProductZoneSectionId(prod, locId);
+    if (gridEl) {
+      gridEl.innerHTML = secs
+        .map(
+          (s) => `
+          <button type="button" class="quick-shelf-option ${s.id === curId ? "is-current" : ""}" data-quick-sec="${escapeHtml(s.id)}">
+            <span>${escapeHtml(s.icon || "🗄️")} ${escapeHtml(s.name)}</span>
+            ${s.id === curId ? "<span>✓</span>" : ""}
+          </button>`
+        )
+        .join("");
+    }
+    openModal("modal-quick-shelf");
+  }
+
+  document.getElementById("quick-shelf-options")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-quick-sec]");
+    if (!btn || !quickShelfContext) return;
+    const prod = getProductById(quickShelfContext.productId);
+    if (!prod) return;
+    const secId = btn.dataset.quickSec;
+    setProductZoneSection(prod, quickShelfContext.locId, secId);
+    const secMeta = getProductZoneSectionMeta(prod, quickShelfContext.locId);
+    saveState();
+    closeModal("modal-quick-shelf");
+    renderAll();
+    if (!document.getElementById("modal-global-search")?.classList.contains("hidden")) {
+      renderGlobalSearchModalResults();
+    }
+    showToast(`🗄️ „${prod.name}” → ${secMeta.name}`);
+  });
+
+  document.getElementById("form-quick-shelf-create")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (!quickShelfContext) return;
+    const prod = getProductById(quickShelfContext.productId);
+    const inp = document.getElementById("quick-shelf-new-name");
+    const clean = (inp?.value || "").trim();
+    if (!prod || !clean) return;
+    const created = createCustomSectionInZone(quickShelfContext.locId, clean);
+    if (!created) return;
+    setProductZoneSection(prod, quickShelfContext.locId, created.id);
+    activeZoneShelf[quickShelfContext.locId] = created.id;
+    saveState();
+    closeModal("modal-quick-shelf");
+    renderAll();
+    showToast(`🗄️ Utworzono półkę „${created.name}” i przeniesiono „${prod.name}”`);
+  });
+
+  // Global Home Stock Search Modal (🔍 in top header)
+  function renderGlobalSearchModalResults() {
+    const inp = document.getElementById("global-search-input");
+    const box = document.getElementById("global-search-results");
+    if (!box) return;
+    box.innerHTML = renderHomeStockSearchCardsHtml(inp?.value || "");
+  }
+
+  document.getElementById("btn-global-search")?.addEventListener("click", () => {
+    const inp = document.getElementById("global-search-input");
+    if (inp && pantrySearch.trim() && !inp.value.trim()) {
+      inp.value = pantrySearch.trim();
+    }
+    renderGlobalSearchModalResults();
+    openModal("modal-global-search");
+    setTimeout(() => inp?.focus(), 50);
+  });
+
+  document.getElementById("global-search-input")?.addEventListener("input", () => {
+    renderGlobalSearchModalResults();
+  });
+
+  document.getElementById("global-search-results")?.addEventListener("click", (e) => {
+    const addQueryBtn = e.target.closest("[data-action='add-query-to-shop']");
+    if (addQueryBtn) {
+      const qName = (addQueryBtn.dataset.query || "").trim();
+      if (qName) {
+        const cat = guessCategoryByName(qName);
+        state.shoppingList.unshift({
+          id: uid("s"),
+          productId: null,
+          name: qName,
+          category: cat,
+          listId: getTargetShoppingListId(),
+          amount: 1,
+          unit: "szt.",
+          source: "manual",
+          sourceLabel: "Z wyszukiwarki",
+          checked: false,
+          targetLocation: getDefaultLocationForCategory(cat)
+        });
+        saveState();
+        renderAll();
+        showToast(`🛒 Dopisano „${qName}” do listy zakupów`);
+      }
+      return;
+    }
+    const btn = e.target.closest("[data-action]");
+    if (!btn) return;
+    const card = btn.closest(".product-card");
+    const prod = card ? getProductById(card.dataset.id) : null;
+    if (!prod) return;
+    const action = btn.dataset.action;
+    if (action === "adj-stock") {
+      const loc = btn.dataset.loc;
+      const delta = Number(btn.dataset.delta);
+      prod.stock[loc] = Math.max(0, Number(((Number(prod.stock?.[loc]) || 0) + delta).toFixed(2)));
+      saveState();
+      renderAll();
+      renderGlobalSearchModalResults();
+    } else if (action === "edit-product") {
+      closeModal("modal-global-search");
+      openProductModal(prod.id);
+    } else if (action === "add-to-shop") {
+      const existing = state.shoppingList.find((s) => s.productId === prod.id && !s.checked);
+      if (existing) {
+        showToast("Ten produkt jest już na liście zakupów");
+        return;
+      }
+      state.shoppingList.unshift({
+        id: uid("s"),
+        productId: prod.id,
+        name: prod.name,
+        category: migrateCategoryName(prod.category, prod.name),
+        listId: getTargetShoppingListId(),
+        amount: prod.mode === "quantity" ? Math.max(prod.minThreshold || 1, getStepForUnit(prod.unit)) : null,
+        unit: prod.mode === "quantity" ? prod.unit : "status",
+        source: "manual",
+        sourceLabel: "Z wyszukiwarki",
+        checked: false,
+        targetLocation: getPreferredLocation(prod)
+      });
+      saveState();
+      renderAll();
+      showToast(`🛒 Dodano „${prod.name}” do zakupów`);
+    }
+  });
+
   document.getElementById("form-transfer").addEventListener("submit", (e) => {
     e.preventDefault();
     const prod = getProductById(document.getElementById("transfer-prod-id").value);
     if (!prod) return;
     const from = document.getElementById("transfer-from").value;
     const to = document.getElementById("transfer-to").value;
+    const toShelf = document.getElementById("transfer-to-shelf")?.value || "";
     const amt = Number(document.getElementById("transfer-amount").value);
     if (from === to) {
       showToast("Wybierz dwa różne miejsca");
@@ -3959,6 +4483,9 @@ window.__SPIZARNIA_BOOTED__ = true;
     }
     prod.stock[from] = Number((available - moved).toFixed(2));
     prod.stock[to] = Number(((Number(prod.stock?.[to]) || 0) + moved).toFixed(2));
+    if (toShelf) {
+      setProductZoneSection(prod, to, toShelf);
+    }
     saveState();
     closeModal("modal-transfer");
     renderAll();
@@ -4398,6 +4925,49 @@ window.__SPIZARNIA_BOOTED__ = true;
     if (ta) startVoiceDictation(ta, e.currentTarget, true);
   });
 
+  document.getElementById("rec-free-voice-text")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      e.target.blur();
+      document.getElementById("btn-ai-build-from-voice")?.scrollIntoView({ block: "nearest" });
+    }
+  });
+
+  document.getElementById("btn-voice-to-manual")?.addEventListener("click", () => {
+    const raw = (document.getElementById("rec-free-voice-text")?.value || "").trim();
+    if (raw) {
+      const lines = raw.split(/\n+/).map((l) => l.trim()).filter(Boolean);
+      const firstLine = lines[0] || "";
+      if (firstLine.length <= 90 && lines.length === 1 && !/[,;].*\d/.test(firstLine)) {
+        document.getElementById("rec-name").value = firstLine;
+      } else if (lines.length > 1 && firstLine.length <= 80) {
+        document.getElementById("rec-name").value = firstLine.replace(/[:\-–]+$/, "").trim();
+        document.getElementById("rec-notes").value = lines.slice(1).join("\n");
+      } else {
+        document.getElementById("rec-notes").value = raw;
+      }
+    }
+    setRecipeModalStep("form");
+    syncRecipeIdeaExpandBar();
+    setTimeout(() => {
+      const nameInput = document.getElementById("rec-name");
+      if (nameInput && !nameInput.value.trim()) nameInput.focus();
+      else document.getElementById("rec-quick-ing-input")?.focus();
+    }, 60);
+  });
+
+  function syncRecipeIdeaExpandBar() {
+    const bar = document.getElementById("rec-idea-expand-bar");
+    if (!bar) return;
+    const hasName = (document.getElementById("rec-name")?.value || "").trim().length >= 3;
+    const ingCount = document.querySelectorAll("#recipe-ingredients-rows .ing-row").length;
+    const hasNotes = (document.getElementById("rec-notes")?.value || "").trim().length > 0;
+    bar.classList.toggle("hidden", !(hasName && ingCount === 0 && !hasNotes));
+  }
+
+  document.getElementById("rec-name")?.addEventListener("input", syncRecipeIdeaExpandBar);
+  document.getElementById("rec-notes")?.addEventListener("input", syncRecipeIdeaExpandBar);
+
   document.getElementById("btn-ai-build-from-voice")?.addEventListener("click", async () => {
     const raw = (document.getElementById("rec-free-voice-text")?.value || "").trim();
     if (!raw) {
@@ -4829,7 +5399,7 @@ window.__SPIZARNIA_BOOTED__ = true;
     renderRecipeImagesStrip();
   });
 
-  document.getElementById("recipes-list").addEventListener("click", (e) => {
+  document.getElementById("recipes-list").addEventListener("click", async (e) => {
     const openChapterBtn = e.target.closest("[data-action='open-chapter']");
     if (openChapterBtn) {
       activeCookbookCategory = openChapterBtn.dataset.cat || null;
@@ -4862,7 +5432,7 @@ window.__SPIZARNIA_BOOTED__ = true;
     }
     const addCustomCatBtn = e.target.closest("[data-action='add-custom-rec-cat']");
     if (addCustomCatBtn) {
-      const name = prompt("Nazwa nowego działu w przepiśniku (np. Koktajle, Grill, Dla dzieci):");
+      const name = await askPrompt("Nazwa nowego działu w przepiśniku (np. Koktajle, Grill, Dla dzieci):");
       if (!name || !name.trim()) return;
       const clean = name.trim();
       if (!state.customRecipeCategories.some((c) => normSimple(c.key) === normSimple(clean))) {
@@ -5454,10 +6024,10 @@ window.__SPIZARNIA_BOOTED__ = true;
     await persistRecipeFromModal({ saveAsVariant: true });
   });
 
-  document.getElementById("btn-delete-recipe").addEventListener("click", () => {
+  document.getElementById("btn-delete-recipe").addEventListener("click", async () => {
     const id = document.getElementById("rec-id").value;
     const rec = state.recipes.find((r) => r.id === id);
-    if (!confirm(`Usunąć przepis „${rec?.name || ""}”?`)) return;
+    if (!(await askConfirm(`Usunąć przepis „${rec?.name || ""}”?`))) return;
     if (rec?.imagePath && window.SpizarniaCloud?.getUser()) {
       window.SpizarniaCloud.deleteRecipeImage(rec.imagePath);
     }
@@ -6144,7 +6714,7 @@ window.__SPIZARNIA_BOOTED__ = true;
   });
 
   // Shopping lists bar events
-  document.getElementById("shopping-lists-bar")?.addEventListener("click", (e) => {
+  document.getElementById("shopping-lists-bar")?.addEventListener("click", async (e) => {
     const delBtn = e.target.closest("[data-action='delete-shop-list']");
     if (delBtn) {
       e.stopPropagation();
@@ -6156,7 +6726,7 @@ window.__SPIZARNIA_BOOTED__ = true;
         count > 0
           ? `Usunąć listę „${lst.name}”? (${count} pozycji zostanie przeniesionych na listę „Ogólna”)`
           : `Usunąć listę „${lst.name}”?`;
-      if (!confirm(msg)) return;
+      if (!(await askConfirm(msg))) return;
       state.shoppingList.forEach((i) => {
         if (i.listId === lid) i.listId = DEFAULT_SHOPPING_LIST.id;
       });
@@ -6295,10 +6865,10 @@ window.__SPIZARNIA_BOOTED__ = true;
     renderAll();
   });
 
-  document.getElementById("shopping-list").addEventListener("click", (e) => {
+  document.getElementById("shopping-list").addEventListener("click", async (e) => {
     if (e.target.id === "btn-clear-shop-history") {
       e.stopPropagation();
-      if (!confirm("Wyczyścić całą historię zakupów?")) return;
+      if (!(await askConfirm("Wyczyścić całą historię zakupów?"))) return;
       state.shoppingHistory = [];
       saveState();
       renderShopping();
@@ -6309,6 +6879,16 @@ window.__SPIZARNIA_BOOTED__ = true;
     if (e.target.closest("[data-action='toggle-shop-history']")) {
       shoppingHistoryExpanded = !shoppingHistoryExpanded;
       renderShopping();
+      return;
+    }
+
+    const delHistBtn = e.target.closest("[data-action='delete-history-item']");
+    if (delHistBtn) {
+      const hid = delHistBtn.dataset.histId;
+      state.shoppingHistory = (state.shoppingHistory || []).filter((x) => x.id !== hid);
+      saveState();
+      renderShopping();
+      showToast("Usunięto wpis z historii");
       return;
     }
 
@@ -6357,6 +6937,7 @@ window.__SPIZARNIA_BOOTED__ = true;
       const snapshotProducts = JSON.parse(JSON.stringify(state.products));
       const snapshotShopping = JSON.parse(JSON.stringify(state.shoppingList));
       let restocked = 0;
+      const locCounts = {};
       const remaining = [];
       state.shoppingList.forEach((item) => {
         const inActiveView =
@@ -6366,11 +6947,17 @@ window.__SPIZARNIA_BOOTED__ = true;
           if (prod) {
             if (prod.mode === "status") {
               prod.status = "ok";
+              const sl = prod.location || "kuchnia";
+              locCounts[sl] = (locCounts[sl] || 0) + 1;
             } else {
               const amtInProdUnit = item.amount ? convertForProduct(item.amount, item.unit, prod.unit, prod) : null;
               const amt = amtInProdUnit || getStepForUnit(prod.unit);
-              const loc = item.targetLocation || getPreferredLocation(prod);
+              const loc =
+                item.targetLocation && LOCATIONS.some((l) => l.id === item.targetLocation)
+                  ? item.targetLocation
+                  : getPreferredLocation(prod);
               prod.stock[loc] = Number(((Number(prod.stock?.[loc]) || 0) + amt).toFixed(2));
+              locCounts[loc] = (locCounts[loc] || 0) + 1;
             }
             archiveShoppingItem(item, "bought");
             restocked++;
@@ -6382,7 +6969,10 @@ window.__SPIZARNIA_BOOTED__ = true;
       state.shoppingList = remaining;
       saveState();
       renderAll();
-      showToast(`Dodano ${restocked} kupionych produktów do zapasów`, () => {
+      const where = Object.entries(locCounts)
+        .map(([id, n]) => `${LOCATIONS.find((l) => l.id === id)?.label || id}: ${n}`)
+        .join(", ");
+      showToast(`Dodano ${restocked} produktów do domu (${where})`, () => {
         state.products = snapshotProducts;
         state.shoppingList = snapshotShopping;
         saveState();
@@ -6407,7 +6997,20 @@ window.__SPIZARNIA_BOOTED__ = true;
     if (!btn) return;
     const action = btn.dataset.action;
 
-    if (action === "adj-shop-qty") {
+    if (action === "pick-shop-target-loc") {
+      openShopLocPickerId = openShopLocPickerId === item.id ? null : item.id;
+      renderShopping();
+      return;
+    } else if (action === "set-shop-target-loc") {
+      const chosenLoc = btn.dataset.loc;
+      if (chosenLoc && LOCATIONS.some((l) => l.id === chosenLoc)) {
+        item.targetLocation = chosenLoc;
+        openShopLocPickerId = null;
+        saveState();
+        renderShopping();
+      }
+      return;
+    } else if (action === "adj-shop-qty") {
       const delta = Number(btn.dataset.delta);
       const curr = Number(item.amount) || 0;
       const next = Math.max(0, Number((curr + delta).toFixed(2)));
@@ -6498,6 +7101,16 @@ window.__SPIZARNIA_BOOTED__ = true;
   document.getElementById("pantry-prep-reminders")?.addEventListener("click", (e) => {
     if (e.target.closest("#btn-pantry-jump-plan")) {
       focusMealPlanBox();
+    }
+    const doneBtn = e.target.closest("[data-prep-done]");
+    if (doneBtn) {
+      const item = state.mealPlan.find((m) => m.id === doneBtn.dataset.prepDone);
+      if (item) {
+        item.prepDone = true;
+        saveState();
+        renderPantry();
+        showToast("✓ Zrobione");
+      }
     }
   });
 
@@ -6718,7 +7331,7 @@ ${ctx}`;
         showToast("Wybierz przepis z listy albo wpisz własny pomysł");
         return;
       }
-      payload = { recipeId: rec.id, customTitle: "", dateStr, day, slot, memberName, prepNote };
+      payload = { recipeId: rec.id, customTitle: "", dateStr, day, slot, memberName, prepNote, prepDone: false };
       labelTitle = rec.name;
     } else {
       const customTitle = (document.getElementById("plan-custom-title")?.value || "").trim();
@@ -6726,7 +7339,7 @@ ${ctx}`;
         showToast("Wpisz pomysł na posiłek");
         return;
       }
-      payload = { recipeId: null, customTitle, dateStr, day, slot, memberName, prepNote };
+      payload = { recipeId: null, customTitle, dateStr, day, slot, memberName, prepNote, prepDone: false };
       labelTitle = customTitle;
     }
 
@@ -7110,11 +7723,11 @@ ${ctx}`;
     showToast(cb.checked ? `„${key}” wlicza się do przepisów i AI` : `„${key}” wykluczone z przepisów i AI`);
   });
 
-  document.getElementById("settings-categories-list")?.addEventListener("click", (e) => {
+  document.getElementById("settings-categories-list")?.addEventListener("click", async (e) => {
     const btn = e.target.closest("[data-cat-action='delete']");
     if (!btn) return;
     const key = btn.dataset.catKey;
-    if (!confirm(`Usunąć własną kategorię „${key}”? Produkty z tej kategorii trafią do „Inne”.`)) return;
+    if (!(await askConfirm(`Usunąć własną kategorię „${key}”? Produkty z tej kategorii trafią do „Inne”.`))) return;
     state.customCategories = state.customCategories.filter((c) => c.key !== key);
     delete state.categoryRecipeFlags[key];
     state.products.forEach((p) => {
@@ -7290,8 +7903,8 @@ ${ctx}`;
     reader.readAsText(file);
   });
 
-  document.getElementById("btn-clear-all")?.addEventListener("click", () => {
-    if (!confirm("Czy na pewno wyczyścić wszystkie produkty, przepisy, domowników i listę zakupów?")) {
+  document.getElementById("btn-clear-all")?.addEventListener("click", async () => {
+    if (!(await askConfirm("Czy na pewno wyczyścić wszystkie produkty, przepisy, domowników i listę zakupów?"))) {
       return;
     }
     state = createEmptyState();
@@ -7302,8 +7915,8 @@ ${ctx}`;
     showToast("Wyczyszczono wszystkie dane");
   });
 
-  document.getElementById("btn-reset-demo").addEventListener("click", () => {
-    if (!confirm("Czy na pewno wczytać przykładowe dane? Obecne produkty, przepisy i zakupy zostaną zastąpione.")) {
+  document.getElementById("btn-reset-demo").addEventListener("click", async () => {
+    if (!(await askConfirm("Czy na pewno wczytać przykładowe dane? Obecne produkty, przepisy i zakupy zostaną zastąpione."))) {
       return;
     }
     state = createSeedState();
@@ -8704,8 +9317,8 @@ ${ctx}`;
 
   document.getElementById("btn-add-shelf")?.addEventListener("click", () => openShelfModal());
 
-  document.getElementById("btn-quick-add-cabinet")?.addEventListener("click", () => {
-    const name = prompt("Nazwa nowej szafki w Kuchni (np. Kawa i herbata, Makarony):");
+  document.getElementById("btn-quick-add-cabinet")?.addEventListener("click", async () => {
+    const name = await askPrompt("Nazwa nowej szafki w Kuchni (np. Kawa i herbata, Makarony):");
     if (!name || !name.trim()) return;
     const cleanName = name.trim();
     const newCab = { id: uid("cab"), name: cleanName, icon: "🗄️" };
@@ -8718,8 +9331,8 @@ ${ctx}`;
     showToast(`Dodano szafkę „${cleanName}”`);
   });
 
-  document.getElementById("btn-quick-add-shelf")?.addEventListener("click", () => {
-    const name = prompt("Nazwa nowej półki / szuflady (np. Szuflada z przyprawami, Regał 1 — Sypkie):");
+  document.getElementById("btn-quick-add-shelf")?.addEventListener("click", async () => {
+    const name = await askPrompt("Nazwa nowej półki / szuflady (np. Szuflada z przyprawami, Regał 1 — Sypkie):");
     if (!name || !name.trim()) return;
     const clean = name.trim();
     const newShelf = { id: uid("sh"), name: clean, icon: "🗄️", location: "" };
@@ -8765,11 +9378,11 @@ ${ctx}`;
     renderPantry();
   });
 
-  document.getElementById("btn-delete-shelf")?.addEventListener("click", () => {
+  document.getElementById("btn-delete-shelf")?.addEventListener("click", async () => {
     const id = document.getElementById("shelf-id").value;
     if (!id) return;
     const sh = state.shelves.find((s) => s.id === id);
-    if (!confirm(`Usunąć półkę „${sh?.name || ""}”? Produkty z niej pozostaną w Spiżarni (bez przypisanej półki).`)) return;
+    if (!(await askConfirm(`Usunąć półkę „${sh?.name || ""}”? Produkty z niej pozostaną w Spiżarni (bez przypisanej półki).`))) return;
     state.shelves = state.shelves.filter((s) => s.id !== id);
     state.products.forEach((p) => {
       if (p.shelfId === id) p.shelfId = "";

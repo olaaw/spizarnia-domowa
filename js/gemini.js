@@ -331,16 +331,19 @@ export async function callGeminiFromUrl(state, apiKey, fetchedPage) {
 }
 
 export async function callGeminiFromPastedText(state, apiKey, rawText) {
-  const prompt = `Wyodrębnij i uporządkuj kompletny przepis kulinarny z poniższego tekstu (może to być skopiowany post z Facebooka/Instagrama/bloga ALBO luźny przepis opowiedziany własnymi słowami głosowo, np. "pół kilo mielonego, jajko, dwie łyżki bułki, smażyć po 5 minut").
-Zamień wszelkie potoczne określenia ("pół kilo", "ćwierć kostki", "szklanka", "łyżka", "łyżeczka", "garść") na dokładne miary w g, ml lub szt., nadaj czytelną nazwę i kategorię posiłku, ułóż jasne kroki przygotowania 1. 2. 3. (z czasami w "min") i oszacuj makro na porcję.
+  const prompt = `Uporządkuj albo ułóż kompletny przepis kulinarny na podstawie poniższego tekstu.
+WAŻNE — DWA PRZYPADKI:
+1) Jeśli tekst zawiera przepis lub luźny opis głosowy (np. "pół kilo mielonego, jajko, dwie łyżki bułki, smażyć po 5 minut") — wyodrębnij wszystkie składniki i kroki.
+2) Jeśli tekst to SAMA NAZWA DANIA lub krótki pomysł bez listy składników (np. "Mięso z ud kurczaka w sosie pad thai", "Pulpety w sosie koperkowym") — SAMODZIELNIE ułóż kompletny, sprawdzony domowy przepis na to danie (pełna lista składników w "ingredients" NIE MOŻE być pusta + dokładne kroki przygotowania 1. 2. 3. w "notes").
+Zamień wszelkie potoczne określenia ("pół kilo", "ćwierć kostki", "szklanka", "łyżka", "łyżeczka", "garść") na dokładne miary wyłącznie w g, ml lub szt., dobierz kategorię posiłku i oszacuj makro na porcję.
 REGUŁY KUCHNI DOMU:
 ${getRecipeRulesSummaryText(state)}
 
 ${buildRecipeExtractInstructions(state)}
 
-TEKST PRZEPISU:
+TEKST WEJŚCIOWY:
 ${String(rawText || "").slice(0, 9000)}`;
-  return callGeminiUnified(apiKey, [{ text: prompt }], { expectJson: true, temperature: 0.2 });
+  return callGeminiUnified(apiKey, [{ text: prompt }], { expectJson: true, temperature: 0.25 });
 }
 
 export async function callGeminiModifyRecipe(state, apiKey, currentRecipeObj, instruction, audienceInstruction) {

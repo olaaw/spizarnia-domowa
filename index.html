@@ -35,6 +35,7 @@
       </nav>
 
       <div class="header-actions">
+        <button class="icon-btn" id="btn-global-search" title="Szybko sprawdź czy masz produkt w domu" aria-label="Szukaj w domu">🔍</button>
         <button class="cloud-btn ai-header-btn" id="btn-ai-analyst" title="Analityk AI — plan posiłków, przepisy z zapasów i raport spiżarni">
           <span>✨ AI</span>
         </button>
@@ -75,14 +76,14 @@
               <input type="search" id="pantry-search" placeholder="Szukaj produktu..." />
             </div>
             <button type="button" class="toolbar-icon-btn pantry-filter-toggle" id="btn-pantry-filters" aria-expanded="false" aria-label="Filtry" title="Filtruj po miejscu i zakresie">
-              <span>🎛️</span>
+              <span>🎛️ Filtry</span>
               <span id="pantry-filter-badge" class="filter-count-badge hidden">0</span>
             </button>
-            <button type="button" class="toolbar-icon-btn" id="btn-toggle-pantry-view" aria-label="Przełącz widok Lista / Karty" title="Przełącz na widok listy">☰</button>
+            <button type="button" class="toolbar-icon-btn" id="btn-toggle-pantry-view" aria-label="Przełącz widok Lista / Karty" title="Pokaż produkty jako zwartą listę">☰ Lista</button>
           </div>
 
           <div class="pantry-mode-row">
-            <div class="segmented-control" id="pantry-group-mode">
+            <div class="segmented-control hidden" id="pantry-group-mode">
               <button type="button" class="seg-btn active" data-gmode="view3d">🧊 Widok 3D</button>
               <button type="button" class="seg-btn" data-gmode="categories">📂 Lista wg kategorii</button>
             </div>
@@ -294,41 +295,7 @@
           <button type="button" class="btn btn-sm btn-secondary" id="btn-prod-scan-barcode" title="Zeskanuj kod kreskowy aparatem" style="margin-bottom:2px">📷 Skanuj kod</button>
         </div>
 
-        <div class="field-row">
-          <label class="field">
-            <span style="display:flex; justify-content:space-between; align-items:center;">
-              <span>Kategoria</span>
-              <button type="button" class="link-mini-btn" id="btn-quick-add-cat">+ Nowa kategoria</button>
-            </span>
-            <select id="prod-category"></select>
-          </label>
-          <label class="field">
-            <span>Sposób liczenia</span>
-            <select id="prod-mode">
-              <option value="quantity">Ilościowy (g, ml, szt.)</option>
-              <option value="status">Status (Mam / Kończy się / Brak)</option>
-            </select>
-          </label>
-        </div>
-
-        <div class="field-row">
-          <label class="field">
-            <span style="display:flex; justify-content:space-between; align-items:center;">
-              <span>🥣 Szafka w Kuchni (opcjonalnie)</span>
-              <button type="button" class="link-mini-btn" id="btn-quick-add-cabinet">+ Nowa szafka</button>
-            </span>
-            <select id="prod-kitchen-cabinet"></select>
-          </label>
-          <label class="field">
-            <span style="display:flex; justify-content:space-between; align-items:center;">
-              <span>🗄️ Półka / szuflada (opcjonalnie)</span>
-              <button type="button" class="link-mini-btn" id="btn-quick-add-shelf">+ Nowa półka</button>
-            </span>
-            <select id="prod-shelf"></select>
-          </label>
-        </div>
-
-        <!-- Quantity fields -->
+        <!-- Ilość i miejsce -->
         <div id="prod-quantity-fields">
           <div class="field-row">
             <label class="field">
@@ -339,46 +306,6 @@
                 <option value="kg">kg</option>
                 <option value="ml">ml</option>
                 <option value="l">l</option>
-              </select>
-            </label>
-            <label class="field">
-              <span>Alert gdy łącznie ≤</span>
-              <input type="number" id="prod-min" min="0" step="any" value="1" />
-            </label>
-          </div>
-          <div id="prod-package-fields" class="field-row">
-            <label class="field">
-              <span>1 szt. zawiera (opcjonalnie, do przepisów)</span>
-              <input type="number" id="prod-pkg-amt" min="0" step="any" placeholder="np. 1000" />
-            </label>
-            <label class="field">
-              <span>Jednostka zawartości</span>
-              <select id="prod-pkg-unit">
-                <option value="ml">ml</option>
-                <option value="l">l</option>
-                <option value="g">g</option>
-                <option value="kg">kg</option>
-              </select>
-            </label>
-          </div>
-          <div class="expiry-editor">
-            <div class="ingredients-header">
-              <span>📅 Daty ważności (możesz dodać wiele partii)</span>
-              <button type="button" class="btn btn-sm btn-secondary" id="btn-add-expiry-row">+ Dodaj datę</button>
-            </div>
-            <div id="prod-expiry-rows" class="expiry-rows"></div>
-          </div>
-          <div class="field-row">
-            <label class="field">
-              <span>🥑 Węglowodany (g, Keto)</span>
-              <input type="number" id="prod-carbs" min="0" step="0.1" placeholder="np. 0 lub 4.8" />
-            </label>
-            <label class="field">
-              <span>W przeliczeniu na</span>
-              <select id="prod-carbs-basis">
-                <option value="100g">100 g</option>
-                <option value="100ml">100 ml</option>
-                <option value="1szt">1 szt.</option>
               </select>
             </label>
           </div>
@@ -402,6 +329,90 @@
             </label>
           </div>
 
+        </div>
+
+        <div class="field-row">
+          <label class="field">
+            <span style="display:flex; justify-content:space-between; align-items:center;">
+              <span>🥣 Szafka w Kuchni</span>
+              <button type="button" class="link-mini-btn" id="btn-quick-add-cabinet">+ Nowa</button>
+            </span>
+            <select id="prod-kitchen-cabinet"></select>
+          </label>
+          <label class="field">
+            <span style="display:flex; justify-content:space-between; align-items:center;">
+              <span>🗄️ Półka / szuflada</span>
+              <button type="button" class="link-mini-btn" id="btn-quick-add-shelf">+ Nowa</button>
+            </span>
+            <select id="prod-shelf"></select>
+          </label>
+        </div>
+
+        <div id="prod-expiry-wrap">
+          <div class="expiry-editor">
+            <div class="ingredients-header">
+              <span>📅 Daty ważności (możesz dodać wiele partii)</span>
+              <button type="button" class="btn btn-sm btn-secondary" id="btn-add-expiry-row">+ Dodaj datę</button>
+            </div>
+            <div id="prod-expiry-rows" class="expiry-rows"></div>
+          </div>
+        </div>
+
+        <details class="prod-more-options">
+          <summary>⚙️ Więcej opcji (kategoria, alert, opakowanie, węglowodany)</summary>
+        <div class="field-row">
+          <label class="field">
+            <span style="display:flex; justify-content:space-between; align-items:center;">
+              <span>Kategoria</span>
+              <button type="button" class="link-mini-btn" id="btn-quick-add-cat">+ Nowa kategoria</button>
+            </span>
+            <select id="prod-category"></select>
+          </label>
+          <label class="field">
+            <span>Sposób liczenia</span>
+            <select id="prod-mode">
+              <option value="quantity">Ilościowy (g, ml, szt.)</option>
+              <option value="status">Status (Mam / Kończy się / Brak)</option>
+            </select>
+          </label>
+        </div>
+
+          <div id="prod-quantity-more">
+          <div class="field-row">
+            <label class="field">
+              <span>Alert gdy łącznie ≤</span>
+              <input type="number" id="prod-min" min="0" step="any" value="1" />
+            </label>
+          </div>
+          <div id="prod-package-fields" class="field-row">
+            <label class="field">
+              <span>1 szt. zawiera (opcjonalnie, do przepisów)</span>
+              <input type="number" id="prod-pkg-amt" min="0" step="any" placeholder="np. 1000" />
+            </label>
+            <label class="field">
+              <span>Jednostka zawartości</span>
+              <select id="prod-pkg-unit">
+                <option value="ml">ml</option>
+                <option value="l">l</option>
+                <option value="g">g</option>
+                <option value="kg">kg</option>
+              </select>
+            </label>
+          </div>
+          <div class="field-row">
+            <label class="field">
+              <span>🥑 Węglowodany (g, Keto)</span>
+              <input type="number" id="prod-carbs" min="0" step="0.1" placeholder="np. 0 lub 4.8" />
+            </label>
+            <label class="field">
+              <span>W przeliczeniu na</span>
+              <select id="prod-carbs-basis">
+                <option value="100g">100 g</option>
+                <option value="100ml">100 ml</option>
+                <option value="1szt">1 szt.</option>
+              </select>
+            </label>
+          </div>
           <div class="opened-pkg-box">
             <label class="tag-check" style="width:fit-content;">
               <input type="checkbox" id="prod-is-opened" /> 🔓 Zaczęte (otwarte) opakowanie
@@ -433,7 +444,8 @@
               </div>
             </div>
           </div>
-        </div>
+          </div>
+        </details>
 
         <!-- Status fields -->
         <div id="prod-status-fields" class="hidden">
@@ -517,6 +529,13 @@
           <span>Ile przenieść? (<span id="transfer-unit-label">szt.</span>)</span>
           <input type="number" id="transfer-amount" min="0.01" step="any" required />
         </label>
+        <label class="field">
+          <span style="display:flex; justify-content:space-between; align-items:center;">
+            <span>Na którą półkę / szafkę?</span>
+            <button type="button" class="link-mini-btn" id="btn-transfer-new-shelf">+ Nowa półka</button>
+          </span>
+          <select id="transfer-to-shelf"></select>
+        </label>
         <div class="modal-footer">
           <div class="spacer"></div>
           <button type="button" class="btn btn-secondary modal-close">Anuluj</button>
@@ -575,7 +594,7 @@
               <span class="rec-method-icon">✍️</span>
               <div class="rec-method-body">
                 <strong>Wpisz prosto ręcznie</strong>
-                <span>Krótki formularz: nazwa, składniki po ludzku i opis</span>
+                <span>Sam wpisujesz nazwę, składniki i kroki w prostym formularzu (bez AI)</span>
               </div>
             </button>
           </div>
@@ -588,14 +607,16 @@
               <button type="button" class="btn btn-primary rec-big-mic-btn" id="btn-rec-dictate-free">
                 <span>🎤</span> <span id="rec-dictate-free-label">Naciśnij i opowiedz przepis</span>
               </button>
-              <span class="muted" style="font-size:0.82rem; text-align:center;">Możesz mówić kilka razy (tekst się dopisze) albo po prostu wpisać z klawiatury poniżej.</span>
+              <span class="muted" style="font-size:0.82rem; text-align:center;">Możesz mówić kilka razy (tekst się dopisze) albo po prostu wpisać z klawiatury poniżej. Wystarczy nawet sama nazwa dania — AI dopisze składniki i kroki.</span>
             </div>
             <textarea
               id="rec-free-voice-text"
-              rows="5"
+              rows="4"
+              enterkeyhint="done"
               placeholder="Np. Naleśniki domowe: szklanka mąki, szklanka mleka, 2 jajka, szczypta soli i łyżka masła. Wszystko zmiksować i smażyć cienkie placki po 2 minuty..."
             ></textarea>
-            <button type="button" class="btn btn-primary" id="btn-ai-build-from-voice" style="width:100%;">✨ Ułóż gotowy przepis przez AI</button>
+            <button type="button" class="btn btn-primary" id="btn-ai-build-from-voice" style="width:100%; position:sticky; bottom:0;">✨ Ułóż gotowy przepis przez AI</button>
+            <button type="button" class="btn btn-secondary" id="btn-voice-to-manual" style="width:100%;">✍️ Wpisz składniki i kroki samodzielnie (bez AI)</button>
           </div>
         </div>
 
@@ -1586,6 +1607,43 @@
           <button type="button" class="btn btn-primary" id="btn-generate-full-menu" style="width:100%; margin-top:10px;">✨ Wygeneruj gotowy jadłospis</button>
         </div>
         <div id="menu-gen-result" class="menu-gen-result hidden"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Quick 1-Click Shelf / Cabinet Picker -->
+  <div id="modal-quick-shelf" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="quick-shelf-title">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h3 id="quick-shelf-title">🗄️ Wybierz półkę</h3>
+        <button class="icon-btn modal-close" aria-label="Zamknij">✕</button>
+      </div>
+      <div class="modal-body">
+        <p id="quick-shelf-subtitle" class="muted" style="margin:0 0 10px; font-size:0.9rem;"></p>
+        <div id="quick-shelf-options" class="quick-shelf-grid"></div>
+        <form id="form-quick-shelf-create" class="quick-shelf-create-row">
+          <input type="text" id="quick-shelf-new-name" placeholder="Nowa półka (np. Warzywa)..." />
+          <button type="submit" class="btn btn-sm btn-primary">+ Utwórz i przenieś</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Global Home Stock Quick Search -->
+  <div id="modal-global-search" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="global-search-title">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="global-search-title">🔍 Sprawdź co masz w domu</h3>
+        <button class="icon-btn modal-close" aria-label="Zamknij">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="search-box" style="margin-bottom:12px;">
+          <span class="search-icon">🔍</span>
+          <input type="search" id="global-search-input" placeholder="Wpisz produkt, np. mąka, jajka, mleko..." autocomplete="off" />
+        </div>
+        <div id="global-search-results" class="global-search-results"></div>
       </div>
     </div>
   </div>
