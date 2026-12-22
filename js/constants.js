@@ -22,6 +22,7 @@ export const DEFAULT_RECIPE_CATEGORIES = [
   { key: "Zupy", icon: "🥣" },
   { key: "Kolacje", icon: "🥗" },
   { key: "Przekąski", icon: "🥪" },
+  { key: "Lunchbox / Do pracy i szkoły", icon: "🍱" },
   { key: "Desery i wypieki", icon: "🍰" },
   { key: "Sosy i dodatki", icon: "🥫" },
   { key: "Inne", icon: "🍽️" }

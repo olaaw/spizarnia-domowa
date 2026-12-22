@@ -331,14 +331,14 @@ export async function callGeminiFromUrl(state, apiKey, fetchedPage) {
 }
 
 export async function callGeminiFromPastedText(state, apiKey, rawText) {
-  const prompt = `Wyodrębnij i uporządkuj kompletny przepis kulinarny z poniższego wklejonego tekstu (np. z posta na Facebooku, Instagramie, wiadomości lub bloga).
-Przelicz wszystkie szklanki/łyżki/łyżeczki na dokładne g/ml, ułóż kroki przygotowania w ponumerowane punkty 1. 2. 3. i oszacuj makro na porcję.
+  const prompt = `Wyodrębnij i uporządkuj kompletny przepis kulinarny z poniższego tekstu (może to być skopiowany post z Facebooka/Instagrama/bloga ALBO luźny przepis opowiedziany własnymi słowami głosowo, np. "pół kilo mielonego, jajko, dwie łyżki bułki, smażyć po 5 minut").
+Zamień wszelkie potoczne określenia ("pół kilo", "ćwierć kostki", "szklanka", "łyżka", "łyżeczka", "garść") na dokładne miary w g, ml lub szt., nadaj czytelną nazwę i kategorię posiłku, ułóż jasne kroki przygotowania 1. 2. 3. (z czasami w "min") i oszacuj makro na porcję.
 REGUŁY KUCHNI DOMU:
 ${getRecipeRulesSummaryText(state)}
 
 ${buildRecipeExtractInstructions(state)}
 
-WKLEJONY TEKST:
+TEKST PRZEPISU:
 ${String(rawText || "").slice(0, 9000)}`;
   return callGeminiUnified(apiKey, [{ text: prompt }], { expectJson: true, temperature: 0.2 });
 }
@@ -698,20 +698,27 @@ Odpowiedz po polsku BARDZO zwięźle (2–4 konkretne zdania, bez lania wody, u�
 export async function callGeminiGenerateFullMenu(
   state,
   apiKey,
-  { audienceInstruction = "", scope = "day", startDateStr = "", includeSnacks = false, customHint = "" } = {}
+  { audienceInstruction = "", scope = "day", startDateStr = "", targetDates = [], includeSnacks = false, customHint = "" } = {}
 ) {
   const ctx = buildAiContextSummary(state, audienceInstruction);
-  const count = scope === "week" ? 7 : 1;
+  const isMissingDinners = scope === "missing_dinners" && Array.isArray(targetDates) && targetDates.length > 0;
+  const count = isMissingDinners ? targetDates.length : scope === "week" ? 7 : 1;
   const baseDate = startDateStr ? new Date(`${startDateStr}T12:00:00`) : new Date();
   const daysSpec = [];
-  for (let i = 0; i < count; i++) {
-    const d = new Date(baseDate.getTime());
-    d.setDate(d.getDate() + i);
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, "0");
-    const dayNum = String(d.getDate()).padStart(2, "0");
-    const iso = `${y}-${m}-${dayNum}`;
-    daysSpec.push(`- dzień ${i + 1}: dateStr="${iso}", day="${getPolishDayName(iso)}"`);
+  if (isMissingDinners) {
+    targetDates.forEach((iso, i) => {
+      daysSpec.push(`- dzień ${i + 1}: dateStr="${iso}", day="${getPolishDayName(iso)}"`);
+    });
+  } else {
+    for (let i = 0; i < count; i++) {
+      const d = new Date(baseDate.getTime());
+      d.setDate(d.getDate() + i);
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, "0");
+      const dayNum = String(d.getDate()).padStart(2, "0");
+      const iso = `${y}-${m}-${dayNum}`;
+      daysSpec.push(`- dzień ${i + 1}: dateStr="${iso}", day="${getPolishDayName(iso)}"`);
+    }
   }
 
   const allowedCats = getAllCategories(state)
@@ -719,12 +726,20 @@ export async function callGeminiGenerateFullMenu(
     .map((c) => `"${c.key}"`)
     .join(", ");
 
-  const slotsDesc = includeSnacks
-    ? `4 posiłki dziennie: "sniadanie" (Śniadanie), "obiad" (Obiad), "przekaska" (Przekąska), "kolacja" (Kolacja)`
-    : `3 posiłki dziennie: "sniadanie" (Śniadanie), "obiad" (Obiad), "kolacja" (Kolacja)`;
+  const slotsDesc = isMissingDinners
+    ? `WYŁĄCZNIE 1 posiłek dziennie: "obiad" (Obiad) na podane puste dni tygodnia`
+    : includeSnacks
+      ? `4 posiłki dziennie: "sniadanie" (Śniadanie), "obiad" (Obiad), "przekaska" (Przekąska), "kolacja" (Kolacja)`
+      : `3 posiłki dziennie: "sniadanie" (Śniadanie), "obiad" (Obiad), "kolacja" (Kolacja)`;
+
+  const scopeTitle = isMissingDinners
+    ? `brakujące obiady na ${count} dni tygodnia`
+    : count === 1
+      ? "1 dzień"
+      : "cały tydzień (7 dni)";
 
   const prompt = `Jesteś dietetykiem i szefem kuchni aplikacji „Spiżarnia Domowa”.
-Ułóż gotowy, różnorodny i praktyczny jadłospis na ${count === 1 ? "1 dzień" : "cały tydzień (7 dni)"} — ${slotsDesc}.
+Ułóż gotowy, różnorodny i praktyczny jadłospis (${scopeTitle}) — ${slotsDesc}.
 Priorytetowo wykorzystuj OTWARTE OPAKOWANIA, KRÓTKIE TERMINY i obecne zapasy w domu (zero marnowania!). Możesz też wykorzystywać pasujące ZAPISANE PRZEPISY UŻYTKOWNICZKI (wpisując ich "recipeId" jeśli używasz zapisanego przepisu).
 ${customHint ? `DODATKOWE ŻYCZENIE UŻYTKOWNICZKI: ${customHint}\n` : ""}
 Dni do zaplanowania:
@@ -735,10 +750,20 @@ Zwróć WYŁĄCZNIE poprawny JSON po polsku:
   "summary": "Krótkie 1-2 zdaniowe podsumowanie jadłospisu",
   "days": [
     {
-      "dateStr": "${startDateStr || getDateStrWithOffset(0)}",
+      "dateStr": "${(isMissingDinners ? targetDates[0] : startDateStr) || getDateStrWithOffset(0)}",
       "day": "Poniedziałek",
       "meals": [
-        {
+        ${
+          isMissingDinners
+            ? `{
+          "slot": "obiad",
+          "title": "Nazwa obiadu",
+          "recipeId": null,
+          "isKeto": true,
+          "macrosSummary": "~520 kcal · W: 7g",
+          "prepNote": "np. 🧊 Wyjąć mięso rano"
+        }`
+            : `{
           "slot": "sniadanie",
           "title": "Nazwa śniadania",
           "recipeId": null,
@@ -761,6 +786,7 @@ Zwróć WYŁĄCZNIE poprawny JSON po polsku:
           "isKeto": true,
           "macrosSummary": "~340 kcal · W: 6g",
           "prepNote": ""
+        }`
         }
       ]
     }
@@ -769,7 +795,7 @@ Zwróć WYŁĄCZNIE poprawny JSON po polsku:
     { "name": "Brokuł", "amount": 1, "unit": "szt.", "category": "Warzywa" }
   ]
 }
-Dozwolone wartości "slot": "sniadanie", "obiad", "kolacja"${includeSnacks ? ', "przekaska"' : ""}.
+Dozwolone wartości "slot": ${isMissingDinners ? '"obiad"' : `"sniadanie", "obiad", "kolacja"${includeSnacks ? ', "przekaska"' : ""}`}.
 Dozwolone kategorie w missingIngredients: ${allowedCats}.
 Dozwolone jednostki w missingIngredients: "g", "kg", "ml", "l", "szt.".
 

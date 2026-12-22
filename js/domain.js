@@ -100,6 +100,7 @@ export function resolveProductKitchenCabinetId(state, product) {
 export function guessRecipeMealCategory(recipe) {
   if (recipe?.mealCategory) return recipe.mealCategory;
   const n = normSimple(recipe?.name || "");
+  if (/lunchbox|do pracy|do szkoly|na wynos|pudelk/.test(n)) return "Lunchbox / Do pracy i szkoły";
   if (/zupa|zup |rosol|barszcz|zurek|krem z |pomidorow|ogorkow|kapusniak|gulaszow/.test(n)) return "Zupy";
   if (/jajecznic|omlet|owsiank|kanapk|tost|nalesnik|placki|placuszki|shakshuka|szakszuka|sniadani/.test(n)) return "Śniadania";
   if (/ciasto|sernik|szarlotk|muffin|brownie|ciastk|deser|lody|tiramisu|panna cotta|mus czekolad|babeczk/.test(n) || (recipe?.tags || []).includes("slodkie")) {

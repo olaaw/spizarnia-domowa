@@ -403,7 +403,38 @@ export function parseSingleIngredientInput(rawText) {
     .trim();
   if (!raw) return null;
 
-  const normalizedLine = raw
+  const spokenNums = [
+    ["półtorej", "1.5"],
+    ["półtora", "1.5"],
+    ["pół", "0.5"],
+    ["ćwierć", "0.25"],
+    ["dziesięć", "10"],
+    ["osiem", "8"],
+    ["siedem", "7"],
+    ["sześć", "6"],
+    ["pięć", "5"],
+    ["cztery", "4"],
+    ["trzy", "3"],
+    ["dwie", "2"],
+    ["dwa", "2"],
+    ["jedną", "1"],
+    ["jedna", "1"],
+    ["jedno", "1"],
+    ["jeden", "1"]
+  ];
+
+  let preNormalized = raw;
+  spokenNums.forEach(([word, num]) => {
+    const re = new RegExp(`(^|[\\s,])${word}(?=[\\s,.]|$)`, "gi");
+    preNormalized = preNormalized.replace(re, `$1${num}`);
+  });
+
+  const normalizedLine = preNormalized
+    .replace(/\bkilo(?:gram(?:ów|y|a)?)?\b/gi, "kg")
+    .replace(/\bgram(?:ów|y|a)?\b/gi, "g")
+    .replace(/\bmililitr(?:ów|y|a)?\b/gi, "ml")
+    .replace(/\blitr(?:ów|y|a)?\b/gi, "l")
+    .replace(/\bsztuk[aię]?\b/gi, "szt.")
     .replace(/\b1\/2\b/g, "0.5")
     .replace(/\b1\/4\b/g, "0.25")
     .replace(/\b3\/4\b/g, "0.75")
