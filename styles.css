@@ -5671,3 +5671,288 @@ body {
 .shop-history-actions{display:inline-flex;align-items:center;gap:6px}
 .scene3d-close-btn{color:#b9ccc1;padding:6px 10px;border:1px solid #2a3530;border-radius:10px;white-space:nowrap}
 .scene3d-add-here-btn{width:100%;margin:6px 0 10px;justify-content:center;font-weight:600}
+
+/* ============================================================================
+   Etap 19: Pojemniki z przyprawami w Kuchni, Szybki Przyprawnik i czysty pasek 3D
+   ============================================================================ */
+
+.spice-cabinet-cta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 6px 0 10px;
+}
+
+.spice-cabinet-cta-row .btn-primary {
+  flex: 1 1 210px;
+  justify-content: center;
+  font-weight: 600;
+}
+
+.spice-cabinet-cta-row .btn-secondary {
+  flex: 0 1 auto;
+  justify-content: center;
+}
+
+@media (max-width: 480px) {
+  .spice-cabinet-cta-row .btn-secondary {
+    flex: 1 1 140px;
+  }
+}
+
+.spice-jar-shelf {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+@media (min-width: 860px) {
+  .spice-jar-shelf {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.cards-grid > .spice-jar-row {
+  grid-column: 1 / -1;
+}
+
+.spice-jar-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  border: 1px solid #27332d;
+  background: #141a17;
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.spice-jar-row.is-jar-low {
+  border-color: rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.06);
+}
+
+.spice-jar-row.is-jar-out {
+  border-color: rgba(239, 68, 68, 0.45);
+  background: rgba(239, 68, 68, 0.06);
+}
+
+.spice-jar-row.is-spare-view {
+  border-color: rgba(82, 183, 136, 0.35);
+}
+
+.spice-jar-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.spice-jar-title-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  min-width: 0;
+}
+
+.spice-jar-icon {
+  font-size: 1.1rem;
+  line-height: 1;
+}
+
+.spice-jar-name {
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: var(--text, #e8efe9);
+}
+
+.spice-jar-sub {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.spice-spare-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(82, 183, 136, 0.16);
+  border: 1px solid rgba(82, 183, 136, 0.38);
+  color: #b7f0d4;
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+
+.spice-jar-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.spice-status-seg {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.spice-status-seg .status-pill-btn {
+  padding: 5px 9px;
+  font-size: 0.8rem;
+}
+
+.spice-jar-tools {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.spice-spare-ctrl {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid #26312c;
+  font-size: 0.77rem;
+  color: var(--muted);
+}
+
+.spice-spare-ctrl strong {
+  color: var(--text);
+  min-width: 14px;
+  text-align: center;
+}
+
+.spice-spare-ctrl .qty-btn {
+  width: 22px;
+  height: 22px;
+  font-size: 0.88rem;
+  padding: 0;
+}
+
+.spice-spare-ctrl .qty-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.spice-refill-btn {
+  white-space: nowrap;
+  font-weight: 700;
+}
+
+.spice-mode-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border-radius: 12px;
+  background: rgba(82, 183, 136, 0.11);
+  border: 1px solid rgba(82, 183, 136, 0.35);
+}
+
+.spice-mode-notice strong {
+  display: block;
+  font-size: 0.9rem;
+  margin-bottom: 2px;
+}
+
+.spice-mode-notice .muted {
+  font-size: 0.8rem;
+}
+
+/* Szybki Przyprawnik Modal */
+.spice-rack-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 46vh;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.spice-rack-group-title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--primary, #52b788);
+  margin-bottom: 6px;
+}
+
+.spice-pick-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.spice-pick-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 11px;
+  border-radius: 999px;
+  border: 1px solid #2a3630;
+  background: #141a17;
+  color: var(--text, #e8efe9);
+  font-size: 0.85rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+}
+
+.spice-pick-chip:hover:not(:disabled) {
+  border-color: rgba(82, 183, 136, 0.6);
+  background: rgba(82, 183, 136, 0.1);
+}
+
+.spice-pick-chip.is-selected {
+  border-color: var(--primary, #52b788);
+  background: rgba(82, 183, 136, 0.24);
+  color: #e9fff3;
+  font-weight: 700;
+}
+
+.spice-pick-chip.is-existing {
+  opacity: 0.55;
+  border-style: dashed;
+  cursor: default;
+}
+
+.spice-custom-box {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid #25302b;
+}
+
+@media (max-width: 520px) {
+  .top-bar {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+  .top-bar .brand .subtitle {
+    display: none;
+  }
+  .top-bar .brand h1 {
+    font-size: 1rem;
+    line-height: 1.15;
+  }
+  .top-bar .header-actions {
+    gap: 5px;
+    flex-shrink: 0;
+  }
+  .top-bar .cloud-btn {
+    padding: 6px 9px;
+    font-size: 0.78rem;
+  }
+}

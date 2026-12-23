@@ -1,5 +1,6 @@
 import {
   CATEGORY_ORDER,
+  COMMON_KITCHEN_SPICES,
   DEDUCT_ORDER,
   DEFAULT_PANTRY_STAPLES,
   DEFAULT_SHOPPING_LIST,
@@ -54,6 +55,7 @@ window.__SPIZARNIA_BOOTED__ = true;
     isChildMember,
     getPreferredLocation,
     getTotalStock,
+    isStatusJarLow,
     isProductLow,
     isProductOut,
     formatStockValue,
@@ -911,16 +913,38 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
         const step = p.mode === "quantity" ? getStepForUnit(p.unit) : 1;
         const rowsHtml = LOCATIONS.map((l) => {
           if (p.mode === "status") {
-            const inLoc = (p.location || "kuchnia") === l.id && p.status !== "out";
-            const isAssignedLoc = (p.location || "kuchnia") === l.id;
-            const sec = isAssignedLoc ? getProductZoneSectionMeta(p, l.id) : null;
-            const statusLabel = isAssignedLoc
-              ? ({ ok: "🟢 mam", low: "🟡 kończy się", out: "brak" }[p.status] || "mam")
-              : "brak";
+            const jarLoc = p.location || "kuchnia";
+            const spare = Math.max(0, Math.round(Number(p.pantrySpareCount) || 0));
+            if (jarLoc === l.id) {
+              const inLoc = p.status !== "out";
+              const sec = getProductZoneSectionMeta(p, l.id);
+              const statusLabel = { ok: "🟢 mam", low: "🟡 kończy się", out: "🔴 brak" }[p.status] || "🟢 mam";
+              return `
+                <div class="search-loc-row ${inLoc ? "" : "is-none"}">
+                  <span>${l.icon} ${l.label} <span class="muted" style="font-size:0.78rem;">· ${escapeHtml(sec.name)} (pojemnik)</span></span>
+                  <span class="search-loc-right">
+                    <strong>${statusLabel}</strong>
+                  </span>
+                </div>
+              `;
+            }
+            if (l.id === "spizarnia") {
+              const hasSpare = spare > 0;
+              return `
+                <div class="search-loc-row ${hasSpare ? "" : "is-none"}">
+                  <span>${l.icon} ${l.label} <span class="muted" style="font-size:0.78rem;">· zapas torebek</span></span>
+                  <span class="search-loc-right">
+                    ${hasSpare ? `<button type="button" class="qty-btn" data-action="adj-spice-spare" data-delta="-1" title="Odejmij torebkę zapasu">−</button>` : ""}
+                    <strong>${hasSpare ? `${spare} op.` : "brak"}</strong>
+                    <button type="button" class="qty-btn" data-action="adj-spice-spare" data-delta="1" title="Dodaj torebkę zapasu w Spiżarni">+</button>
+                  </span>
+                </div>
+              `;
+            }
             return `
-              <div class="search-loc-row ${inLoc ? "" : "is-none"}">
-                <span>${l.icon} ${l.label}${sec ? ` <span class="muted" style="font-size:0.78rem;">· ${escapeHtml(sec.name)}</span>` : ""}</span>
-                <strong>${statusLabel}</strong>
+              <div class="search-loc-row is-none">
+                <span>${l.icon} ${l.label}</span>
+                <strong>brak</strong>
               </div>
             `;
           }
@@ -1028,9 +1052,14 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       if (pantryScopeFilter === "nonfood" && isCategoryIncludedInRecipes(p.category)) return false;
       if (locationFilter === "all") return true;
       if (locationFilter === "opened") return Boolean(p.isOpened);
-      if (locationFilter === "low") return isProductLow(p);
+      if (locationFilter === "low") return p.mode === "status" ? isStatusJarLow(p) : isProductLow(p);
       if (locationFilter === "expiring") return Boolean(getExpiryStatus(p)?.urgent);
-      if (p.mode === "status") return p.location === locationFilter;
+      if (p.mode === "status") {
+        return (
+          (p.location || "kuchnia") === locationFilter ||
+          (locationFilter === "spizarnia" && (Number(p.pantrySpareCount) || 0) > 0)
+        );
+      }
       return (Number(p.stock?.[locationFilter]) || 0) > 0;
     });
 
@@ -1065,31 +1094,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
         };
 
         if (p.mode === "status") {
-          const locObj = LOCATIONS.find((l) => l.id === p.location) || LOCATIONS[1];
-          return `
-            <article class="product-card ${cardClass}" data-id="${p.id}">
-              <div class="prod-top">
-                <div class="prod-title-wrap">
-                  ${prodThumbHtml}
-                  <h3 class="prod-title">${escapeHtml(p.name)}</h3>
-                </div>
-                <button class="btn btn-sm btn-ghost" data-action="edit-product" title="Edytuj">✏️</button>
-              </div>
-              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                <span class="muted" style="font-size:0.82rem">${locObj.icon} ${locObj.label}</span>
-                ${renderShelfPill(locObj.id, true)}
-              </div>
-              <div class="status-pills">
-                <button class="status-pill-btn ${p.status === "ok" ? "active-ok" : ""}" data-action="set-status" data-status="ok">🟢 Mam</button>
-                <button class="status-pill-btn ${p.status === "low" ? "active-low" : ""}" data-action="set-status" data-status="low">🟡 Kończy się</button>
-                <button class="status-pill-btn ${p.status === "out" ? "active-out" : ""}" data-action="set-status" data-status="out">🔴 Brak</button>
-              </div>
-              <div class="prod-actions">
-                ${recBtnHtml}
-                <button class="btn btn-sm btn-ghost" data-action="add-to-shop">🛒 Na zakupy</button>
-              </div>
-            </article>
-          `;
+          return renderSpiceJarRow(p, active3DZone || p.location || "kuchnia");
         }
 
         const total = getTotalStock(p);
@@ -1177,25 +1182,101 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
         `;
     };
 
+    function renderSpiceJarRow(p, viewZone = "kuchnia") {
+      const jarLoc = p.location || "kuchnia";
+      const spare = Math.max(0, Math.round(Number(p.pantrySpareCount) || 0));
+      const jarLow = p.status === "low";
+      const jarOut = p.status === "out";
+      const stateCls = jarOut ? "is-jar-out" : jarLow ? "is-jar-low" : "is-jar-ok";
+
+      // View inside Spiżarnia when this spice's main jar is in Kuchnia and Spiżarnia holds spare sachets
+      if (viewZone === "spizarnia" && jarLoc !== "spizarnia") {
+        const jarBadge = STATUS_META[p.status]?.label || "🟢 Mam";
+        return `
+          <div class="spice-jar-row product-card-ref is-spare-view" data-id="${p.id}">
+            <div class="spice-jar-main">
+              <div class="spice-jar-title-group">
+                <span class="spice-jar-icon">📦</span>
+                <div>
+                  <strong class="spice-jar-name">${escapeHtml(p.name)}</strong>
+                  <div class="spice-jar-sub">Zapas do pojemnika w Kuchni (${jarBadge})</div>
+                </div>
+              </div>
+              <button type="button" class="btn btn-sm btn-ghost" data-action="edit-product" title="Edytuj">✏️</button>
+            </div>
+            <div class="spice-jar-bottom">
+              <span class="spice-spare-ctrl">
+                <span>📦 Torebki:</span>
+                <button type="button" class="qty-btn" data-action="adj-spice-spare" data-delta="-1" title="Odejmij torebkę">−</button>
+                <strong>${spare} op.</strong>
+                <button type="button" class="qty-btn" data-action="adj-spice-spare" data-delta="1" title="Dodaj torebkę">+</button>
+              </span>
+              <button type="button" class="btn btn-sm btn-primary spice-refill-btn" data-action="refill-spice-from-spare" title="Przesyp 1 torebkę ze Spiżarni do pojemnika w Kuchni">
+                🔄 Dosyp do Kuchni
+              </button>
+            </div>
+          </div>
+        `;
+      }
+
+      const showRefillBtn = spare > 0 && (jarLow || jarOut);
+      const showShopBtn = spare === 0 && (jarLow || jarOut);
+      const showShelfPill = !(active3DZone === "kuchnia" && activeZoneShelf.kuchnia === "cab_przyprawy");
+      const secMeta = getProductZoneSectionMeta(p, jarLoc);
+      const shelfPillHtml = showShelfPill
+        ? `<button type="button" class="prod-shelf-pill prod-shelf-pill-inline" data-action="quick-pick-shelf" data-loc="${escapeHtml(jarLoc)}" title="Zmień szafkę">${escapeHtml(secMeta.icon || "🧂")} ${escapeHtml(secMeta.name)} ▾</button>`
+        : "";
+
+      return `
+        <div class="spice-jar-row product-card-ref ${stateCls}" data-id="${p.id}">
+          <div class="spice-jar-main">
+            <div class="spice-jar-title-group">
+              <span class="spice-jar-icon">🧂</span>
+              <strong class="spice-jar-name">${escapeHtml(p.name)}</strong>
+              ${spare > 0 ? `<span class="spice-spare-badge" title="Zapasowe torebki w Spiżarni">📦 +${spare} w Spiżarni</span>` : ""}
+              ${shelfPillHtml}
+            </div>
+            <button type="button" class="btn btn-sm btn-ghost spice-edit-btn" data-action="edit-product" title="Edytuj przyprawę">✏️</button>
+          </div>
+          <div class="spice-jar-bottom">
+            <div class="spice-status-seg" role="group" aria-label="Stan w pojemniku">
+              <button type="button" class="status-pill-btn ${p.status === "ok" ? "active-ok" : ""}" data-action="set-status" data-status="ok">🟢 Mam</button>
+              <button type="button" class="status-pill-btn ${p.status === "low" ? "active-low" : ""}" data-action="set-status" data-status="low">🟡 Kończy się</button>
+              <button type="button" class="status-pill-btn ${p.status === "out" ? "active-out" : ""}" data-action="set-status" data-status="out">🔴 Brak</button>
+            </div>
+            <div class="spice-jar-tools">
+              ${
+                showRefillBtn
+                  ? `<button type="button" class="btn btn-sm btn-primary spice-refill-btn" data-action="refill-spice-from-spare" title="Odejmij 1 op. ze Spiżarni i ustaw pojemnik jako 🟢 Mam">🔄 Dosyp ze Spiżarni</button>`
+                  : ""
+              }
+              ${
+                showShopBtn
+                  ? `<button type="button" class="btn btn-sm btn-secondary spice-shop-btn" data-action="add-to-shop">🛒 Na zakupy</button>`
+                  : ""
+              }
+              <span class="spice-spare-ctrl" title="Zamknięte torebki na zapas w Spiżarni">
+                <span>📦 Zapas:</span>
+                <button type="button" class="qty-btn" data-action="adj-spice-spare" data-delta="-1" ${spare <= 0 ? "disabled" : ""} title="Mniej w Spiżarni">−</button>
+                <strong>${spare}</strong>
+                <button type="button" class="qty-btn" data-action="adj-spice-spare" data-delta="1" title="Dodaj zapasową torebkę w Spiżarni">+</button>
+              </span>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
     const renderCompactProductRow = (p) => {
+      if (p.mode === "status") {
+        return renderSpiceJarRow(p, active3DZone || p.location || "kuchnia");
+      }
       const low = isProductLow(p);
       const out = isProductOut(p);
       const rowCls = out ? "is-out" : low ? "is-low" : "";
       const shelfPillCompact = active3DZone
         ? `<button type="button" class="prod-shelf-pill prod-shelf-pill-inline" data-action="quick-pick-shelf" data-loc="${escapeHtml(active3DZone)}" title="Zmień półkę">${escapeHtml(getProductZoneSectionMeta(p, active3DZone).icon || "🗄️")} ${escapeHtml(getProductZoneSectionMeta(p, active3DZone).name)} ▾</button>`
         : "";
-      if (p.mode === "status") {
-        return `
-          <div class="compact-pantry-row product-card-ref ${rowCls}" data-id="${p.id}">
-            <div class="compact-pantry-name">${escapeHtml(p.name)} ${shelfPillCompact}</div>
-            <div class="compact-pantry-controls">
-              <button class="status-pill-btn ${p.status === "ok" ? "active-ok" : ""}" data-action="set-status" data-status="ok">🟢 Mam</button>
-              <button class="status-pill-btn ${p.status === "low" ? "active-low" : ""}" data-action="set-status" data-status="low">🟡 Kończy się</button>
-              <button class="status-pill-btn ${p.status === "out" ? "active-out" : ""}" data-action="set-status" data-status="out">🔴 Brak</button>
-            </div>
-          </div>
-        `;
-      }
       const step = getStepForUnit(p.unit);
       const expInfo = getExpiryStatus(p);
       const expBadge = expInfo ? `<span class="alert-pill ${expInfo.cls}">${expInfo.label}</span>` : "";
@@ -1244,7 +1325,10 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
           <div class="pantry-search-direct-panel">
             <div class="pantry-search-direct-header">
               <strong>${headingText}</strong>
-              <button type="button" class="btn btn-sm btn-secondary" data-action="clear-pantry-search-3d">🧊 Wróć do Widoku 3D</button>
+              <div style="display:flex; gap:6px; align-items:center;">
+                <button type="button" class="btn btn-sm btn-ghost scene3d-close-btn" data-action="toggle-pantry-compact" title="Przełącz widok: Karty / Zwarta lista">${pantryCompactView ? "▦ Karty" : "☰ Lista"}</button>
+                <button type="button" class="btn btn-sm btn-secondary" data-action="clear-pantry-search-3d">🧊 Wróć do Widoku 3D</button>
+              </div>
             </div>
             <div class="${pantryCompactView ? "compact-pantry-list" : "cards-grid"}">
               ${filtered.map(pantryCompactView ? renderCompactProductRow : renderProductCard).join("")}
@@ -1258,14 +1342,22 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       const zoneItemsMap = {};
       LOCATIONS.forEach((loc) => {
         const items = filtered.filter((p) => {
-          if (p.mode === "status") return (p.location || "kuchnia") === loc.id;
+          if (p.mode === "status") {
+            if ((p.location || "kuchnia") === loc.id) return true;
+            if (loc.id === "spizarnia" && (Number(p.pantrySpareCount) || 0) > 0) return true;
+            return false;
+          }
           return (Number(p.stock?.[loc.id]) || 0) > 0;
         });
         zoneItemsMap[loc.id] = items;
         zoneStats[loc.id] = {
           count: items.length,
           opened: items.filter((p) => p.isOpened).length,
-          low: items.filter((p) => isProductLow(p)).length,
+          low: items.filter((p) =>
+            p.mode === "status"
+              ? (p.location || "kuchnia") === loc.id && isStatusJarLow(p)
+              : isProductLow(p)
+          ).length,
           expiring: items.filter((p) => Boolean(getExpiryStatus(p)?.urgent)).length
         };
       });
@@ -1296,12 +1388,17 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
             ? allZoneItems
             : allZoneItems.filter((p) => resolveProductZoneSectionId(p, active3DZone) === curSec);
 
-        // Hide empty (0) built-in sections so they don't clutter the bar; ALWAYS show user's custom shelves (+ currently selected section)
+        // Hide empty (0) built-in sections so they don't clutter the bar; ALWAYS show user's custom shelves, currently selected section, and 🧂 Przyprawy in Kuchnia
         const visibleSections = sections.filter(
-          (s) => !s.builtIn || (secCounts[s.id] || 0) > 0 || curSec === s.id
+          (s) =>
+            !s.builtIn ||
+            (secCounts[s.id] || 0) > 0 ||
+            curSec === s.id ||
+            (active3DZone === "kuchnia" && s.id === "cab_przyprawy")
         );
         const addBtnLabel = active3DZone === "kuchnia" ? "+ Szafka" : "+ Półka";
         const activeSecMeta = curSec !== "all" ? sections.find((s) => s.id === curSec) : null;
+        const isSpiceCabinetView = active3DZone === "kuchnia" && curSec === "cab_przyprawy";
 
         const sectionsBarHtml = `
           <div class="kitchen-cabinets-bar">
@@ -1331,16 +1428,50 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
           ? `+ Dodaj produkt do ${locGenitive} (${activeSecMeta.name})`
           : `+ Dodaj produkt do ${locGenitive}`;
 
-        const emptyLabel = activeSecMeta
+        const emptyLabel = isSpiceCabinetView
+          ? `Nie dodałaś jeszcze swoich pojemników z przyprawami — kliknij powyżej „🧂 Szybki Przyprawnik”, aby odhaczyć swoje przyprawy w 30 sekund!`
+          : activeSecMeta
           ? `Brak produktów na półce „${escapeHtml(activeSecMeta.name)}” — użyj przycisku powyżej albo przenieś tu produkt plakietką półki na karcie.`
           : `Brak produktów w strefie „${escapeHtml(locMeta?.label || active3DZone)}” — użyj przycisku powyżej, aby dodać pierwszy produkt.`;
 
+        const allStatusItems = zItems.length > 0 && zItems.every((p) => p.mode === "status");
+        const listContainerCls =
+          isSpiceCabinetView || allStatusItems
+            ? "spice-jar-shelf"
+            : pantryCompactView
+            ? "compact-pantry-list"
+            : "cards-grid";
+
         const trayBody =
           zItems.length > 0
-            ? `<div class="${pantryCompactView ? "compact-pantry-list" : "cards-grid"}">
+            ? `<div class="${listContainerCls}">
                 ${zItems.map(pantryCompactView ? renderCompactProductRow : renderProductCard).join("")}
               </div>`
             : `<div class="muted" style="font-size:0.88rem; padding:10px 2px;">${emptyLabel}</div>`;
+
+        const topActionBtnsHtml = isSpiceCabinetView
+          ? `
+            <div class="spice-cabinet-cta-row">
+              <button type="button" class="btn btn-primary" data-action="open-spice-rack">🧂 Szybki Przyprawnik (moje pojemniki)</button>
+              <button type="button" class="btn btn-secondary" data-action="add-prod-to-loc" data-loc="kuchnia" data-cab-id="cab_przyprawy">+ Jedna przyprawa</button>
+            </div>
+          `
+          : active3DZone === "kuchnia"
+          ? `
+            <div class="spice-cabinet-cta-row">
+              <button type="button" class="btn btn-primary" data-action="add-prod-to-loc" data-loc="kuchnia" data-cab-id="${
+                curSec !== "all" ? escapeHtml(curSec) : ""
+              }">${escapeHtml(addHereLabel)}</button>
+              <button type="button" class="btn btn-secondary" data-action="open-spice-rack">🧂 Pojemniki z przyprawami</button>
+            </div>
+          `
+          : `
+            <button type="button" class="btn btn-primary scene3d-add-here-btn" data-action="add-prod-to-loc" data-loc="${escapeHtml(active3DZone)}" data-shelf-id="${
+              curSec !== "all" ? escapeHtml(curSec) : ""
+            }" data-cab-id="">${escapeHtml(addHereLabel)}</button>
+          `;
+
+        const showInnerViewToggle = !isSpiceCabinetView && !allStatusItems && zItems.length > 0;
         trayHtml = `
           <div class="shelf-open-tray scene3d-open-tray" id="scene3d-open-tray">
             <div class="shelf-tray-header">
@@ -1349,13 +1480,18 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
                 <span>${escapeHtml(locMeta?.label || active3DZone)}</span>
                 <span class="muted" style="font-weight:500; font-size:0.86rem;">(${zItems.length})</span>
               </div>
-              <button type="button" class="btn btn-sm btn-ghost scene3d-close-btn" data-action="close-3d-tray" title="Zamknij widok strefy">Zamknij ✕</button>
+              <div style="display:flex; align-items:center; gap:6px;">
+                ${
+                  showInnerViewToggle
+                    ? `<button type="button" class="btn btn-sm btn-ghost scene3d-close-btn" data-action="toggle-pantry-compact" title="Przełącz wygląd produktów: duże Karty lub zwarta Lista">${
+                        pantryCompactView ? "▦ Karty" : "☰ Lista"
+                      }</button>`
+                    : ""
+                }
+                <button type="button" class="btn btn-sm btn-ghost scene3d-close-btn" data-action="close-3d-tray" title="Zamknij widok strefy">Zamknij ✕</button>
+              </div>
             </div>
-            <button type="button" class="btn btn-primary scene3d-add-here-btn" data-action="add-prod-to-loc" data-loc="${escapeHtml(active3DZone)}" data-shelf-id="${
-              active3DZone !== "kuchnia" && curSec !== "all" ? escapeHtml(curSec) : ""
-            }" data-cab-id="${
-              active3DZone === "kuchnia" && curSec !== "all" ? escapeHtml(curSec) : ""
-            }">${escapeHtml(addHereLabel)}</button>
+            ${topActionBtnsHtml}
             ${sectionsBarHtml}
             ${trayBody}
           </div>
@@ -2760,8 +2896,13 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     const resolveShoppingItemTargetLoc = (item) => {
       const prod = (item.productId && getProductById(item.productId)) || findMatchingProduct(item.name);
       if (prod?.mode === "status") {
-        const sl = prod.location || "kuchnia";
-        return LOCATIONS.find((l) => l.id === sl) || LOCATIONS[1];
+        const chosen =
+          item.targetLocation && LOCATIONS.some((l) => l.id === item.targetLocation)
+            ? item.targetLocation
+            : prod.status === "ok"
+            ? "spizarnia"
+            : prod.location || "kuchnia";
+        return LOCATIONS.find((l) => l.id === chosen) || LOCATIONS[1];
       }
       const locId =
         item.targetLocation && LOCATIONS.some((l) => l.id === item.targetLocation)
@@ -3068,16 +3209,37 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       } else {
         document.getElementById("prod-status-loc").value = p.location || "kuchnia";
         document.getElementById("prod-status-val").value = p.status || "ok";
+        if (document.getElementById("prod-pantry-spare")) {
+          document.getElementById("prod-pantry-spare").value = Math.max(0, Math.round(Number(p.pantrySpareCount) || 0));
+        }
       }
     } else {
       document.getElementById("modal-product-title").textContent = "Dodaj produkt";
       document.getElementById("prod-id").value = "";
       document.getElementById("prod-mode").value = "quantity";
       document.getElementById("prod-carbs").value = "";
+      if (document.getElementById("prod-pantry-spare")) document.getElementById("prod-pantry-spare").value = 0;
+      if (document.getElementById("prod-status-loc")) document.getElementById("prod-status-loc").value = "kuchnia";
+      if (document.getElementById("prod-status-val")) document.getElementById("prod-status-val").value = "ok";
       if (prefill) {
         if (prefill.ean) pendingProductEan = String(prefill.ean).replace(/\D/g, "");
         if (prefill.name) document.getElementById("prod-name").value = prefill.name;
-        if (prefill.category) document.getElementById("prod-category").value = migrateCategoryName(prefill.category, prefill.name);
+        const isSpicePrefill =
+          prefill.kitchenCabinetId === "cab_przyprawy" ||
+          prefill.category === "Przyprawy" ||
+          prefill.mode === "status";
+        if (isSpicePrefill) {
+          document.getElementById("prod-category").value = "Przyprawy";
+          document.getElementById("prod-mode").value = "status";
+          if (document.getElementById("prod-kitchen-cabinet")) {
+            document.getElementById("prod-kitchen-cabinet").value = "cab_przyprawy";
+          }
+          if (document.getElementById("prod-status-loc")) {
+            document.getElementById("prod-status-loc").value = prefill.location || "kuchnia";
+          }
+        } else if (prefill.category) {
+          document.getElementById("prod-category").value = migrateCategoryName(prefill.category, prefill.name);
+        }
         if (prefill.shelfId && document.getElementById("prod-shelf")) {
           document.getElementById("prod-shelf").value = prefill.shelfId;
         }
@@ -3565,7 +3727,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     const cleanName = String(item.name || "").trim();
     if (!cleanName) return null;
     const cat = migrateCategoryName(item.category || guessCategoryByName(cleanName), cleanName);
-    const isStatus = item.unit === "status";
+    const isStatus = item.unit === "status" || cat === "Przyprawy";
     const unit = isStatus ? "szt." : item.unit && ["g", "kg", "ml", "l", "szt."].includes(item.unit) ? item.unit : "szt.";
     const prod = isStatus
       ? {
@@ -3573,8 +3735,11 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
           name: cleanName,
           category: cat,
           mode: "status",
-          location: getDefaultLocationForCategory(cat),
-          status: "ok"
+          location: "kuchnia",
+          kitchenCabinetId: cat === "Przyprawy" ? "cab_przyprawy" : "",
+          zoneShelves: cat === "Przyprawy" ? { kuchnia: "cab_przyprawy" } : {},
+          status: "out",
+          pantrySpareCount: 0
         }
       : {
           id: uid("p"),
@@ -3705,7 +3870,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     renderPantry();
   });
 
-  document.getElementById("btn-toggle-pantry-view").addEventListener("click", (e) => {
+  document.getElementById("btn-toggle-pantry-view")?.addEventListener("click", (e) => {
     pantryCompactView = !pantryCompactView;
     const btn = e.currentTarget;
     btn.textContent = pantryCompactView ? "▦ Karty" : "☰ Lista";
@@ -3800,7 +3965,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     renderPantry();
   });
 
-  document.getElementById("location-filters").addEventListener("click", (e) => {
+  document.getElementById("location-filters")?.addEventListener("click", (e) => {
     const chip = e.target.closest(".chip");
     if (!chip) return;
     locationFilter = chip.dataset.loc;
@@ -3890,7 +4055,35 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     const guessed = guessCategoryByName(e.target.value);
     if (guessed && guessed !== "Inne") {
       document.getElementById("prod-category").value = guessed;
+      if (guessed === "Przyprawy") {
+        document.getElementById("prod-mode").value = "status";
+        if (document.getElementById("prod-status-loc")) document.getElementById("prod-status-loc").value = "kuchnia";
+        if (document.getElementById("prod-kitchen-cabinet")) {
+          document.getElementById("prod-kitchen-cabinet").value = "cab_przyprawy";
+        }
+        toggleProductModeFields();
+      } else if (document.getElementById("prod-mode").value === "status") {
+        document.getElementById("prod-mode").value = "quantity";
+        toggleProductModeFields();
+      }
     }
+  });
+  document.getElementById("prod-category")?.addEventListener("change", (e) => {
+    if (document.getElementById("prod-id").value) return;
+    if (e.target.value === "Przyprawy") {
+      document.getElementById("prod-mode").value = "status";
+      if (document.getElementById("prod-status-loc")) document.getElementById("prod-status-loc").value = "kuchnia";
+      if (document.getElementById("prod-kitchen-cabinet")) {
+        document.getElementById("prod-kitchen-cabinet").value = "cab_przyprawy";
+      }
+    } else {
+      document.getElementById("prod-mode").value = "quantity";
+    }
+    toggleProductModeFields();
+  });
+  document.getElementById("btn-open-spice-rack-from-prod")?.addEventListener("click", () => {
+    closeModal("modal-product");
+    openSpiceRackModal();
   });
   document.getElementById("prod-mode").addEventListener("change", toggleProductModeFields);
   document.getElementById("prod-unit").addEventListener("change", toggleProductModeFields);
@@ -3977,9 +4170,14 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
         base.isOpened = false;
       }
     } else {
-      base.location = document.getElementById("prod-status-loc").value;
-      base.status = document.getElementById("prod-status-val").value;
+      base.location = document.getElementById("prod-status-loc").value || "kuchnia";
+      base.status = document.getElementById("prod-status-val").value || "ok";
       base.explicitOut = base.status === "out";
+      base.pantrySpareCount = Math.max(0, Math.round(Number(document.getElementById("prod-pantry-spare")?.value) || 0));
+      if (base.category === "Przyprawy" && !base.kitchenCabinetId) {
+        base.kitchenCabinetId = "cab_przyprawy";
+        base.zoneShelves.kuchnia = "cab_przyprawy";
+      }
     }
 
     let finalImgDataUrl = pendingProductImage;
@@ -4041,6 +4239,17 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
   // Pantry card actions
   document.getElementById("pantry-list").addEventListener("click", async (e) => {
     if (e.target.closest(".direct-drag-grip")) return;
+    const toggleCompactBtn = e.target.closest("[data-action='toggle-pantry-compact']");
+    if (toggleCompactBtn) {
+      pantryCompactView = !pantryCompactView;
+      renderPantry();
+      return;
+    }
+    const openSpiceRackBtn = e.target.closest("[data-action='open-spice-rack']");
+    if (openSpiceRackBtn) {
+      openSpiceRackModal();
+      return;
+    }
     const select3DZoneBtn = e.target.closest("[data-action='select-3d-zone']");
     if (select3DZoneBtn) {
       const loc = select3DZoneBtn.dataset.loc;
@@ -4231,10 +4440,38 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       saveState();
       renderAll();
     } else if (action === "set-status") {
-      prod.status = btn.dataset.status;
-      prod.explicitOut = prod.status === "out";
+      const nextStatus = btn.dataset.status;
+      prod.status = nextStatus;
+      prod.explicitOut = nextStatus === "out";
       saveState();
       renderAll();
+      if (nextStatus === "low" || nextStatus === "out") {
+        const spare = Math.max(0, Math.round(Number(prod.pantrySpareCount) || 0));
+        if (spare > 0) {
+          showToast(
+            `🧂 „${prod.name}” ${nextStatus === "out" ? "skończyło się" : "kończy się"} w pojemniku — masz ${spare} op. w Spiżarni!`,
+            () => refillSpiceFromSpare(prod.id),
+            "🔄 Dosyp ze Spiżarni"
+          );
+        } else {
+          const alreadyOnShop = state.shoppingList.some((s) => s.productId === prod.id && !s.checked);
+          if (!alreadyOnShop) {
+            showToast(
+              `🧂 „${prod.name}” — ${nextStatus === "out" ? "pusty pojemnik" : "kończy się"} (brak zapasu w Spiżarni)`,
+              () => quickAddProductToShoppingList(prod),
+              "+ Dopisz na zakupy"
+            );
+          }
+        }
+      }
+    } else if (action === "adj-spice-spare") {
+      const delta = Number(btn.dataset.delta) || 0;
+      const curr = Math.max(0, Math.round(Number(prod.pantrySpareCount) || 0));
+      prod.pantrySpareCount = Math.max(0, curr + delta);
+      saveState();
+      renderAll();
+    } else if (action === "refill-spice-from-spare") {
+      refillSpiceFromSpare(prod.id);
     } else if (action === "edit-product") {
       openProductModal(prod.id);
     } else if (action === "find-recipes") {
@@ -4384,6 +4621,236 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     showToast(`🗄️ Utworzono półkę „${created.name}” i przeniesiono „${prod.name}”`);
   });
 
+  function quickAddProductToShoppingList(prod) {
+    if (!prod) return;
+    const existing = state.shoppingList.find((s) => s.productId === prod.id && !s.checked);
+    if (existing) {
+      showToast(`„${prod.name}” jest już na liście zakupów`);
+      return;
+    }
+    state.shoppingList.unshift({
+      id: uid("s"),
+      productId: prod.id,
+      name: prod.name,
+      category: migrateCategoryName(prod.category, prod.name),
+      listId: getTargetShoppingListId(),
+      amount: prod.mode === "quantity" ? Math.max(prod.minThreshold || 1, getStepForUnit(prod.unit)) : 1,
+      unit: prod.mode === "quantity" ? prod.unit : "szt.",
+      source: "manual",
+      sourceLabel: prod.mode === "status" ? "Kończy się w pojemniku" : "Dodane ze spiżarni",
+      checked: false,
+      targetLocation: prod.mode === "status" ? prod.location || "kuchnia" : getPreferredLocation(prod)
+    });
+    saveState();
+    renderAll();
+    showToast(`🛒 Dopisano „${prod.name}” na zakupy`);
+  }
+
+  function refillSpiceFromSpare(prodId) {
+    const prod = getProductById(prodId);
+    if (!prod) return;
+    const spare = Math.max(0, Math.round(Number(prod.pantrySpareCount) || 0));
+    if (spare <= 0) {
+      showToast("Brak zapasowej torebki w Spiżarni");
+      return;
+    }
+    const prevStatus = prod.status;
+    const prevExplicitOut = Boolean(prod.explicitOut);
+    prod.pantrySpareCount = spare - 1;
+    prod.status = "ok";
+    prod.explicitOut = false;
+    saveState();
+    renderAll();
+    if (!document.getElementById("modal-global-search")?.classList.contains("hidden")) {
+      renderGlobalSearchModalResults();
+    }
+    showToast(
+      `🧂 Dosypano „${prod.name}” ze Spiżarni — w Kuchni znów 🟢 Mam${prod.pantrySpareCount > 0 ? ` (zostało ${prod.pantrySpareCount} op. zapasu)` : ""}`,
+      () => {
+        prod.pantrySpareCount = spare;
+        prod.status = prevStatus;
+        prod.explicitOut = prevExplicitOut;
+        saveState();
+        renderAll();
+      }
+    );
+  }
+
+  // Quick Spice Rack Modal (🧂 Szybki Przyprawnik)
+  const spiceRackSelected = new Set();
+
+  function parseCustomSpiceNames(raw) {
+    return String(raw || "")
+      .split(/[,;\n]+|\s+oraz\s+/i)
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+
+  function findExactExistingSpice(name) {
+    const target = normSimple(name);
+    if (!target) return null;
+    return (
+      state.products.find((p) => {
+        const pn = normSimple(p.name);
+        if (pn === target) return true;
+        if (target === "jarzynka / uniwersalna" && (pn === "jarzynka" || pn === "vegeta" || pn === "przyprawa uniwersalna")) {
+          return true;
+        }
+        return false;
+      }) || null
+    );
+  }
+
+  function updateSpiceRackSubmitLabel() {
+    const btn = document.getElementById("btn-spice-rack-submit");
+    if (!btn) return;
+    const customNames = parseCustomSpiceNames(document.getElementById("spice-rack-custom-input")?.value || "");
+    const total = spiceRackSelected.size + customNames.length;
+    btn.textContent = total > 0 ? `💾 Dodaj do Kuchni (${total})` : "💾 Dodaj do Kuchni";
+  }
+
+  function renderSpiceRackGroups() {
+    const container = document.getElementById("spice-rack-groups");
+    if (!container) return;
+    container.innerHTML = COMMON_KITCHEN_SPICES.map((grp) => {
+      const chipsHtml = grp.items
+        .map((spName) => {
+          const existing = findExactExistingSpice(spName);
+          const isChosen = spiceRackSelected.has(spName);
+          if (existing && (existing.mode !== "status" || existing.status === "ok")) {
+            return `
+              <button type="button" class="spice-pick-chip is-existing" disabled title="Masz już ten pojemnik w domu">
+                <span>✓</span>
+                <span>${escapeHtml(existing.name)}</span>
+              </button>
+            `;
+          }
+          const subBadge =
+            existing && existing.status !== "ok"
+              ? ` <small>(uzupełnij)</small>`
+              : "";
+          return `
+            <button type="button" class="spice-pick-chip ${isChosen ? "is-selected" : ""}" data-spice-pick="${escapeHtml(spName)}">
+              <span>${isChosen ? "🟢" : "🧂"}</span>
+              <span>${escapeHtml(spName)}${subBadge}</span>
+            </button>
+          `;
+        })
+        .join("");
+      return `
+        <div class="spice-rack-group">
+          <div class="spice-rack-group-title">${escapeHtml(grp.group)}</div>
+          <div class="spice-pick-grid">${chipsHtml}</div>
+        </div>
+      `;
+    }).join("");
+    updateSpiceRackSubmitLabel();
+  }
+
+  function openSpiceRackModal() {
+    spiceRackSelected.clear();
+    const inp = document.getElementById("spice-rack-custom-input");
+    if (inp) inp.value = "";
+    renderSpiceRackGroups();
+    openModal("modal-spice-rack");
+  }
+
+  document.getElementById("spice-rack-groups")?.addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-spice-pick]");
+    if (!chip) return;
+    const spName = chip.dataset.spicePick;
+    if (!spName) return;
+    if (spiceRackSelected.has(spName)) spiceRackSelected.delete(spName);
+    else spiceRackSelected.add(spName);
+    chip.classList.toggle("is-selected", spiceRackSelected.has(spName));
+    const iconSpan = chip.querySelector("span:first-child");
+    if (iconSpan) iconSpan.textContent = spiceRackSelected.has(spName) ? "🟢" : "🧂";
+    updateSpiceRackSubmitLabel();
+  });
+
+  document.getElementById("spice-rack-custom-input")?.addEventListener("input", updateSpiceRackSubmitLabel);
+
+  document.getElementById("btn-spice-rack-voice")?.addEventListener("click", (e) => {
+    const inp = document.getElementById("spice-rack-custom-input");
+    if (!inp) return;
+    startVoiceDictation(inp, e.currentTarget, true, (transcript) => {
+      const prev = inp.value.trim();
+      inp.value = prev ? `${prev}, ${transcript}` : transcript;
+      updateSpiceRackSubmitLabel();
+      showToast(`🎤 Podyktowano: „${transcript}”`);
+    });
+  });
+
+  document.getElementById("form-spice-rack")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const customRaw = parseCustomSpiceNames(document.getElementById("spice-rack-custom-input")?.value || "");
+    const allNames = [...spiceRackSelected, ...customRaw];
+    if (allNames.length === 0) {
+      showToast("Zaznacz przynajmniej jedną przyprawę lub wpisz własną");
+      return;
+    }
+    let addedCount = 0;
+    let updatedCount = 0;
+    const seen = new Set();
+
+    allNames.forEach((rawName) => {
+      const clean = rawName.trim();
+      if (!clean) return;
+      const key = normSimple(clean);
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+
+      const prettyName = clean.charAt(0).toUpperCase() + clean.slice(1);
+      const existing = findExactExistingSpice(prettyName);
+      if (existing) {
+        if (existing.mode === "status") {
+          existing.status = "ok";
+          existing.explicitOut = false;
+          existing.location = "kuchnia";
+          existing.kitchenCabinetId = "cab_przyprawy";
+          if (!existing.zoneShelves || typeof existing.zoneShelves !== "object") existing.zoneShelves = {};
+          existing.zoneShelves.kuchnia = "cab_przyprawy";
+          updatedCount++;
+        }
+        return;
+      }
+
+      state.products.unshift({
+        id: uid("p"),
+        name: prettyName,
+        category: "Przyprawy",
+        mode: "status",
+        location: "kuchnia",
+        kitchenCabinetId: "cab_przyprawy",
+        zoneShelves: { kuchnia: "cab_przyprawy" },
+        shelfId: "",
+        status: "ok",
+        explicitOut: false,
+        pantrySpareCount: 0
+      });
+      addedCount++;
+    });
+
+    active3DZone = "kuchnia";
+    activeZoneShelf.kuchnia = "cab_przyprawy";
+    locationFilter = "all";
+    pantryScopeFilter = "all";
+    syncPantryFilterUI();
+    saveState();
+    closeModal("modal-spice-rack");
+    renderAll();
+
+    if (addedCount > 0 && updatedCount > 0) {
+      showToast(`🧂 Dodano ${addedCount} i uzupełniono ${updatedCount} pojemników w Kuchni`);
+    } else if (addedCount > 0) {
+      showToast(`🧂 Dodano ${addedCount} pojemników z przyprawami do Kuchni`);
+    } else if (updatedCount > 0) {
+      showToast(`🧂 Uzupełniono ${updatedCount} pojemników w Kuchni (🟢 Mam)`);
+    } else {
+      showToast("Te przyprawy są już w Twojej Kuchni");
+    }
+  });
+
   // Global Home Stock Search Modal (🔍 in top header)
   function renderGlobalSearchModalResults() {
     const inp = document.getElementById("global-search-input");
@@ -4441,6 +4908,13 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       const loc = btn.dataset.loc;
       const delta = Number(btn.dataset.delta);
       prod.stock[loc] = Math.max(0, Number(((Number(prod.stock?.[loc]) || 0) + delta).toFixed(2)));
+      saveState();
+      renderAll();
+      renderGlobalSearchModalResults();
+    } else if (action === "adj-spice-spare") {
+      const delta = Number(btn.dataset.delta) || 0;
+      const curr = Math.max(0, Math.round(Number(prod.pantrySpareCount) || 0));
+      prod.pantrySpareCount = Math.max(0, curr + delta);
       saveState();
       renderAll();
       renderGlobalSearchModalResults();
@@ -6955,9 +7429,25 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
           const prod = ensureProductForShoppingItem(item);
           if (prod) {
             if (prod.mode === "status") {
-              prod.status = "ok";
-              const sl = prod.location || "kuchnia";
-              locCounts[sl] = (locCounts[sl] || 0) + 1;
+              const jarLoc = prod.location || "kuchnia";
+              const destLoc =
+                item.targetLocation && LOCATIONS.some((l) => l.id === item.targetLocation)
+                  ? item.targetLocation
+                  : prod.status === "ok"
+                  ? "spizarnia"
+                  : jarLoc;
+              const packs = Math.max(1, Math.round(Number(item.amount) || 1));
+              if (destLoc === "spizarnia" && jarLoc !== "spizarnia") {
+                prod.pantrySpareCount = Math.max(0, Math.round(Number(prod.pantrySpareCount) || 0)) + packs;
+                locCounts.spizarnia = (locCounts.spizarnia || 0) + 1;
+              } else {
+                prod.status = "ok";
+                prod.explicitOut = false;
+                if (packs > 1) {
+                  prod.pantrySpareCount = Math.max(0, Math.round(Number(prod.pantrySpareCount) || 0)) + (packs - 1);
+                }
+                locCounts[jarLoc] = (locCounts[jarLoc] || 0) + 1;
+              }
             } else {
               const amtInProdUnit = item.amount ? convertForProduct(item.amount, item.unit, prod.unit, prod) : null;
               const amt = amtInProdUnit || getStepForUnit(prod.unit);
@@ -7075,7 +7565,23 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     const snapshotShopping = JSON.parse(JSON.stringify(state.shoppingList));
 
     if (prod.mode === "status") {
-      prod.status = "ok";
+      const jarLoc = prod.location || "kuchnia";
+      const destLoc =
+        item.targetLocation && LOCATIONS.some((l) => l.id === item.targetLocation)
+          ? item.targetLocation
+          : prod.status === "ok"
+          ? "spizarnia"
+          : jarLoc;
+      const packs = Math.max(1, Math.round(Number(item.amount) || 1));
+      if (destLoc === "spizarnia" && jarLoc !== "spizarnia") {
+        prod.pantrySpareCount = Math.max(0, Math.round(Number(prod.pantrySpareCount) || 0)) + packs;
+      } else {
+        prod.status = "ok";
+        prod.explicitOut = false;
+        if (packs > 1) {
+          prod.pantrySpareCount = Math.max(0, Math.round(Number(prod.pantrySpareCount) || 0)) + (packs - 1);
+        }
+      }
     } else {
       const amt = Math.max(0.01, Number(document.getElementById("restock-amount").value) || 0);
       const loc = document.getElementById("restock-location").value;

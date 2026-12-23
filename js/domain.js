@@ -627,6 +627,11 @@ export function normalizeState(raw) {
     } else if (!validCats.has(p.category)) {
       p.category = "Inne";
     }
+    if (p.mode === "status") {
+      if (!LOCATIONS.some((l) => l.id === p.location)) p.location = "kuchnia";
+      if (!["ok", "low", "out"].includes(p.status)) p.status = "ok";
+      p.pantrySpareCount = Math.max(0, Math.round(Number(p.pantrySpareCount) || 0));
+    }
     if (p.mode === "quantity") {
       if (!Array.isArray(p.expiryEntries)) {
         p.expiryEntries = p.expiryDate ? [{ date: p.expiryDate, note: "", location: "" }] : [];
@@ -794,10 +799,16 @@ export function getTotalStock(product) {
   return LOCATIONS.reduce((sum, loc) => sum + (Number(product.stock?.[loc.id]) || 0), 0);
 }
 
+export function isStatusJarLow(product) {
+  if (!product || product.mode !== "status") return false;
+  return product.status === "low" || (product.status === "out" && product.explicitOut !== false);
+}
+
 export function isProductLow(product) {
   if (!product) return false;
   if (product.mode === "status") {
-    return product.status === "low" || (product.status === "out" && product.explicitOut !== false);
+    if ((Number(product.pantrySpareCount) || 0) > 0) return false;
+    return isStatusJarLow(product);
   }
   const min = Number(product.minThreshold) || 0;
   if (min <= 0) return false;
@@ -807,7 +818,10 @@ export function isProductLow(product) {
 
 export function isProductOut(product) {
   if (!product) return false;
-  if (product.mode === "status") return product.status === "out" && product.explicitOut !== false;
+  if (product.mode === "status") {
+    if ((Number(product.pantrySpareCount) || 0) > 0) return false;
+    return product.status === "out" && product.explicitOut !== false;
+  }
   const min = Number(product.minThreshold) || 0;
   return min > 0 && getTotalStock(product) <= 0;
 }
@@ -959,7 +973,9 @@ export function getExpiryStatus(prod) {
 export function formatLocationBreakdown(product) {
   if (product.mode === "status") {
     const loc = LOCATIONS.find((l) => l.id === product.location);
-    return `${STATUS_META[product.status].label} (${loc ? loc.label : "Kuchnia"})`;
+    const spare = Math.max(0, Math.round(Number(product.pantrySpareCount) || 0));
+    const base = `${STATUS_META[product.status].label} (${loc ? loc.label : "Kuchnia"})`;
+    return spare > 0 ? `${base} + 📦 Zapas w Spiżarni: ${spare} op.` : base;
   }
   const parts = LOCATIONS
     .map((loc) => {
@@ -1105,6 +1121,19 @@ export function evaluateRecipe(state, recipe, targetPortions = null) {
           missingAmount: 0,
           missingUnit: "status",
           haveText: "🧂 Baza kuchenna (zakładam, że masz)"
+        };
+      }
+      const spare = Math.max(0, Math.round(Number(prod.pantrySpareCount) || 0));
+      if (prod.status === "out" && spare > 0) {
+        return {
+          ing,
+          displayName: prod.name,
+          scaledAmount: 1,
+          prod,
+          status: "warn",
+          missingAmount: 0,
+          missingUnit: "status",
+          haveText: `🧂 Pusty pojemnik w Kuchni · 📦 Masz ${spare} op. zapasu w Spiżarni`
         };
       }
       const st = prod.status === "ok" ? "ok" : prod.status === "low" ? "warn" : "out";

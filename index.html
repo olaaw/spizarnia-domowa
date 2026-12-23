@@ -68,18 +68,13 @@
         <!-- Prep reminders from Meal Plan (only visible when notes exist) -->
         <div id="pantry-prep-reminders" class="prep-reminders-bar hidden"></div>
 
-        <!-- Search & Filters -->
+        <!-- Search & Quick Alerts -->
         <div class="toolbar pantry-toolbar-clean">
           <div class="toolbar-top-row pantry-search-row">
             <div class="search-box" style="flex:1; min-width:0;">
               <span class="search-icon">🔍</span>
-              <input type="search" id="pantry-search" placeholder="Szukaj produktu..." />
+              <input type="search" id="pantry-search" placeholder="Szukaj produktu w całym domu..." />
             </div>
-            <button type="button" class="toolbar-icon-btn pantry-filter-toggle" id="btn-pantry-filters" aria-expanded="false" aria-label="Filtry" title="Filtruj po miejscu i zakresie">
-              <span>🎛️ Filtry</span>
-              <span id="pantry-filter-badge" class="filter-count-badge hidden">0</span>
-            </button>
-            <button type="button" class="toolbar-icon-btn" id="btn-toggle-pantry-view" aria-label="Przełącz widok Lista / Karty" title="Pokaż produkty jako zwartą listę">☰ Lista</button>
           </div>
 
           <div class="pantry-mode-row">
@@ -91,29 +86,6 @@
               <button type="button" class="quick-alert-pill" data-quick-loc="opened">🔓 Otwarte</button>
               <button type="button" class="quick-alert-pill" data-quick-loc="low">⚠️ Kończy się</button>
               <button type="button" class="quick-alert-pill" data-quick-loc="expiring">⏰ Krótki termin</button>
-            </div>
-          </div>
-
-          <div id="pantry-active-filters" class="pantry-active-filters hidden"></div>
-
-          <div id="pantry-filters-drawer" class="pantry-filters-drawer hidden">
-            <div class="filter-drawer-row">
-              <span class="filter-drawer-label">Zakres</span>
-              <div class="filter-chips" id="pantry-scope-filters">
-                <button type="button" class="chip active" data-scope="all">📦 Wszystko</button>
-                <button type="button" class="chip" data-scope="food">🍳 Jedzenie</button>
-                <button type="button" class="chip" data-scope="nonfood">🧴 Dom i Apteczka</button>
-              </div>
-            </div>
-            <div class="filter-drawer-row">
-              <span class="filter-drawer-label">Miejsce</span>
-              <div class="filter-chips" id="location-filters">
-                <button type="button" class="chip active" data-loc="all">Wszystkie</button>
-                <button type="button" class="chip" data-loc="lodowka">❄️ Lodówka</button>
-                <button type="button" class="chip" data-loc="kuchnia">🥣 Kuchnia</button>
-                <button type="button" class="chip" data-loc="spizarnia">📦 Spiżarnia</button>
-                <button type="button" class="chip" data-loc="zamrazarka">🧊 Zamrażarka</button>
-              </div>
             </div>
           </div>
         </div>
@@ -447,25 +419,38 @@
           </div>
         </details>
 
-        <!-- Status fields -->
+        <!-- Status fields (Przyprawy w pojemnikach) -->
         <div id="prod-status-fields" class="hidden">
+          <div class="spice-mode-notice">
+            <div>
+              <strong>🧂 Pojemnik z przyprawą</strong>
+              <span class="muted">Bez ważenia i dat ważności — klikasz tylko stan w pojemniku.</span>
+            </div>
+            <button type="button" class="btn btn-sm btn-secondary" id="btn-open-spice-rack-from-prod">🧂 Dodaj wiele naraz</button>
+          </div>
           <div class="field-row">
             <label class="field">
-              <span>Gdzie leży?</span>
+              <span>Gdzie stoi pojemnik?</span>
               <select id="prod-status-loc">
-                <option value="kuchnia">🥣 Kuchnia / Szuflada</option>
+                <option value="kuchnia">🥣 Kuchnia / Pojemniki</option>
                 <option value="spizarnia">📦 Spiżarnia</option>
                 <option value="lodowka">❄️ Lodówka</option>
                 <option value="zamrazarka">🧊 Zamrażarka</option>
               </select>
             </label>
             <label class="field">
-              <span>Aktualny stan</span>
+              <span>Stan w pojemniku</span>
               <select id="prod-status-val">
                 <option value="ok">🟢 Mam</option>
                 <option value="low">🟡 Kończy się</option>
                 <option value="out">🔴 Brak</option>
               </select>
+            </label>
+          </div>
+          <div class="field-row">
+            <label class="field">
+              <span>📦 Zapasowe zamknięte torebki w Spiżarni (opcjonalnie)</span>
+              <input type="number" id="prod-pantry-spare" min="0" step="1" value="0" />
             </label>
           </div>
         </div>
@@ -1608,6 +1593,39 @@
         </div>
         <div id="menu-gen-result" class="menu-gen-result hidden"></div>
       </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Quick Spice Rack Builder (🧂 Szybki Przyprawnik) -->
+  <div id="modal-spice-rack" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="spice-rack-title">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="spice-rack-title">🧂 Szybki Przyprawnik — moje pojemniki w Kuchni</h3>
+        <button class="icon-btn modal-close" aria-label="Zamknij">✕</button>
+      </div>
+      <form id="form-spice-rack" class="modal-body">
+        <p class="muted" style="margin:0 0 10px; font-size:0.88rem;">
+          Zaznacz jednym dotknięciem przyprawy, które masz przesypane do pojemników w Kuchni. Dodadzą się od razu jako <strong>🟢 Mam</strong> (bez ważenia i bez dat ważności).
+        </p>
+
+        <div id="spice-rack-groups" class="spice-rack-groups"></div>
+
+        <div class="spice-custom-box">
+          <label class="field" style="margin:0;">
+            <span>✍️ Dopisz lub podyktuj własne pojemniki z przyprawami (po przecinku)</span>
+            <div class="voice-input-wrap">
+              <input type="text" id="spice-rack-custom-input" placeholder="np. przyprawa do ryb, sumak, cząber, pieprz cytrynowy..." autocomplete="off" />
+              <button type="button" class="voice-btn" id="btn-spice-rack-voice" title="Podyktuj przyprawy głosem" aria-label="Podyktuj przyprawy">🎤</button>
+            </div>
+          </label>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary modal-close">Anuluj</button>
+          <button type="submit" class="btn btn-primary" id="btn-spice-rack-submit">💾 Dodaj do Kuchni</button>
+        </div>
+      </form>
     </div>
   </div>
 

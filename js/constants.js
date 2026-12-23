@@ -10,6 +10,64 @@ export const GEMINI_FALLBACK_MODELS = [
 
 export const DEFAULT_PANTRY_STAPLES = ["Sól", "Pieprz", "Woda", "Olej", "Oliwa"];
 
+export const COMMON_KITCHEN_SPICES = [
+  {
+    group: "Podstawowe i papryki",
+    items: [
+      "Sól",
+      "Pieprz czarny",
+      "Pieprz ziołowy",
+      "Papryka słodka",
+      "Papryka ostra",
+      "Papryka wędzona",
+      "Czosnek granulowany",
+      "Cebula suszona",
+      "Chili"
+    ]
+  },
+  {
+    group: "Zioła w pojemnikach",
+    items: [
+      "Oregano",
+      "Bazylia",
+      "Tymianek",
+      "Majeranek",
+      "Rozmaryn",
+      "Zioła prowansalskie",
+      "Koper suszony",
+      "Natka pietruszki",
+      "Lubczyk"
+    ]
+  },
+  {
+    group: "Do zup, mięs i korzenne",
+    items: [
+      "Liść laurowy",
+      "Ziele angielskie",
+      "Kurkuma",
+      "Curry",
+      "Kminek",
+      "Kolendra",
+      "Imbir mielony",
+      "Gałka muszkatołowa",
+      "Cynamon",
+      "Czarnuszka",
+      "Gorczyca",
+      "Goździki"
+    ]
+  },
+  {
+    group: "Mieszanki przypraw",
+    items: [
+      "Przyprawa do kurczaka",
+      "Przyprawa do mięsa mielonego",
+      "Przyprawa do gyrosa",
+      "Przyprawa do ziemniaków",
+      "Jarzynka / Uniwersalna"
+    ]
+  }
+];
+
 export const DEFAULT_RECIPE_RULES = {
   presets: ["Opis przygotowania zawsze w ponumerowanych krokach 1. 2. 3."],
   dislikes: "",
