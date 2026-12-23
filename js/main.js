@@ -2218,6 +2218,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
 
     // When a recipe is opened on mobile (or from chapters home), hide top toolbar & list so recipe is clean and right at the top
     const hideListForFocusedDetail = Boolean(selectedRecipeId) && (window.innerWidth <= 900 || activeCookbookCategory === null);
+    layoutEl?.classList.toggle("is-split-detail", Boolean(selectedRecipeId) && !hideListForFocusedDetail);
     topToolbarEl?.classList.toggle("hidden", hideListForFocusedDetail);
     listEl.classList.toggle("hidden", hideListForFocusedDetail);
 
@@ -5994,13 +5995,9 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     renderDecideMeal();
     startBgAiJob("tab-decide", "Szukam pomysłu na posiłek z zapasów...", "✨ Pomysł na posiłek gotowy — zobacz");
 
-    const prevDiet = aiDietTarget;
-    aiDietTarget = decideAudience || "all";
-    const audInstr = getAiAudienceInstruction();
-    aiDietTarget = prevDiet;
-
     let ok = false;
     try {
+      const audInstr = getAiAudienceInstruction(decideAudience || "all");
       const generated = await callGeminiGenerateFilteredRecipe(apiKey, {
         audienceInstruction: audInstr,
         mealCategory: mapSlotToMealCategoryName(decideMealSlot),
@@ -8648,8 +8645,8 @@ ${ctx}`;
     }
   }
 
-  function getAiAudienceInstruction() {
-    const target = document.getElementById("ai-diet-target")?.value || "all";
+  function getAiAudienceInstruction(explicitTarget = null) {
+    const target = explicitTarget || document.getElementById("ai-diet-target")?.value || memberFilter || "all";
     if (target === "diet_keto") {
       return "TRYB DIETY: WYŁĄCZNIE KETO (niskowęglowodanowe, poniżej 10g węglowodanów netto na porcję, BEZ cukru, mąki pszennej, ryżu, ziemniaków, makaronu).";
     }
@@ -9359,10 +9356,7 @@ ${ctx}`;
     if (!apiKey) return;
     const btn = document.getElementById("btn-generate-full-menu");
     const orig = btn.textContent;
-    const prevTarget = aiDietTarget;
-    aiDietTarget = document.getElementById("menu-audience-select")?.value || "all";
-    const audInstr = getAiAudienceInstruction();
-    aiDietTarget = prevTarget;
+    const audInstr = getAiAudienceInstruction(document.getElementById("menu-audience-select")?.value || "all");
 
     const startDateStr = document.getElementById("menu-start-date")?.value || getDateStrWithOffset(0);
     const includeSnacks = Boolean(document.getElementById("menu-include-snacks")?.checked);
