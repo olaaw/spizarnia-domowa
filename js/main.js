@@ -66,9 +66,13 @@ window.__SPIZARNIA_BOOTED__ = true;
     deductProductStockForCooking,
     getMealPlanItemDateStr,
     classifySpiceForRack,
-    compareSpicesByRackOrder,
-    groupSpicesByRackOrder
+    guessSpiceGroupIcon
   } = Domain;
+
+  const getOrderedSpiceGroups = () => Domain.getOrderedSpiceGroups(state);
+  const resolveProductSpiceGroup = (prod) => Domain.resolveProductSpiceGroup(state, prod);
+  const compareSpicesByRackOrder = (a, b) => Domain.compareSpicesByRackOrder(a, b, state);
+  const groupSpicesByRackOrder = (items, opts) => Domain.groupSpicesByRackOrder(items, state, opts);
 
   const getAllCategories = () => Domain.getAllCategories(state);
   const isCategoryIncludedInRecipes = (catKey) => Domain.isCategoryIncludedInRecipes(state, catKey);
@@ -229,7 +233,15 @@ window.__SPIZARNIA_BOOTED__ = true;
   let pendingProductImagePath = "";
   let pendingProductEan = "";
   let selectedRecipeId = null;
-  const collapsedSections = new Set(); // session-only collapsible section keys
+  const collapsedSections = new Set(); // session-only collapsible section keys (default expanded)
+  const expandedKitchenGroups = new Set(); // session-only collapsible spice/kitchen drawers (default collapsed)
+  const SPICE_GROUP_ICONS = {
+    "Podstawowe i papryki": "🌶️",
+    "Zioła w pojemnikach": "🌿",
+    "Do zup, mięs i korzenne": "🍲",
+    "Mieszanki przypraw": "🍗",
+    "Własne przyprawy": "🧂"
+  };
 
   // Screen Wake Lock ("🔆 Nie wygaszaj ekranu") for Cooking Mode
   let wakeLockSentinel = null;
@@ -487,9 +499,50 @@ window.__SPIZARNIA_BOOTED__ = true;
     }
   }
 
+  function populateSpiceGroupSelects() {
+    const groups = getOrderedSpiceGroups();
+    const optsHtml = groups
+      .map((g) => `<option value="${escapeHtml(g.key)}">${escapeHtml(g.icon || "🧂")} ${escapeHtml(g.name)}</option>`)
+      .join("");
+    const prodSel = document.getElementById("prod-spice-group");
+    if (prodSel) {
+      const prev = prodSel.value;
+      prodSel.innerHTML = `<option value="">(Automatycznie wg nazwy)</option>${optsHtml}`;
+      prodSel.value = prev && groups.some((g) => g.key === prev) ? prev : "";
+    }
+    const rackSel = document.getElementById("spice-rack-target-group");
+    if (rackSel) {
+      const prev = rackSel.value;
+      rackSel.innerHTML = `<option value="">(Automatycznie / Własne przyprawy)</option>${optsHtml}`;
+      rackSel.value = prev && groups.some((g) => g.key === prev) ? prev : "";
+    }
+  }
+
+  function createCustomSpiceGroup(rawName, explicitIcon = "") {
+    const cleanName = String(rawName || "").trim();
+    if (!cleanName) return null;
+    if (!Array.isArray(state.customSpiceGroups)) state.customSpiceGroups = [];
+    const existing = getOrderedSpiceGroups().find((g) => normSimple(g.name) === normSimple(cleanName));
+    if (existing) return existing;
+    const created = {
+      id: uid("sgrp"),
+      name: cleanName,
+      icon: (explicitIcon && String(explicitIcon).trim()) || guessSpiceGroupIcon(cleanName)
+    };
+    state.customSpiceGroups.push(created);
+    if (Array.isArray(state.spiceGroupOrder) && state.spiceGroupOrder.length > 0) {
+      const fbIdx = state.spiceGroupOrder.indexOf("Własne przyprawy");
+      if (fbIdx >= 0) state.spiceGroupOrder.splice(fbIdx, 0, created.id);
+      else state.spiceGroupOrder.push(created.id);
+    }
+    populateSpiceGroupSelects();
+    return { ...created, key: created.id, builtIn: false };
+  }
+
   function populateCategorySelects() {
     populateShelfSelect();
     populateKitchenCabinetSelect();
+    populateSpiceGroupSelects();
     const cats = getAllCategories();
     const html = cats
       .map((c) => {
@@ -1224,11 +1277,13 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
 
       const showRefillBtn = spare > 0 && (jarLow || jarOut);
       const showShopBtn = spare === 0 && (jarLow || jarOut);
-      const showShelfPill = !(active3DZone === "kuchnia" && activeZoneShelf.kuchnia === "cab_przyprawy");
       const secMeta = getProductZoneSectionMeta(p, jarLoc);
+      const showShelfPill = !(active3DZone === "kuchnia" && secMeta.id === "cab_przyprawy");
       const shelfPillHtml = showShelfPill
         ? `<button type="button" class="prod-shelf-pill prod-shelf-pill-inline" data-action="quick-pick-shelf" data-loc="${escapeHtml(jarLoc)}" title="Zmień szafkę">${escapeHtml(secMeta.icon || "🧂")} ${escapeHtml(secMeta.name)} ▾</button>`
         : "";
+      const spiceGrpMeta = resolveProductSpiceGroup(p);
+      const spiceGroupPillHtml = `<button type="button" class="prod-shelf-pill prod-shelf-pill-inline spice-move-group-pill" data-action="quick-pick-spice-group" title="Zmień dział przyprawy (teraz: ${escapeHtml(spiceGrpMeta.groupName)})">${escapeHtml(spiceGrpMeta.icon || "🧂")} Dział ▾</button>`;
 
       return `
         <div class="spice-jar-row product-card-ref ${stateCls}" data-id="${p.id}">
@@ -1239,7 +1294,10 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
               ${spare > 0 ? `<span class="spice-spare-badge" title="Zapasowe torebki w Spiżarni">📦 +${spare} w Spiżarni</span>` : ""}
               ${shelfPillHtml}
             </div>
-            <button type="button" class="btn btn-sm btn-ghost spice-edit-btn" data-action="edit-product" title="Edytuj przyprawę">✏️</button>
+            <div class="spice-jar-top-actions">
+              ${spiceGroupPillHtml}
+              <button type="button" class="btn btn-sm btn-ghost spice-edit-btn" data-action="edit-product" title="Edytuj przyprawę">✏️</button>
+            </div>
           </div>
           <div class="spice-jar-bottom">
             <div class="spice-status-seg" role="group" aria-label="Stan w pojemniku">
@@ -1290,24 +1348,65 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       return list;
     };
 
-    const renderGroupedSpiceShelfHtml = (items, renderItemFn) => {
-      const groups = groupSpicesByRackOrder(items);
+    const renderGroupedSpiceShelfHtml = (items, renderItemFn, keyPrefix = "spice", viewZone = "kuchnia") => {
+      const includeEmptyCustom = viewZone === "kuchnia";
+      const groups = groupSpicesByRackOrder(items, { includeEmptyCustom });
       return `
         <div class="spice-shelf-groups">
           ${groups
-            .map(
-              (grp) => `
-                <section class="spice-shelf-group">
-                  <div class="spice-shelf-group-header">
-                    <span class="spice-rack-group-title">${escapeHtml(grp.group)}</span>
-                    <span class="spice-shelf-group-count">${grp.items.length}</span>
+            .map((grp) => {
+              const collapseKey = `${keyPrefix}:${grp.key}`;
+              const isExpanded = expandedKitchenGroups.has(collapseKey);
+              const grpIcon = grp.icon || SPICE_GROUP_ICONS[grp.group] || "🧂";
+              const isSpareView = viewZone === "spizarnia";
+              const outCnt = isSpareView
+                ? 0
+                : grp.items.filter((p) => p.mode === "status" && p.status === "out").length;
+              const lowCnt = isSpareView
+                ? 0
+                : grp.items.filter((p) => p.mode === "status" && p.status === "low").length;
+              const alertsHtml = [
+                outCnt > 0
+                  ? `<span class="spice-group-alert is-out" title="Brak w pojemniku: ${outCnt}">🔴 ${outCnt}</span>`
+                  : "",
+                lowCnt > 0
+                  ? `<span class="spice-group-alert is-low" title="Kończy się w pojemniku: ${lowCnt}">🟡 ${lowCnt}</span>`
+                  : ""
+              ]
+                .filter(Boolean)
+                .join("");
+              const editBtnHtml = !grp.builtIn
+                ? `<button type="button" class="spice-group-edit-btn" data-action="edit-spice-group" data-group-id="${escapeHtml(grp.id)}" title="Edytuj lub usuń dział przypraw">✏️</button>`
+                : "";
+              const bodyInnerHtml =
+                grp.items.length > 0
+                  ? grp.items.map(renderItemFn).join("")
+                  : `<div class="spice-empty-group-box">
+                      <span class="muted">Ten dział jest jeszcze pusty — dodaj tu nową przyprawę albo przenieś istniejącą przyciskiem <strong>Dział ▾</strong> na słoiczku.</span>
+                      <button type="button" class="btn btn-sm btn-secondary" data-action="add-prod-to-loc" data-loc="kuchnia" data-cab-id="cab_przyprawy" data-spice-group="${escapeHtml(grp.key)}">+ Dodaj przyprawę do tego działu</button>
+                    </div>`;
+
+              return `
+                <section class="spice-shelf-group collapsible-section ${isExpanded ? "" : "is-collapsed"}" data-drag-item="1" data-drag-scope="spice-groups" data-drag-key="${escapeHtml(grp.key)}">
+                  <div role="button" tabindex="0" class="spice-shelf-group-header" data-action="toggle-default-collapsed" data-collapse-key="${escapeHtml(collapseKey)}" aria-expanded="${isExpanded ? "true" : "false"}">
+                    <span class="spice-shelf-group-left">
+                      <span class="collapse-chevron">▾</span>
+                      <span class="spice-group-icon">${escapeHtml(grpIcon)}</span>
+                      <span class="spice-rack-group-title">${escapeHtml(grp.group)}</span>
+                    </span>
+                    <span class="spice-shelf-group-right">
+                      ${alertsHtml}
+                      <span class="spice-shelf-group-count">${grp.items.length}</span>
+                      ${editBtnHtml}
+                      <span class="direct-drag-grip" title="Chwyć i przeciągnij, aby zmienić kolejność działu">⠿</span>
+                    </span>
                   </div>
-                  <div class="spice-jar-shelf">
-                    ${grp.items.map(renderItemFn).join("")}
+                  <div class="spice-jar-shelf collapsible-body">
+                    ${bodyInnerHtml}
                   </div>
                 </section>
-              `
-            )
+              `;
+            })
             .join("")}
         </div>
       `;
@@ -1481,26 +1580,140 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
           ? `Brak produktów na półce „${escapeHtml(activeSecMeta.name)}” — użyj przycisku powyżej albo przenieś tu produkt plakietką półki na karcie.`
           : `Brak produktów w strefie „${escapeHtml(locMeta?.label || active3DZone)}” — użyj przycisku powyżej, aby dodać pierwszy produkt.`;
 
-        const allStatusItems = zItems.length > 0 && zItems.every((p) => p.mode === "status");
-        const isPantrySpiceSection = active3DZone === "spizarnia" && curSec === "sec_spi_przyprawy";
-        const useGroupedSpiceShelf = isSpiceCabinetView || isPantrySpiceSection || allStatusItems;
+        const sectionOrderIdx = new Map(sections.map((s, idx) => [s.id, idx]));
+        const sortRegularZoneItems = (arr) =>
+          [...arr].sort((a, b) => {
+            const sa = sectionOrderIdx.get(resolveProductZoneSectionId(a, active3DZone)) ?? 999;
+            const sb = sectionOrderIdx.get(resolveProductZoneSectionId(b, active3DZone)) ?? 999;
+            if (sa !== sb) return sa - sb;
+            return String(a.name || "").localeCompare(String(b.name || ""), "pl", { sensitivity: "base" });
+          });
+
+        const spiceItems = zItems.filter(isSpiceItem);
+        const regularItems = sortRegularZoneItems(zItems.filter((p) => !isSpiceItem(p)));
         const renderZoneItem = pantryCompactView ? renderCompactProductRow : renderProductCard;
         const listContainerCls = pantryCompactView ? "compact-pantry-list" : "cards-grid";
 
-        const trayBody =
-          zItems.length > 0
-            ? useGroupedSpiceShelf
-              ? renderGroupedSpiceShelfHtml(zItems, renderZoneItem)
-              : `<div class="${listContainerCls}">
-                  ${zItems.map(renderZoneItem).join("")}
+        const renderCollapsibleRegularCabinetHtml = (sec, items) => {
+          const collapseKey = `kcab:${active3DZone}:${sec.id}`;
+          const isExpanded = expandedKitchenGroups.has(collapseKey);
+          const expCnt = items.filter((p) => Boolean(getExpiryStatus(p)?.urgent)).length;
+          const lowCnt = items.filter(isProductLow).length;
+          const openCnt = items.filter((p) => Boolean(p.isOpened)).length;
+          const alertsHtml = [
+            expCnt > 0 ? `<span class="spice-group-alert is-out" title="Krótki termin: ${expCnt}">⏰ ${expCnt}</span>` : "",
+            lowCnt > 0 ? `<span class="spice-group-alert is-low" title="Kończy się: ${lowCnt}">⚠️ ${lowCnt}</span>` : "",
+            openCnt > 0 ? `<span class="spice-group-alert is-open" title="Otwarte: ${openCnt}">🔓 ${openCnt}</span>` : ""
+          ]
+            .filter(Boolean)
+            .join("");
+
+          return `
+            <section class="spice-shelf-group collapsible-section ${isExpanded ? "" : "is-collapsed"}">
+              <button type="button" class="spice-shelf-group-header" data-action="toggle-default-collapsed" data-collapse-key="${escapeHtml(collapseKey)}" aria-expanded="${isExpanded ? "true" : "false"}">
+                <span class="spice-shelf-group-left">
+                  <span class="collapse-chevron">▾</span>
+                  <span class="spice-group-icon">${escapeHtml(sec.icon || "🗄️")}</span>
+                  <span class="spice-rack-group-title">${escapeHtml(sec.name)}</span>
+                </span>
+                <span class="spice-shelf-group-right">
+                  ${alertsHtml}
+                  <span class="spice-shelf-group-count">${items.length}</span>
+                </span>
+              </button>
+              <div class="${listContainerCls} collapsible-body">
+                ${items.map(renderZoneItem).join("")}
+              </div>
+            </section>
+          `;
+        };
+
+        const hasCustomSpiceGroups = active3DZone === "kuchnia" && (state.customSpiceGroups || []).length > 0;
+        const addSpiceGroupLinkBtn =
+          active3DZone === "kuchnia" && !isSpiceCabinetView
+            ? `<button type="button" class="btn btn-sm btn-ghost spice-add-group-inline-btn" data-action="open-new-spice-group">+ Dział przypraw</button>`
+            : "";
+
+        let trayBody = "";
+        if (zItems.length === 0 && !(hasCustomSpiceGroups && (isSpiceCabinetView || curSec === "all"))) {
+          trayBody = `<div class="muted" style="font-size:0.88rem; padding:10px 2px;">${emptyLabel}</div>`;
+        } else if ((spiceItems.length > 0 || hasCustomSpiceGroups) && regularItems.length === 0) {
+          const headerBar =
+            active3DZone === "kuchnia" && !isSpiceCabinetView
+              ? `<div class="kitchen-review-section-head">
+                  <span class="kitchen-review-section-label">🧂 Działy przypraw (${spiceItems.length})</span>
+                  ${addSpiceGroupLinkBtn}
                 </div>`
-            : `<div class="muted" style="font-size:0.88rem; padding:10px 2px;">${emptyLabel}</div>`;
+              : "";
+          trayBody = `<div class="kitchen-review-section">${headerBar}${renderGroupedSpiceShelfHtml(
+            spiceItems,
+            renderZoneItem,
+            `spice:${active3DZone}`,
+            active3DZone
+          )}</div>`;
+        } else if (spiceItems.length === 0 && !hasCustomSpiceGroups) {
+          if (active3DZone === "kuchnia" && curSec === "all") {
+            const nonEmptySecs = sections
+              .map((sec) => ({
+                sec,
+                items: regularItems.filter((p) => resolveProductZoneSectionId(p, "kuchnia") === sec.id)
+              }))
+              .filter((entry) => entry.items.length > 0);
+            trayBody =
+              nonEmptySecs.length > 1
+                ? `<div class="spice-shelf-groups">${nonEmptySecs
+                    .map((entry) => renderCollapsibleRegularCabinetHtml(entry.sec, entry.items))
+                    .join("")}</div>`
+                : `<div class="${listContainerCls}">${regularItems.map(renderZoneItem).join("")}</div>`;
+          } else {
+            trayBody = `<div class="${listContainerCls}">${regularItems.map(renderZoneItem).join("")}</div>`;
+          }
+        } else if (active3DZone === "kuchnia" && curSec === "all") {
+          const nonEmptyRegularCabinets = sections
+            .map((sec) => ({
+              sec,
+              items: regularItems.filter((p) => resolveProductZoneSectionId(p, "kuchnia") === sec.id)
+            }))
+            .filter((entry) => entry.items.length > 0);
+          trayBody = `
+            <div class="kitchen-review-section">
+              <div class="kitchen-review-section-head">
+                <span class="kitchen-review-section-label">🧂 Przyprawy w pojemnikach (${spiceItems.length})</span>
+                ${addSpiceGroupLinkBtn}
+              </div>
+              ${renderGroupedSpiceShelfHtml(spiceItems, renderZoneItem, "spice:kuchnia", "kuchnia")}
+            </div>
+            <div class="kitchen-review-section" style="margin-top:12px;">
+              <div class="kitchen-review-section-label">🥣 Pozostałe szafki w Kuchni (${regularItems.length})</div>
+              <div class="spice-shelf-groups">
+                ${nonEmptyRegularCabinets
+                  .map((entry) => renderCollapsibleRegularCabinetHtml(entry.sec, entry.items))
+                  .join("")}
+              </div>
+            </div>
+          `;
+        } else {
+          const spiceLabel =
+            active3DZone === "spizarnia"
+              ? `📦 Zapas przypraw w torebkach (${spiceItems.length})`
+              : `🧂 Przyprawy (${spiceItems.length})`;
+          trayBody = `
+            <div class="${listContainerCls}">
+              ${regularItems.map(renderZoneItem).join("")}
+            </div>
+            <div class="kitchen-review-section" style="margin-top:12px;">
+              <div class="kitchen-review-section-label">${spiceLabel}</div>
+              ${renderGroupedSpiceShelfHtml(spiceItems, renderZoneItem, `spice:${active3DZone}`, active3DZone)}
+            </div>
+          `;
+        }
 
         const topActionBtnsHtml = isSpiceCabinetView
           ? `
             <div class="spice-cabinet-cta-row">
               <button type="button" class="btn btn-primary" data-action="open-spice-rack">🧂 Szybki Przyprawnik (moje pojemniki)</button>
               <button type="button" class="btn btn-secondary" data-action="add-prod-to-loc" data-loc="kuchnia" data-cab-id="cab_przyprawy">+ Jedna przyprawa</button>
+              <button type="button" class="btn btn-secondary" data-action="open-new-spice-group">+ Dział przypraw</button>
             </div>
           `
           : active3DZone === "kuchnia"
@@ -1518,7 +1731,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
             }" data-cab-id="">${escapeHtml(addHereLabel)}</button>
           `;
 
-        const showInnerViewToggle = !useGroupedSpiceShelf && zItems.length > 0;
+        const showInnerViewToggle = regularItems.length > 0;
         trayHtml = `
           <div class="shelf-open-tray scene3d-open-tray" id="scene3d-open-tray">
             <div class="shelf-tray-header">
@@ -1566,6 +1779,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
           initialZone: active3DZone,
           zoneStats,
           onSelectZone: (zoneKey) => {
+            expandedKitchenGroups.clear();
             active3DZone = active3DZone === zoneKey ? null : zoneKey;
             pantry3DInstance?.setActiveZone(active3DZone, true);
             renderPantry();
@@ -3272,6 +3486,12 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
         if (document.getElementById("prod-pantry-spare")) {
           document.getElementById("prod-pantry-spare").value = Math.max(0, Math.round(Number(p.pantrySpareCount) || 0));
         }
+        populateSpiceGroupSelects();
+        if (document.getElementById("prod-spice-group")) {
+          const resolvedGrp = p.spiceGroup ? resolveProductSpiceGroup(p) : null;
+          document.getElementById("prod-spice-group").value =
+            resolvedGrp && resolvedGrp.isExplicit ? resolvedGrp.groupKey : "";
+        }
       }
     } else {
       document.getElementById("modal-product-title").textContent = "Dodaj produkt";
@@ -3281,13 +3501,16 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       if (document.getElementById("prod-pantry-spare")) document.getElementById("prod-pantry-spare").value = 0;
       if (document.getElementById("prod-status-loc")) document.getElementById("prod-status-loc").value = "kuchnia";
       if (document.getElementById("prod-status-val")) document.getElementById("prod-status-val").value = "ok";
+      populateSpiceGroupSelects();
+      if (document.getElementById("prod-spice-group")) document.getElementById("prod-spice-group").value = "";
       if (prefill) {
         if (prefill.ean) pendingProductEan = String(prefill.ean).replace(/\D/g, "");
         if (prefill.name) document.getElementById("prod-name").value = prefill.name;
         const isSpicePrefill =
           prefill.kitchenCabinetId === "cab_przyprawy" ||
           prefill.category === "Przyprawy" ||
-          prefill.mode === "status";
+          prefill.mode === "status" ||
+          Boolean(prefill.spiceGroup);
         if (isSpicePrefill) {
           document.getElementById("prod-category").value = "Przyprawy";
           document.getElementById("prod-mode").value = "status";
@@ -3296,6 +3519,9 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
           }
           if (document.getElementById("prod-status-loc")) {
             document.getElementById("prod-status-loc").value = prefill.location || "kuchnia";
+          }
+          if (prefill.spiceGroup && document.getElementById("prod-spice-group")) {
+            document.getElementById("prod-spice-group").value = prefill.spiceGroup;
           }
         } else if (prefill.category) {
           document.getElementById("prod-category").value = migrateCategoryName(prefill.category, prefill.name);
@@ -4234,6 +4460,10 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       base.status = document.getElementById("prod-status-val").value || "ok";
       base.explicitOut = base.status === "out";
       base.pantrySpareCount = Math.max(0, Math.round(Number(document.getElementById("prod-pantry-spare")?.value) || 0));
+      base.spiceGroup = document.getElementById("prod-spice-group")?.value || "";
+      if (base.spiceGroup) {
+        expandedKitchenGroups.add(`spice:${base.location}:${base.spiceGroup}`);
+      }
       if (base.category === "Przyprawy" && !base.kitchenCabinetId) {
         base.kitchenCabinetId = "cab_przyprawy";
         base.zoneShelves.kuchnia = "cab_przyprawy";
@@ -4313,6 +4543,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     const select3DZoneBtn = e.target.closest("[data-action='select-3d-zone']");
     if (select3DZoneBtn) {
       const loc = select3DZoneBtn.dataset.loc;
+      expandedKitchenGroups.clear();
       active3DZone = active3DZone === loc ? null : loc;
       pantry3DInstance?.setActiveZone(active3DZone, true);
       renderPantry();
@@ -4325,6 +4556,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     }
     const reset3DBtn = e.target.closest("[data-action='reset-3d-camera']");
     if (reset3DBtn) {
+      expandedKitchenGroups.clear();
       active3DZone = null;
       pantry3DInstance?.setActiveZone(null, true);
       pantry3DInstance?.resetView();
@@ -4333,6 +4565,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     }
     const close3DTrayBtn = e.target.closest("[data-action='close-3d-tray']");
     if (close3DTrayBtn) {
+      expandedKitchenGroups.clear();
       active3DZone = null;
       pantry3DInstance?.setActiveZone(null, true);
       renderPantry();
@@ -4420,8 +4653,21 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       openProductModal(null, false, {
         location: addToLocBtn.dataset.loc,
         shelfId: addToLocBtn.dataset.shelfId || "",
-        kitchenCabinetId: addToLocBtn.dataset.cabId || ""
+        kitchenCabinetId: addToLocBtn.dataset.cabId || "",
+        spiceGroup: addToLocBtn.dataset.spiceGroup || ""
       });
+      return;
+    }
+    const newSpiceGroupBtn = e.target.closest("[data-action='open-new-spice-group']");
+    if (newSpiceGroupBtn) {
+      e.stopPropagation();
+      openSpiceGroupModal();
+      return;
+    }
+    const editSpiceGroupBtn = e.target.closest("[data-action='edit-spice-group']");
+    if (editSpiceGroupBtn) {
+      e.stopPropagation();
+      openSpiceGroupModal(editSpiceGroupBtn.dataset.groupId);
       return;
     }
     const shelfTile = e.target.closest("[data-action='select-shelf-tile']");
@@ -4458,6 +4704,16 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     const newShelfBtn = e.target.closest("[data-action='open-new-shelf']");
     if (newShelfBtn) {
       openShelfModal();
+      return;
+    }
+    const defCollapseHdr = e.target.closest("[data-action='toggle-default-collapsed']");
+    if (defCollapseHdr && defCollapseHdr.dataset.collapseKey) {
+      const key = defCollapseHdr.dataset.collapseKey;
+      if (expandedKitchenGroups.has(key)) expandedKitchenGroups.delete(key);
+      else expandedKitchenGroups.add(key);
+      const nowExpanded = expandedKitchenGroups.has(key);
+      defCollapseHdr.closest(".collapsible-section")?.classList.toggle("is-collapsed", !nowExpanded);
+      defCollapseHdr.setAttribute("aria-expanded", nowExpanded ? "true" : "false");
       return;
     }
     const collapseHdr = e.target.closest("[data-action='toggle-collapse']");
@@ -4548,6 +4804,10 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       });
       switchTab("recipes");
       showToast(`Przepisy z produktem: ${prod.name}`);
+    } else if (action === "quick-pick-spice-group") {
+      e.stopPropagation();
+      openQuickSpiceGroupModal(prod.id);
+      return;
     } else if (action === "quick-pick-shelf") {
       e.stopPropagation();
       openQuickShelfModal(prod.id, btn.dataset.loc || active3DZone || getPreferredLocation(prod));
@@ -4619,10 +4879,24 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     showToast(`Dodano półkę „${created.name}”`);
   });
 
+  document.getElementById("pantry-list")?.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    const hdr = e.target.closest("[data-action='toggle-default-collapsed']");
+    if (!hdr || e.target.closest("button")) return;
+    e.preventDefault();
+    const key = hdr.dataset.collapseKey;
+    if (!key) return;
+    if (expandedKitchenGroups.has(key)) expandedKitchenGroups.delete(key);
+    else expandedKitchenGroups.add(key);
+    const nowExpanded = expandedKitchenGroups.has(key);
+    hdr.closest(".collapsible-section")?.classList.toggle("is-collapsed", !nowExpanded);
+    hdr.setAttribute("aria-expanded", nowExpanded ? "true" : "false");
+  });
+
   function openQuickShelfModal(productId, locId) {
     const prod = getProductById(productId);
     if (!prod || !locId) return;
-    quickShelfContext = { productId, locId };
+    quickShelfContext = { mode: "shelf", productId, locId };
     const locMeta = LOCATIONS.find((l) => l.id === locId) || LOCATIONS[1];
     const titleEl = document.getElementById("quick-shelf-title");
     const subEl = document.getElementById("quick-shelf-subtitle");
@@ -4630,7 +4904,10 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     const newInput = document.getElementById("quick-shelf-new-name");
     if (titleEl) titleEl.textContent = `${locMeta.icon} Półka w: ${locMeta.label}`;
     if (subEl) subEl.innerHTML = `Wybierz półkę dla <strong>${escapeHtml(prod.name)}</strong> (1 kliknięcie):`;
-    if (newInput) newInput.value = "";
+    if (newInput) {
+      newInput.value = "";
+      newInput.placeholder = "Nowa półka (np. Warzywa)...";
+    }
     const secs = getZoneSections(locId);
     const curId = resolveProductZoneSectionId(prod, locId);
     if (gridEl) {
@@ -4647,12 +4924,56 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     openModal("modal-quick-shelf");
   }
 
+  function openQuickSpiceGroupModal(productId) {
+    const prod = getProductById(productId);
+    if (!prod) return;
+    quickShelfContext = { mode: "spice-group", productId };
+    const titleEl = document.getElementById("quick-shelf-title");
+    const subEl = document.getElementById("quick-shelf-subtitle");
+    const gridEl = document.getElementById("quick-shelf-options");
+    const newInput = document.getElementById("quick-shelf-new-name");
+    if (titleEl) titleEl.textContent = `🧂 Dział przyprawy`;
+    if (subEl) subEl.innerHTML = `Wybierz dział dla <strong>${escapeHtml(prod.name)}</strong> (1 kliknięcie):`;
+    if (newInput) {
+      newInput.value = "";
+      newInput.placeholder = "Nowy dział (np. Do wypieków, Azjatyckie)...";
+    }
+    const groups = getOrderedSpiceGroups();
+    const curMeta = resolveProductSpiceGroup(prod);
+    if (gridEl) {
+      gridEl.innerHTML = groups
+        .map(
+          (g) => `
+          <button type="button" class="quick-shelf-option ${g.key === curMeta.groupKey ? "is-current" : ""}" data-quick-sec="${escapeHtml(g.key)}">
+            <span>${escapeHtml(g.icon || "🧂")} ${escapeHtml(g.name)}</span>
+            ${g.key === curMeta.groupKey ? "<span>✓</span>" : ""}
+          </button>`
+        )
+        .join("");
+    }
+    openModal("modal-quick-shelf");
+  }
+
   document.getElementById("quick-shelf-options")?.addEventListener("click", (e) => {
     const btn = e.target.closest("[data-quick-sec]");
     if (!btn || !quickShelfContext) return;
     const prod = getProductById(quickShelfContext.productId);
     if (!prod) return;
     const secId = btn.dataset.quickSec;
+    if (quickShelfContext.mode === "spice-group") {
+      prod.spiceGroup = secId;
+      const grpMeta = resolveProductSpiceGroup(prod);
+      const zoneKey = active3DZone || prod.location || "kuchnia";
+      expandedKitchenGroups.add(`spice:${zoneKey}:${grpMeta.groupKey}`);
+      saveState();
+      closeModal("modal-quick-shelf");
+      renderAll();
+      if (!document.getElementById("modal-global-search")?.classList.contains("hidden")) {
+        renderGlobalSearchModalResults();
+      }
+      showToast(`🧂 „${prod.name}” → ${grpMeta.groupName}`);
+      return;
+    }
     setProductZoneSection(prod, quickShelfContext.locId, secId);
     const secMeta = getProductZoneSectionMeta(prod, quickShelfContext.locId);
     saveState();
@@ -4671,6 +4992,18 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     const inp = document.getElementById("quick-shelf-new-name");
     const clean = (inp?.value || "").trim();
     if (!prod || !clean) return;
+    if (quickShelfContext.mode === "spice-group") {
+      const created = createCustomSpiceGroup(clean);
+      if (!created) return;
+      prod.spiceGroup = created.key;
+      const zoneKey = active3DZone || prod.location || "kuchnia";
+      expandedKitchenGroups.add(`spice:${zoneKey}:${created.key}`);
+      saveState();
+      closeModal("modal-quick-shelf");
+      renderAll();
+      showToast(`🧂 Utworzono dział „${created.name}” i przeniesiono „${prod.name}”`);
+      return;
+    }
     const created = createCustomSectionInZone(quickShelfContext.locId, clean);
     if (!created) return;
     setProductZoneSection(prod, quickShelfContext.locId, created.id);
@@ -4775,14 +5108,25 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
   function renderSpiceRackGroups() {
     const container = document.getElementById("spice-rack-groups");
     if (!container) return;
-    const customExistingNames = state.products
-      .filter((p) => (p.category === "Przyprawy" || p.mode === "status") && classifySpiceForRack(p.name).isCustom)
-      .sort(compareSpicesByRackOrder)
-      .map((p) => p.name);
-    const groupsToRender =
-      customExistingNames.length > 0
-        ? [...COMMON_KITCHEN_SPICES, { group: "Własne przyprawy", items: customExistingNames }]
-        : COMMON_KITCHEN_SPICES;
+    const builtInItemsByGroup = new Map(COMMON_KITCHEN_SPICES.map((g) => [g.group, [...g.items]]));
+    const existingSpices = state.products
+      .filter((p) => p.category === "Przyprawy" || p.mode === "status")
+      .sort(compareSpicesByRackOrder);
+
+    const groupsToRender = getOrderedSpiceGroups()
+      .map((grpMeta) => {
+        const baseNames = builtInItemsByGroup.get(grpMeta.name) || [];
+        const baseNorms = new Set(baseNames.map(normSimple));
+        const extraNames = existingSpices
+          .filter((p) => resolveProductSpiceGroup(p).groupKey === grpMeta.key && !baseNorms.has(normSimple(p.name)))
+          .map((p) => p.name);
+        return {
+          key: grpMeta.key,
+          group: `${grpMeta.icon || "🧂"} ${grpMeta.name}`,
+          items: [...baseNames, ...extraNames]
+        };
+      })
+      .filter((g) => g.items.length > 0);
     container.innerHTML = groupsToRender.map((grp) => {
       const chipsHtml = grp.items
         .map((spName) => {
@@ -4822,6 +5166,9 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     spiceRackSelected.clear();
     const inp = document.getElementById("spice-rack-custom-input");
     if (inp) inp.value = "";
+    populateSpiceGroupSelects();
+    const grpSel = document.getElementById("spice-rack-target-group");
+    if (grpSel) grpSel.value = "";
     renderSpiceRackGroups();
     openModal("modal-spice-rack");
   }
@@ -4855,6 +5202,8 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
   document.getElementById("form-spice-rack")?.addEventListener("submit", (e) => {
     e.preventDefault();
     const customRaw = parseCustomSpiceNames(document.getElementById("spice-rack-custom-input")?.value || "");
+    const customNormSet = new Set(customRaw.map((n) => normSimple(n)).filter(Boolean));
+    const chosenTargetGroup = document.getElementById("spice-rack-target-group")?.value || "";
     const allNames = [...spiceRackSelected, ...customRaw];
     if (allNames.length === 0) {
       showToast("Zaznacz przynajmniej jedną przyprawę lub wpisz własną");
@@ -4874,6 +5223,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       seen.add(key);
 
       const prettyName = clean.charAt(0).toUpperCase() + clean.slice(1);
+      const assignGroup = customNormSet.has(key) && chosenTargetGroup ? chosenTargetGroup : "";
       const existing = findExactExistingSpice(prettyName);
       if (existing) {
         if (existing.mode === "status") {
@@ -4883,6 +5233,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
           existing.kitchenCabinetId = "cab_przyprawy";
           if (!existing.zoneShelves || typeof existing.zoneShelves !== "object") existing.zoneShelves = {};
           existing.zoneShelves.kuchnia = "cab_przyprawy";
+          if (assignGroup) existing.spiceGroup = assignGroup;
           updatedCount++;
         }
         return;
@@ -4897,6 +5248,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
         kitchenCabinetId: "cab_przyprawy",
         zoneShelves: { kuchnia: "cab_przyprawy" },
         shelfId: "",
+        spiceGroup: assignGroup,
         status: "ok",
         explicitOut: false,
         pantrySpareCount: 0
@@ -7121,6 +7473,16 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     ) {
       return;
     }
+    const defCollapseHdr = e.target.closest("[data-action='toggle-default-collapsed']");
+    if (defCollapseHdr && defCollapseHdr.dataset.collapseKey) {
+      const key = defCollapseHdr.dataset.collapseKey;
+      if (expandedKitchenGroups.has(key)) expandedKitchenGroups.delete(key);
+      else expandedKitchenGroups.add(key);
+      const nowExpanded = expandedKitchenGroups.has(key);
+      defCollapseHdr.closest(".collapsible-section")?.classList.toggle("is-collapsed", !nowExpanded);
+      defCollapseHdr.setAttribute("aria-expanded", nowExpanded ? "true" : "false");
+      return;
+    }
     const collapseHdr = e.target.closest("[data-action='toggle-collapse']");
     if (collapseHdr && collapseHdr.dataset.collapseKey) {
       toggleSectionCollapsed(collapseHdr.dataset.collapseKey);
@@ -8664,6 +9026,8 @@ ${ctx}`;
           pantryStaples: Array.isArray(remote.pantryStaples) ? remote.pantryStaples : undefined,
           shelves: Array.isArray(remote.shelves) ? remote.shelves : [],
           kitchenCabinets: Array.isArray(remote.kitchenCabinets) ? remote.kitchenCabinets : [],
+          customSpiceGroups: Array.isArray(remote.customSpiceGroups) ? remote.customSpiceGroups : [],
+          spiceGroupOrder: Array.isArray(remote.spiceGroupOrder) ? remote.spiceGroupOrder : [],
           pantryCategoryOrder: Array.isArray(remote.pantryCategoryOrder) ? remote.pantryCategoryOrder : [],
           shoppingCategoryOrders:
             remote.shoppingCategoryOrders && typeof remote.shoppingCategoryOrders === "object"
@@ -9980,8 +10344,156 @@ ${ctx}`;
     showToast("Usunięto półkę");
   });
 
+  function openSpiceGroupModal(groupId = null) {
+    const titleEl = document.getElementById("modal-spice-group-title");
+    const idEl = document.getElementById("spice-group-id");
+    const iconEl = document.getElementById("spice-group-icon");
+    const nameEl = document.getElementById("spice-group-name");
+    const delBtn = document.getElementById("btn-delete-spice-group");
+    if (!idEl || !iconEl || !nameEl) return;
+
+    const existing = groupId ? (state.customSpiceGroups || []).find((g) => g.id === groupId) : null;
+    if (existing) {
+      if (titleEl) titleEl.textContent = "✏️ Edytuj dział przypraw";
+      idEl.value = existing.id;
+      iconEl.value = existing.icon || "🧂";
+      iconEl.dataset.manualEdit = "1";
+      nameEl.value = existing.name;
+      delBtn?.classList.remove("hidden");
+    } else {
+      if (titleEl) titleEl.textContent = "🧂 Nowy dział przypraw";
+      idEl.value = "";
+      iconEl.value = "🧂";
+      delete iconEl.dataset.manualEdit;
+      nameEl.value = "";
+      delBtn?.classList.add("hidden");
+    }
+    openModal("modal-spice-group");
+    setTimeout(() => nameEl.focus(), 50);
+  }
+
+  document.getElementById("spice-group-icon")?.addEventListener("input", (e) => {
+    e.currentTarget.dataset.manualEdit = "1";
+  });
+
+  document.getElementById("spice-group-name")?.addEventListener("input", (e) => {
+    const iconEl = document.getElementById("spice-group-icon");
+    if (!iconEl || iconEl.dataset.manualEdit === "1") return;
+    iconEl.value = guessSpiceGroupIcon(e.target.value);
+  });
+
+  document.getElementById("spice-group-presets")?.addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-spice-grp-preset]");
+    if (!chip) return;
+    const [icon, name] = chip.dataset.spiceGrpPreset.split("|");
+    const iconEl = document.getElementById("spice-group-icon");
+    const nameEl = document.getElementById("spice-group-name");
+    if (iconEl) {
+      iconEl.value = icon || "🧂";
+      iconEl.dataset.manualEdit = "1";
+    }
+    if (nameEl) nameEl.value = name || "";
+  });
+
+  document.getElementById("form-spice-group")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const id = document.getElementById("spice-group-id")?.value || "";
+    const icon = (document.getElementById("spice-group-icon")?.value || "").trim() || "🧂";
+    const name = (document.getElementById("spice-group-name")?.value || "").trim();
+    if (!name) return;
+
+    const duplicate = getOrderedSpiceGroups().find(
+      (g) => normSimple(g.name) === normSimple(name) && g.id !== id
+    );
+    if (duplicate) {
+      showToast(`Dział „${duplicate.name}” już istnieje`);
+      return;
+    }
+
+    if (id) {
+      const grp = (state.customSpiceGroups || []).find((g) => g.id === id);
+      if (grp) {
+        grp.name = name;
+        grp.icon = icon;
+      }
+      showToast(`Zaktualizowano dział „${name}”`);
+    } else {
+      const created = createCustomSpiceGroup(name, icon);
+      if (created) {
+        expandedKitchenGroups.add(`spice:kuchnia:${created.key}`);
+      }
+      showToast(`Dodano dział przypraw „${name}”`);
+    }
+    saveState();
+    populateSpiceGroupSelects();
+    closeModal("modal-spice-group");
+    renderAll();
+  });
+
+  document.getElementById("btn-delete-spice-group")?.addEventListener("click", async () => {
+    const id = document.getElementById("spice-group-id")?.value || "";
+    if (!id) return;
+    const grp = (state.customSpiceGroups || []).find((g) => g.id === id);
+    if (
+      !(await askConfirm(
+        `Usunąć dział przypraw „${grp?.name || ""}”? Przyprawy z tego działu nie znikną — wrócą automatycznie do swoich domyślnych działów.`
+      ))
+    ) {
+      return;
+    }
+    state.customSpiceGroups = (state.customSpiceGroups || []).filter((g) => g.id !== id);
+    if (Array.isArray(state.spiceGroupOrder)) {
+      state.spiceGroupOrder = state.spiceGroupOrder.filter((k) => k !== id);
+    }
+    state.products.forEach((p) => {
+      if (p.spiceGroup === id) p.spiceGroup = "";
+    });
+    saveState();
+    populateSpiceGroupSelects();
+    closeModal("modal-spice-group");
+    renderAll();
+    showToast("Usunięto dział przypraw");
+  });
+
+  document.getElementById("btn-quick-add-spice-group")?.addEventListener("click", async () => {
+    const name = await askPrompt("Nazwa nowego działu przypraw (np. Do wypieków, Azjatyckie, Do grilla):");
+    if (!name || !name.trim()) return;
+    const created = createCustomSpiceGroup(name.trim());
+    if (!created) return;
+    saveState();
+    const sel = document.getElementById("prod-spice-group");
+    if (sel) sel.value = created.key;
+    renderPantry();
+    showToast(`🧂 Dodano dział przypraw „${created.name}”`);
+  });
+
+  document.getElementById("btn-spice-rack-new-group")?.addEventListener("click", async () => {
+    const name = await askPrompt("Nazwa nowego działu przypraw (np. Do wypieków, Azjatyckie, Do grilla):");
+    if (!name || !name.trim()) return;
+    const created = createCustomSpiceGroup(name.trim());
+    if (!created) return;
+    saveState();
+    const sel = document.getElementById("spice-rack-target-group");
+    if (sel) sel.value = created.key;
+    renderSpiceRackGroups();
+    renderPantry();
+    showToast(`🧂 Dodano dział przypraw „${created.name}”`);
+  });
+
   function applyDirectReorderByKey(scope, fromKey, toKey) {
     if (!fromKey || !toKey || fromKey === toKey) return;
+    if (scope === "spice-groups") {
+      const keys = getOrderedSpiceGroups().map((g) => g.key);
+      const fromIdx = keys.indexOf(fromKey);
+      const toIdx = keys.indexOf(toKey);
+      if (fromIdx === -1 || toIdx === -1) return;
+      state.spiceGroupOrder = moveItemInArray(keys, fromIdx, toIdx);
+      saveState();
+      populateSpiceGroupSelects();
+      renderPantry();
+      showToast("Zmieniono kolejność działów przypraw");
+      return;
+    }
     if (scope === "pantry-shelves") {
       const fromIdx = state.shelves.findIndex((s) => s.id === fromKey);
       const toIdx = state.shelves.findIndex((s) => s.id === toKey);

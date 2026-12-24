@@ -299,6 +299,8 @@
       pantryStaples: Array.isArray(stateObj.pantryStaples) ? stateObj.pantryStaples : null,
       shelves: stateObj.shelves || [],
       kitchenCabinets: stateObj.kitchenCabinets || [],
+      customSpiceGroups: stateObj.customSpiceGroups || [],
+      spiceGroupOrder: stateObj.spiceGroupOrder || [],
       pantryCategoryOrder: stateObj.pantryCategoryOrder || [],
       shoppingCategoryOrders: stateObj.shoppingCategoryOrders || {},
       shoppingHistory: Array.isArray(stateObj.shoppingHistory) ? stateObj.shoppingHistory : [],

@@ -447,6 +447,15 @@
               </select>
             </label>
           </div>
+          <div class="field-row" style="align-items:flex-end;">
+            <label class="field" style="flex:1">
+              <span>Dział w przyprawach</span>
+              <select id="prod-spice-group">
+                <option value="">(Automatycznie wg nazwy)</option>
+              </select>
+            </label>
+            <button type="button" class="btn btn-sm btn-secondary" id="btn-quick-add-spice-group" style="margin-bottom:2px">+ Nowy dział</button>
+          </div>
           <div class="field-row">
             <label class="field">
               <span>📦 Zapasowe zamknięte torebki w Spiżarni (opcjonalnie)</span>
@@ -1612,18 +1621,68 @@
         <div id="spice-rack-groups" class="spice-rack-groups"></div>
 
         <div class="spice-custom-box">
-          <label class="field" style="margin:0;">
+          <label class="field" style="margin:0 0 8px;">
             <span>✍️ Dopisz lub podyktuj własne pojemniki z przyprawami (po przecinku)</span>
             <div class="voice-input-wrap">
               <input type="text" id="spice-rack-custom-input" placeholder="np. przyprawa do ryb, sumak, cząber, pieprz cytrynowy..." autocomplete="off" />
               <button type="button" class="voice-btn" id="btn-spice-rack-voice" title="Podyktuj przyprawy głosem" aria-label="Podyktuj przyprawy">🎤</button>
             </div>
           </label>
+          <div class="field-row" style="align-items:flex-end; margin:0;">
+            <label class="field" style="flex:1; margin:0;">
+              <span>Do jakiego działu przypraw dodać wpisane wyżej?</span>
+              <select id="spice-rack-target-group">
+                <option value="">(Automatycznie / Własne przyprawy)</option>
+              </select>
+            </label>
+            <button type="button" class="btn btn-sm btn-secondary" id="btn-spice-rack-new-group" style="margin-bottom:2px">+ Nowy dział</button>
+          </div>
         </div>
 
         <div class="modal-footer">
           <button type="button" class="btn btn-secondary modal-close">Anuluj</button>
           <button type="submit" class="btn btn-primary" id="btn-spice-rack-submit">💾 Dodaj do Kuchni</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: Add / Edit Custom Spice Group -->
+  <div id="modal-spice-group" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-spice-group-title">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h3 id="modal-spice-group-title">🧂 Nowy dział przypraw</h3>
+        <button class="icon-btn modal-close" aria-label="Zamknij">✕</button>
+      </div>
+      <form id="form-spice-group" class="modal-body">
+        <input type="hidden" id="spice-group-id" />
+        <div class="field-row">
+          <label class="field" style="flex:0 0 72px;">
+            <span>Ikona</span>
+            <input type="text" id="spice-group-icon" value="🧂" maxlength="4" style="text-align:center;" />
+          </label>
+          <label class="field" style="flex:1;">
+            <span>Nazwa działu przypraw</span>
+            <input type="text" id="spice-group-name" required placeholder="np. Do wypieków, Azjatyckie, Do grilla..." />
+          </label>
+        </div>
+        <div class="field">
+          <span>Szybkie szablony:</span>
+          <div class="filter-chips" id="spice-group-presets">
+            <button type="button" class="chip" data-spice-grp-preset="🍰|Do wypieków i deserów">🍰 Do wypieków</button>
+            <button type="button" class="chip" data-spice-grp-preset="🥢|Azjatyckie i orientalne">🥢 Azjatyckie</button>
+            <button type="button" class="chip" data-spice-grp-preset="🔥|Do grilla i BBQ">🔥 Do grilla</button>
+            <button type="button" class="chip" data-spice-grp-preset="🌿|Suszone warzywa">🌿 Suszone warzywa</button>
+            <button type="button" class="chip" data-spice-grp-preset="🍝|Włoskie i śródziemnomorskie">🍝 Włoskie</button>
+            <button type="button" class="chip" data-spice-grp-preset="🐟|Do ryb">🐟 Do ryb</button>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-danger hidden" id="btn-delete-spice-group">Usuń dział</button>
+          <div class="spacer"></div>
+          <button type="button" class="btn btn-secondary modal-close">Anuluj</button>
+          <button type="submit" class="btn btn-primary">Zapisz dział</button>
         </div>
       </form>
     </div>

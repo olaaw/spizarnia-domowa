@@ -72,6 +72,27 @@ export function getAllRecipeCategories(state) {
 
 const SPICE_RACK_CUSTOM_GROUP = "Własne przyprawy";
 
+export const BUILT_IN_SPICE_GROUP_ICONS = {
+  "Podstawowe i papryki": "🌶️",
+  "Zioła w pojemnikach": "🌿",
+  "Do zup, mięs i korzenne": "🍲",
+  "Mieszanki przypraw": "🍗",
+  "Własne przyprawy": "🧂"
+};
+
+export function guessSpiceGroupIcon(name = "") {
+  const n = normSimple(name);
+  if (/slodk|wypiek|ciast|deser|piernik|wanili|cynamon/.test(n)) return "🍰";
+  if (/azj|chin|indyj|orient|tajsk|japon|sushi|curry|ramen/.test(n)) return "🥢";
+  if (/grill|bbq|wedz|ognisk|stek/.test(n)) return "🔥";
+  if (/ostr|pikant|chili|papryk/.test(n)) return "🌶️";
+  if (/ziol|zielon|ogrod/.test(n)) return "🌿";
+  if (/ryb|owoc.*morz/.test(n)) return "🐟";
+  if (/zup|rosol|bulion|mieso|obiad/.test(n)) return "🍲";
+  if (/wlosk|pizz|makaron|srodziem/.test(n)) return "🍝";
+  return "🧂";
+}
+
 const SPICE_RACK_ALIASES = {
   pieprz: "pieprz czarny",
   chilli: "chili",
@@ -122,32 +143,163 @@ export function classifySpiceForRack(name) {
   };
 }
 
-export function compareSpicesByRackOrder(a, b) {
-  const ca = classifySpiceForRack(a?.name || a);
-  const cb = classifySpiceForRack(b?.name || b);
-  if (ca.groupIndex !== cb.groupIndex) return ca.groupIndex - cb.groupIndex;
+export function getOrderedSpiceGroups(state = null) {
+  const builtInMain = COMMON_KITCHEN_SPICES.map((grp) => ({
+    key: grp.group,
+    id: "",
+    name: grp.group,
+    icon: BUILT_IN_SPICE_GROUP_ICONS[grp.group] || "🧂",
+    builtIn: true,
+    isFallbackCustom: false
+  }));
+  const builtInNames = new Set([
+    ...builtInMain.map((g) => normSimple(g.name)),
+    normSimple(SPICE_RACK_CUSTOM_GROUP)
+  ]);
+  const custom = (Array.isArray(state?.customSpiceGroups) ? state.customSpiceGroups : [])
+    .filter((g) => g && g.id && g.name && !builtInNames.has(normSimple(g.name)))
+    .map((g) => ({
+      key: g.id,
+      id: g.id,
+      name: String(g.name).trim(),
+      icon: (g.icon && String(g.icon).trim()) || guessSpiceGroupIcon(g.name),
+      builtIn: false,
+      isFallbackCustom: false
+    }));
+  const fallbackGroup = {
+    key: SPICE_RACK_CUSTOM_GROUP,
+    id: "",
+    name: SPICE_RACK_CUSTOM_GROUP,
+    icon: BUILT_IN_SPICE_GROUP_ICONS[SPICE_RACK_CUSTOM_GROUP] || "🧂",
+    builtIn: true,
+    isFallbackCustom: true
+  };
+  const defaultList = [...builtInMain, ...custom, fallbackGroup];
+  const savedOrder = Array.isArray(state?.spiceGroupOrder) ? state.spiceGroupOrder : [];
+  if (savedOrder.length === 0) return defaultList;
+
+  const byKey = new Map(defaultList.map((g) => [g.key, g]));
+  const ordered = [];
+  const used = new Set();
+  savedOrder.forEach((k) => {
+    if (byKey.has(k) && !used.has(k)) {
+      ordered.push(byKey.get(k));
+      used.add(k);
+    }
+  });
+  // Insert any newly created custom groups before an unplaced fallback group ("Własne przyprawy")
+  defaultList.forEach((g) => {
+    if (!used.has(g.key) && !g.isFallbackCustom) {
+      const fbIdx = ordered.findIndex((x) => x.isFallbackCustom);
+      if (fbIdx >= 0 && !savedOrder.includes(SPICE_RACK_CUSTOM_GROUP)) {
+        ordered.splice(fbIdx, 0, g);
+      } else {
+        ordered.push(g);
+      }
+      used.add(g.key);
+    }
+  });
+  if (!used.has(fallbackGroup.key)) {
+    ordered.push(fallbackGroup);
+  }
+  return ordered;
+}
+
+export function resolveProductSpiceGroup(state, item) {
+  const allGroups = getOrderedSpiceGroups(state);
+  const indexed = allGroups.map((g, idx) => ({ ...g, orderIndex: idx }));
+  const byKey = new Map(indexed.map((g) => [g.key, g]));
+  const rawName = typeof item === "object" && item !== null ? item.name : item;
+  const auto = classifySpiceForRack(rawName);
+  const explicitKey =
+    typeof item === "object" && item !== null && typeof item.spiceGroup === "string"
+      ? item.spiceGroup.trim()
+      : "";
+
+  if (explicitKey) {
+    const matched =
+      byKey.get(explicitKey) ||
+      indexed.find((g) => normSimple(g.name) === normSimple(explicitKey)) ||
+      null;
+    if (matched) {
+      return {
+        groupKey: matched.key,
+        groupId: matched.id || "",
+        groupName: matched.name,
+        icon: matched.icon,
+        builtIn: matched.builtIn,
+        orderIndex: matched.orderIndex,
+        itemIndex: auto.groupName === matched.name ? auto.itemIndex : 9999,
+        canonicalName: auto.canonicalName,
+        isCustom: !matched.builtIn || matched.isFallbackCustom,
+        isExplicit: true
+      };
+    }
+  }
+
+  const autoMatched = byKey.get(auto.groupName) || indexed[indexed.length - 1];
+  return {
+    groupKey: autoMatched.key,
+    groupId: autoMatched.id || "",
+    groupName: autoMatched.name,
+    icon: autoMatched.icon,
+    builtIn: autoMatched.builtIn,
+    orderIndex: autoMatched.orderIndex,
+    itemIndex: auto.itemIndex,
+    canonicalName: auto.canonicalName,
+    isCustom: auto.isCustom,
+    isExplicit: false
+  };
+}
+
+export function compareSpicesByRackOrder(a, b, state = null) {
+  const ca = resolveProductSpiceGroup(state, a);
+  const cb = resolveProductSpiceGroup(state, b);
+  if (ca.orderIndex !== cb.orderIndex) return ca.orderIndex - cb.orderIndex;
   if (ca.itemIndex !== cb.itemIndex) return ca.itemIndex - cb.itemIndex;
   return String(a?.name ?? a ?? "").localeCompare(String(b?.name ?? b ?? ""), "pl", {
     sensitivity: "base"
   });
 }
 
-export function groupSpicesByRackOrder(items) {
-  const sorted = [...(items || [])].sort(compareSpicesByRackOrder);
+export function groupSpicesByRackOrder(items, state = null, options = {}) {
+  const { includeEmptyCustom = false } = options || {};
+  const allGroups = getOrderedSpiceGroups(state);
   const buckets = new Map();
+
+  if (includeEmptyCustom) {
+    allGroups.forEach((g, idx) => {
+      if (!g.builtIn) {
+        buckets.set(g.key, {
+          key: g.key,
+          id: g.id || "",
+          orderIndex: idx,
+          group: g.name,
+          icon: g.icon,
+          builtIn: false,
+          items: []
+        });
+      }
+    });
+  }
+
+  const sorted = [...(items || [])].sort((a, b) => compareSpicesByRackOrder(a, b, state));
   sorted.forEach((item) => {
-    const meta = classifySpiceForRack(item?.name);
-    if (!buckets.has(meta.groupIndex)) {
-      buckets.set(meta.groupIndex, {
-        groupIndex: meta.groupIndex,
+    const meta = resolveProductSpiceGroup(state, item);
+    if (!buckets.has(meta.groupKey)) {
+      buckets.set(meta.groupKey, {
+        key: meta.groupKey,
+        id: meta.groupId || "",
+        orderIndex: meta.orderIndex,
         group: meta.groupName,
-        isCustom: meta.isCustom,
+        icon: meta.icon,
+        builtIn: meta.builtIn,
         items: []
       });
     }
-    buckets.get(meta.groupIndex).items.push(item);
+    buckets.get(meta.groupKey).items.push(item);
   });
-  return [...buckets.values()].sort((a, b) => a.groupIndex - b.groupIndex);
+  return [...buckets.values()].sort((a, b) => a.orderIndex - b.orderIndex);
 }
 
 export function getKitchenCabinets(state) {
@@ -622,6 +774,8 @@ export function createSeedState() {
     pantryStaples: [...DEFAULT_PANTRY_STAPLES],
     shelves: [],
     kitchenCabinets: [],
+    customSpiceGroups: [],
+    spiceGroupOrder: [],
     pantryCategoryOrder: [],
     shoppingCategoryOrders: {},
     shoppingHistory: [],
@@ -644,6 +798,8 @@ export function createEmptyState() {
     pantryStaples: [...DEFAULT_PANTRY_STAPLES],
     shelves: [],
     kitchenCabinets: [],
+    customSpiceGroups: [],
+    spiceGroupOrder: [],
     pantryCategoryOrder: [],
     shoppingCategoryOrders: {},
     shoppingHistory: [],
@@ -678,6 +834,8 @@ export function normalizeState(raw) {
   if (!Array.isArray(s.pantryStaples)) s.pantryStaples = [...DEFAULT_PANTRY_STAPLES];
   if (!Array.isArray(s.shelves)) s.shelves = [];
   if (!Array.isArray(s.kitchenCabinets)) s.kitchenCabinets = [];
+  if (!Array.isArray(s.customSpiceGroups)) s.customSpiceGroups = [];
+  if (!Array.isArray(s.spiceGroupOrder)) s.spiceGroupOrder = [];
   if (!Array.isArray(s.pantryCategoryOrder)) s.pantryCategoryOrder = [];
   if (!s.shoppingCategoryOrders || typeof s.shoppingCategoryOrders !== "object") s.shoppingCategoryOrders = {};
   s.shoppingHistory = pruneShoppingHistory(s.shoppingHistory);
@@ -708,6 +866,7 @@ export function normalizeState(raw) {
     } else if (!validCats.has(p.category)) {
       p.category = "Inne";
     }
+    if (typeof p.spiceGroup !== "string") p.spiceGroup = "";
     if (p.mode === "status") {
       if (!LOCATIONS.some((l) => l.id === p.location)) p.location = "kuchnia";
       if (!["ok", "low", "out"].includes(p.status)) p.status = "ok";
@@ -911,6 +1070,7 @@ export function findEmptyZeroStockProducts(state) {
   const products = Array.isArray(state?.products) ? state.products : [];
   return products.filter((p) => {
     if (!p) return false;
+    if (typeof p.spiceGroup !== "string") p.spiceGroup = "";
     if (p.mode === "status") {
       return p.status === "out" && !p.explicitOut;
     }
