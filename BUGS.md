@@ -71,7 +71,7 @@ Po naprawieniu i przetestowaniu danego punktu zmień `[ ]` na `[x]`.
   - **Pliki:** `js/main.js` (`switchTab`, `popstate`, otwieranie przepisu i działu).
   - **Objaw:** Fizyczny przycisk/gest „Wstecz” podczas czytania otwartego przepisu wyrzuca bezpośrednio do zakładki `Spiżarnia`, zamiast wrócić najpierw do listy przepisów / działów.
 
-- [ ] **11. Wolny start PWA przy słabym zasięgu w sklepie przez zewnętrzny skrypt CDN Supabase**
+- [x] **11. Wolny start PWA przy słabym zasięgu w sklepie przez zewnętrzny skrypt CDN Supabase**
   - **Pliki:** `index.html` (linia 1681), `sw.js`.
   - **Objaw:** Synchroniczny `<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/...">` nie jest cache'owany przez `sw.js` — przy zawieszonym połączeniu mobilnym w sklepie opóźnia start modułu `js/main.js`.
 

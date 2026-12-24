@@ -1,4 +1,7 @@
-﻿const CACHE_NAME = "spizarnia-shell-v38";
+﻿const CACHE_NAME = "spizarnia-shell-v39";
+const PINNED_CDN_ASSETS = [
+  "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"
+];
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -21,7 +24,10 @@ const SHELL_ASSETS = [
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_ASSETS)).catch(() => {})
+    caches.open(CACHE_NAME).then(async (cache) => {
+      await cache.addAll(SHELL_ASSETS).catch(() => {});
+      await Promise.all(PINNED_CDN_ASSETS.map((u) => cache.add(u).catch(() => {})));
+    })
   );
   self.skipWaiting();
 });
@@ -40,6 +46,24 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
 
+  // Cache-first for version-pinned CDN scripts (Supabase SDK / ZXing) so weak store signal never blocks startup
+  if (url.hostname === "cdn.jsdelivr.net") {
+    event.respondWith(
+      caches.open(CACHE_NAME).then((cache) =>
+        cache.match(req).then((cached) => {
+          if (cached) return cached;
+          return fetch(req).then((res) => {
+            if (res && res.status === 200 && (res.type === "basic" || res.type === "cors")) {
+              cache.put(req, res.clone()).catch(() => {});
+            }
+            return res;
+          });
+        })
+      )
+    );
+    return;
+  }
+
   // Never intercept Supabase, Gemini, or other external API calls
   if (url.origin !== self.location.origin) return;
 
@@ -50,22 +74,42 @@ self.addEventListener("fetch", (event) => {
     url.pathname.endsWith(".js") ||
     url.pathname.endsWith(".css");
 
-  // Network-first for HTML, JS, and CSS so index.html and JS modules NEVER drift out of sync,
-  // with instant fallback to cache when offline (e.g. inside a store with no signal).
+  // Network-first (with 3s weak-signal timeout fallback to cache) for HTML, JS, and CSS
   if (isAppCode) {
     event.respondWith(
-      caches.open(CACHE_NAME).then((cache) =>
-        fetch(req, { cache: "no-cache" })
-          .then((res) => {
-            if (res && res.status === 200 && res.type === "basic") {
-              cache.put(req, res.clone()).catch(() => {});
-            }
-            return res;
-          })
-          .catch(() =>
-            cache.match(req).then((c) => c || (req.mode === "navigate" ? cache.match("./index.html") : undefined))
-          )
-      )
+      caches.open(CACHE_NAME).then(async (cache) => {
+        const cached =
+          (await cache.match(req)) || (req.mode === "navigate" ? await cache.match("./index.html") : undefined);
+
+        const networkPromise = fetch(req, { cache: "no-cache" }).then((res) => {
+          if (res && res.status === 200 && res.type === "basic") {
+            cache.put(req, res.clone()).catch(() => {});
+          }
+          return res;
+        });
+
+        if (!cached) {
+          return networkPromise.catch(() => cached);
+        }
+
+        let timerId;
+        const timeoutFallback = new Promise((resolve) => {
+          timerId = setTimeout(() => resolve(cached), 3000);
+        });
+
+        return Promise.race([
+          networkPromise
+            .then((res) => {
+              clearTimeout(timerId);
+              return res;
+            })
+            .catch(() => {
+              clearTimeout(timerId);
+              return cached;
+            }),
+          timeoutFallback
+        ]);
+      })
     );
     return;
   }
