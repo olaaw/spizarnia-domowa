@@ -64,7 +64,10 @@ window.__SPIZARNIA_BOOTED__ = true;
     formatLocationBreakdown,
     calculateIngredientCarbs,
     deductProductStockForCooking,
-    getMealPlanItemDateStr
+    getMealPlanItemDateStr,
+    classifySpiceForRack,
+    compareSpicesByRackOrder,
+    groupSpicesByRackOrder
   } = Domain;
 
   const getAllCategories = () => Domain.getAllCategories(state);
@@ -1267,6 +1270,49 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       `;
     }
 
+    const isSpiceItem = (p) => Boolean(p && (p.mode === "status" || p.category === "Przyprawy"));
+
+    const sortMixedItemsWithSpiceOrder = (items) => {
+      const list = [...(items || [])];
+      const spicePositions = [];
+      const spices = [];
+      list.forEach((item, idx) => {
+        if (isSpiceItem(item)) {
+          spicePositions.push(idx);
+          spices.push(item);
+        }
+      });
+      if (spices.length <= 1) return list;
+      spices.sort(compareSpicesByRackOrder);
+      spicePositions.forEach((pos, i) => {
+        list[pos] = spices[i];
+      });
+      return list;
+    };
+
+    const renderGroupedSpiceShelfHtml = (items, renderItemFn) => {
+      const groups = groupSpicesByRackOrder(items);
+      return `
+        <div class="spice-shelf-groups">
+          ${groups
+            .map(
+              (grp) => `
+                <section class="spice-shelf-group">
+                  <div class="spice-shelf-group-header">
+                    <span class="spice-rack-group-title">${escapeHtml(grp.group)}</span>
+                    <span class="spice-shelf-group-count">${grp.items.length}</span>
+                  </div>
+                  <div class="spice-jar-shelf">
+                    ${grp.items.map(renderItemFn).join("")}
+                  </div>
+                </section>
+              `
+            )
+            .join("")}
+        </div>
+      `;
+    };
+
     const renderCompactProductRow = (p) => {
       if (p.mode === "status") {
         return renderSpiceJarRow(p, active3DZone || p.location || "kuchnia");
@@ -1383,10 +1429,11 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
           secCounts[sid] = (secCounts[sid] || 0) + 1;
         });
 
-        const zItems =
+        const rawZItems =
           curSec === "all"
             ? allZoneItems
             : allZoneItems.filter((p) => resolveProductZoneSectionId(p, active3DZone) === curSec);
+        const zItems = sortMixedItemsWithSpiceOrder(rawZItems);
 
         // Hide empty (0) built-in sections so they don't clutter the bar; ALWAYS show user's custom shelves, currently selected section, and 🧂 Przyprawy in Kuchnia
         const visibleSections = sections.filter(
@@ -1435,18 +1482,18 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
           : `Brak produktów w strefie „${escapeHtml(locMeta?.label || active3DZone)}” — użyj przycisku powyżej, aby dodać pierwszy produkt.`;
 
         const allStatusItems = zItems.length > 0 && zItems.every((p) => p.mode === "status");
-        const listContainerCls =
-          isSpiceCabinetView || allStatusItems
-            ? "spice-jar-shelf"
-            : pantryCompactView
-            ? "compact-pantry-list"
-            : "cards-grid";
+        const isPantrySpiceSection = active3DZone === "spizarnia" && curSec === "sec_spi_przyprawy";
+        const useGroupedSpiceShelf = isSpiceCabinetView || isPantrySpiceSection || allStatusItems;
+        const renderZoneItem = pantryCompactView ? renderCompactProductRow : renderProductCard;
+        const listContainerCls = pantryCompactView ? "compact-pantry-list" : "cards-grid";
 
         const trayBody =
           zItems.length > 0
-            ? `<div class="${listContainerCls}">
-                ${zItems.map(pantryCompactView ? renderCompactProductRow : renderProductCard).join("")}
-              </div>`
+            ? useGroupedSpiceShelf
+              ? renderGroupedSpiceShelfHtml(zItems, renderZoneItem)
+              : `<div class="${listContainerCls}">
+                  ${zItems.map(renderZoneItem).join("")}
+                </div>`
             : `<div class="muted" style="font-size:0.88rem; padding:10px 2px;">${emptyLabel}</div>`;
 
         const topActionBtnsHtml = isSpiceCabinetView
@@ -1471,7 +1518,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
             }" data-cab-id="">${escapeHtml(addHereLabel)}</button>
           `;
 
-        const showInnerViewToggle = !isSpiceCabinetView && !allStatusItems && zItems.length > 0;
+        const showInnerViewToggle = !useGroupedSpiceShelf && zItems.length > 0;
         trayHtml = `
           <div class="shelf-open-tray scene3d-open-tray" id="scene3d-open-tray">
             <div class="shelf-tray-header">
@@ -1616,11 +1663,15 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
         if (dr) {
           const locObj = LOCATIONS.find((l) => l.id === dr.location);
           const locPill = locObj ? `<span class="drawer-meta-pill">${locObj.icon} ${locObj.label}</span>` : "";
+          const isAllSpicesDrawer = dr.items.length > 0 && dr.items.every(isSpiceItem);
+          const renderDrawerItem = pantryCompactView ? renderCompactProductRow : renderProductCard;
           const trayBody =
             dr.items.length > 0
-              ? `<div class="${pantryCompactView ? "compact-pantry-list" : "cards-grid"}">
-                  ${dr.items.map(pantryCompactView ? renderCompactProductRow : renderProductCard).join("")}
-                </div>`
+              ? isAllSpicesDrawer
+                ? renderGroupedSpiceShelfHtml(dr.items, renderDrawerItem)
+                : `<div class="${pantryCompactView ? "compact-pantry-list" : "cards-grid"}">
+                    ${sortMixedItemsWithSpiceOrder(dr.items).map(renderDrawerItem).join("")}
+                  </div>`
               : `<div class="muted" style="font-size:0.88rem; padding:10px 2px;">Ta szuflada jest jeszcze pusta — kliknij „+ Dodaj tu”, aby włożyć pierwszy produkt.</div>`;
           openTrayHtml = `
             <div class="shelf-open-tray" id="shelf-open-tray">
@@ -1664,6 +1715,14 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       const collapsed = isSectionCollapsed(secKey);
       const nonFoodBadge =
         cat.includeInRecipes === false ? `<span class="alert-pill nonfood">poza przepisami</span>` : "";
+      const renderCatItem = pantryCompactView ? renderCompactProductRow : renderProductCard;
+      const isSpiceCategory = cat.key === "Przyprawy";
+      const catBodyHtml = isSpiceCategory
+        ? renderGroupedSpiceShelfHtml(items, renderCatItem)
+        : sortMixedItemsWithSpiceOrder(items).map(renderCatItem).join("");
+      const catBodyCls = isSpiceCategory
+        ? "collapsible-body"
+        : `collapsible-body ${pantryCompactView ? "compact-pantry-list" : "cards-grid"}`;
       return `
         <div class="pantry-group drawer-section collapsible-section ${collapsed ? "is-collapsed" : ""}" data-collapse-key="${escapeHtml(secKey)}" data-drag-item="1" data-drag-scope="pantry-cats" data-drag-key="${escapeHtml(cat.key)}">
           <div class="drawer-handle-bar"></div>
@@ -1671,8 +1730,8 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
             <span class="collapsible-title-left"><span class="collapse-chevron">▾</span> ${escapeHtml(cat.icon)} ${escapeHtml(cat.key)} (${items.length}) ${nonFoodBadge}</span>
             <span class="direct-drag-grip" title="Chwyć i przeciągnij, aby zmienić kolejność">⠿</span>
           </div>
-          <div class="collapsible-body ${pantryCompactView ? "compact-pantry-list" : "cards-grid"}">
-            ${items.map(pantryCompactView ? renderCompactProductRow : renderProductCard).join("")}
+          <div class="${catBodyCls}">
+            ${catBodyHtml}
           </div>
         </div>
       `;
@@ -4690,16 +4749,19 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
   function findExactExistingSpice(name) {
     const target = normSimple(name);
     if (!target) return null;
-    return (
-      state.products.find((p) => {
-        const pn = normSimple(p.name);
-        if (pn === target) return true;
-        if (target === "jarzynka / uniwersalna" && (pn === "jarzynka" || pn === "vegeta" || pn === "przyprawa uniwersalna")) {
-          return true;
-        }
-        return false;
-      }) || null
-    );
+    const direct = state.products.find((p) => normSimple(p.name) === target);
+    if (direct) return direct;
+    const targetMeta = classifySpiceForRack(name);
+    if (!targetMeta.isCustom && targetMeta.canonicalName) {
+      return (
+        state.products.find((p) => {
+          if (p.category !== "Przyprawy" && p.mode !== "status") return false;
+          const pMeta = classifySpiceForRack(p.name);
+          return !pMeta.isCustom && pMeta.canonicalName === targetMeta.canonicalName;
+        }) || null
+      );
+    }
+    return null;
   }
 
   function updateSpiceRackSubmitLabel() {
@@ -4713,7 +4775,15 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
   function renderSpiceRackGroups() {
     const container = document.getElementById("spice-rack-groups");
     if (!container) return;
-    container.innerHTML = COMMON_KITCHEN_SPICES.map((grp) => {
+    const customExistingNames = state.products
+      .filter((p) => (p.category === "Przyprawy" || p.mode === "status") && classifySpiceForRack(p.name).isCustom)
+      .sort(compareSpicesByRackOrder)
+      .map((p) => p.name);
+    const groupsToRender =
+      customExistingNames.length > 0
+        ? [...COMMON_KITCHEN_SPICES, { group: "Własne przyprawy", items: customExistingNames }]
+        : COMMON_KITCHEN_SPICES;
+    container.innerHTML = groupsToRender.map((grp) => {
       const chipsHtml = grp.items
         .map((spName) => {
           const existing = findExactExistingSpice(spName);
@@ -4794,6 +4864,8 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     let updatedCount = 0;
     const seen = new Set();
 
+    const newlyCreatedSpices = [];
+
     allNames.forEach((rawName) => {
       const clean = rawName.trim();
       if (!clean) return;
@@ -4816,7 +4888,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
         return;
       }
 
-      state.products.unshift({
+      newlyCreatedSpices.push({
         id: uid("p"),
         name: prettyName,
         category: "Przyprawy",
@@ -4831,6 +4903,11 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       });
       addedCount++;
     });
+
+    if (newlyCreatedSpices.length > 0) {
+      newlyCreatedSpices.sort(compareSpicesByRackOrder);
+      state.products.push(...newlyCreatedSpices);
+    }
 
     active3DZone = "kuchnia";
     activeZoneShelf.kuchnia = "cab_przyprawy";

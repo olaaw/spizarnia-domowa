@@ -1,6 +1,7 @@
 import {
   CATEGORY_KEYWORDS,
   CATEGORY_ORDER,
+  COMMON_KITCHEN_SPICES,
   DEDUCT_ORDER,
   DEFAULT_KITCHEN_CABINETS,
   DEFAULT_PANTRY_STAPLES,
@@ -67,6 +68,86 @@ export function getAllRecipeCategories(state) {
     return [...DEFAULT_RECIPE_CATEGORIES.slice(0, inneIdx), ...custom, ...DEFAULT_RECIPE_CATEGORIES.slice(inneIdx)];
   }
   return [...DEFAULT_RECIPE_CATEGORIES, ...custom];
+}
+
+const SPICE_RACK_CUSTOM_GROUP = "Własne przyprawy";
+
+const SPICE_RACK_ALIASES = {
+  pieprz: "pieprz czarny",
+  chilli: "chili",
+  "czosnek suszony": "czosnek granulowany",
+  "koperek suszony": "koper suszony",
+  "natka pietruszki suszona": "natka pietruszki",
+  "pietruszka suszona": "natka pietruszki",
+  "liscie laurowe": "lisc laurowy",
+  imbir: "imbir mielony",
+  "imbir suszony": "imbir mielony",
+  jarzynka: "jarzynka / uniwersalna",
+  vegeta: "jarzynka / uniwersalna",
+  "przyprawa uniwersalna": "jarzynka / uniwersalna"
+};
+
+const SPICE_RACK_LOOKUP = (() => {
+  const map = new Map();
+  COMMON_KITCHEN_SPICES.forEach((grp, groupIndex) => {
+    (grp.items || []).forEach((itemName, itemIndex) => {
+      map.set(normSimple(itemName), {
+        groupIndex,
+        groupName: grp.group,
+        itemIndex,
+        canonicalName: itemName,
+        isCustom: false
+      });
+    });
+  });
+  return map;
+})();
+
+export function classifySpiceForRack(name) {
+  const key = normSimple(name);
+  if (key) {
+    const direct = SPICE_RACK_LOOKUP.get(key);
+    if (direct) return direct;
+    const aliasTarget = SPICE_RACK_ALIASES[key];
+    if (aliasTarget && SPICE_RACK_LOOKUP.has(aliasTarget)) {
+      return SPICE_RACK_LOOKUP.get(aliasTarget);
+    }
+  }
+  return {
+    groupIndex: COMMON_KITCHEN_SPICES.length,
+    groupName: SPICE_RACK_CUSTOM_GROUP,
+    itemIndex: 9999,
+    canonicalName: null,
+    isCustom: true
+  };
+}
+
+export function compareSpicesByRackOrder(a, b) {
+  const ca = classifySpiceForRack(a?.name || a);
+  const cb = classifySpiceForRack(b?.name || b);
+  if (ca.groupIndex !== cb.groupIndex) return ca.groupIndex - cb.groupIndex;
+  if (ca.itemIndex !== cb.itemIndex) return ca.itemIndex - cb.itemIndex;
+  return String(a?.name ?? a ?? "").localeCompare(String(b?.name ?? b ?? ""), "pl", {
+    sensitivity: "base"
+  });
+}
+
+export function groupSpicesByRackOrder(items) {
+  const sorted = [...(items || [])].sort(compareSpicesByRackOrder);
+  const buckets = new Map();
+  sorted.forEach((item) => {
+    const meta = classifySpiceForRack(item?.name);
+    if (!buckets.has(meta.groupIndex)) {
+      buckets.set(meta.groupIndex, {
+        groupIndex: meta.groupIndex,
+        group: meta.groupName,
+        isCustom: meta.isCustom,
+        items: []
+      });
+    }
+    buckets.get(meta.groupIndex).items.push(item);
+  });
+  return [...buckets.values()].sort((a, b) => a.groupIndex - b.groupIndex);
 }
 
 export function getKitchenCabinets(state) {
