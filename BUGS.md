@@ -26,17 +26,17 @@ Po naprawieniu i przetestowaniu danego punktu zmień `[ ]` na `[x]`.
 
 ## 🟠 Priorytet P1 — Ważne błędy logiki i spójności danych
 
-- [ ] **3. `🔓 Zaczęte opakowanie` — ułamki (`¾`, `½`, `¼`) psują jednostkę dla produktów w `g`, `kg`, `ml`, `l` i blokują odejmowanie przy gotowaniu**
+- [x] **3. `🔓 Zaczęte opakowanie` — ułamki (`¾`, `½`, `¼`) psują jednostkę dla produktów w `g`, `kg`, `ml`, `l` i blokują odejmowanie przy gotowaniu**
   - **Pliki:** `js/main.js` (`#prod-opened-details` ok. linii 3984, `#open-pkg-quick-btns` ok. linii 7079), `index.html` (`#prod-opened-unit`, `#open-pkg-unit`).
   - **Objaw:** Dla produktów liczonych bezpośrednio w gramach/ml (np. `Masło — 100 g`) kliknięcie `½ (50%)` wpisuje `0.5` i wymusza jednostkę `szt.` (`zostało 0.5 szt.` zamiast `50 g`). Podczas gotowania `deductProductStockForCooking` (`js/domain.js`) nie może przeliczyć `g` na `szt.`, więc otwarte opakowanie nie zmniejsza się ani nie zamyka po zużyciu. Brakuje też jednostek `kg` i `l` w listach wyboru otwartego opakowania.
   - **Rozwiązanie:** Przeliczać ułamek względem pojemności pojedynczego opakowania lub aktualnego stanu w domu z zachowaniem właściwej jednostki (`g`/`ml`/`kg`/`l`/`szt.`) oraz dodać brakujące jednostki do `<select>`.
 
-- [ ] **4. Błędna plakietka półki (`📦 Inne ▾`) w szybkich alertach (`🔓 Otwarte`, `⚠️ Kończy się`, `⏰ Krótki termin`)**
+- [x] **4. Błędna plakietka półki (`📦 Inne ▾`) w szybkich alertach (`🔓 Otwarte`, `⚠️ Kończy się`, `⏰ Krótki termin`)**
   - **Pliki:** `js/main.js` (`renderProductCard`, `renderCompactProductRow`, `#pantry-quick-alerts`).
   - **Objaw:** Włączenie globalnego filtra alertu nie zeruje `active3DZone` (lub `renderProductCard` używa `active3DZone` mimo widoku globalnego). Jeśli wcześniej otwarto np. `Zamrażarkę` w 3D, a następnie kliknięto `⏰ Krótki termin`, to produkt z `Lodówki` (np. `Masło`) pokazuje plakietkę półki z `Zamrażarki` (`📦 Inne ▾`), a kliknięcie jej przypisuje półkę w złym meblu.
   - **Rozwiązanie:** W widokach globalnych alertów (`opened` / `low` / `expiring`) nie używać `active3DZone` na karcie produktu (pokazywać półkę przy konkretnej lokalizacji produktu) i czyścić `active3DZone` przy przejściu w filtr globalny.
 
-- [ ] **5. Plan posiłków (`evaluateMealPlan`) ignoruje zapas przypraw w Spiżarni (`pantrySpareCount`)**
+- [x] **5. Plan posiłków (`evaluateMealPlan`) ignoruje zapas przypraw w Spiżarni (`pantrySpareCount`)**
   - **Pliki:** `js/domain.js` (`evaluateMealPlan` ok. linii 1286).
   - **Objaw:** Gdy przyprawa ma pusty pojemnik w Kuchni (`status === "out"`), ale ma zapasowe torebki w Spiżarni (`pantrySpareCount > 0`), pojedynczy przepis nie zgłasza braku, natomiast przycisk `🛒 Wyślij braki na Zakupy` w `📅 Planie posiłków` dopisuje tę przyprawę do listy zakupów.
   - **Rozwiązanie:** Uwzględnić `(Number(prod.pantrySpareCount) || 0) > 0` w `evaluateMealPlan` tak samo jak w `evaluateRecipe`.
@@ -49,12 +49,12 @@ Po naprawieniu i przetestowaniu danego punktu zmień `[ ]` na `[x]`.
     3. `🗑️ Usuń kupione` oraz czyszczenie pustych produktów `0` nie usuwają powiązanych plików `imagePath` ze Storage, a `Usuń zdjęcie` w formularzu produktu przypadkowo kasuje też kod `pendingProductEan`.
   - **Rozwiązanie:** Kopiować lub zachowywać poprawne zdjęcie przy tworzeniu wariantu (nie zapisywać tymczasowych linków `https://` w `imageDataUrl`), zabezpieczyć `handleSignedIn` przed równoległym podwójnym uruchomieniem, sprzątać nieużywane `imagePath` i nie zerować `pendingProductEan` przy usuwaniu samego zdjęcia.
 
-- [ ] **7. Ręczne dopisywanie na Zakupach nie parsuje ilości z tekstu (np. „mleko 2 l”), a odhaczenie w sklepie wyzwala baner braków**
+- [x] **7. Ręczne dopisywanie na Zakupach nie parsuje ilości z tekstu (np. „mleko 2 l”), a odhaczenie w sklepie wyzwala baner braków**
   - **Pliki:** `js/main.js` (`#manual-shopping-form` ok. linii 7318, `renderShopping` ok. linii 2871).
   - **Objaw:** Mimo podpowiedzi w polu *„Dopisz szybko (np. chleb, mleko 2 l)”*, wpisanie `mleko 2 l` bez osobnego pola ilości tworzy produkt o dosłownej nazwie `„mleko 2 l”` bez ilości i jednostki. Z kolei po odhaczeniu produktu w sklepie (`checked: true`) u góry wyskakuje baner `⚠️ W domu kończy się...` proponujący ponowne dopisanie tego samego produktu na listę.
   - **Rozwiązanie:** Gdy pole ilości jest puste, przepuszczać wpisany tekst przez parser ilości/jednostki (`parseVoiceShoppingInput`), a w `#low-stock-banner` traktować pozycje znajdujące się już w sekcji `✅ Kupione` (czekające na dodanie do domu) jako obsłużone.
 
-- [ ] **8. Przesunięcie daty o 1 dzień po północy (UTC zamiast czasu lokalnego)**
+- [x] **8. Przesunięcie daty o 1 dzień po północy (UTC zamiast czasu lokalnego)**
   - **Pliki:** `js/domain.js` (linia 380), `js/main.js` (linie ok. 3980, 4168, 4431, 7106, 8384, 9187).
   - **Objaw:** Użycie `new Date().toISOString().slice(0, 10)` zwraca datę UTC, przez co w Polsce między `00:00` a `01:00`/`02:00` data otwarcia opakowania (`openedDate`) i nazwa pliku kopii JSON mają wczorajszą datę.
   - **Rozwiązanie:** Zastąpić wywołania lokalnym pomocnikiem `getDateStrWithOffset(0)` / `formatDateIsoLocal(new Date())`.
@@ -63,7 +63,7 @@ Po naprawieniu i przetestowaniu danego punktu zmień `[ ]` na `[x]`.
 
 ## 🟡 Priorytet P2 — Błędy UI/UX, PWA i porządki w kodzie
 
-- [ ] **9. Baner `#rec-idea-expand-bar` („💡 Masz samą nazwę dania? AI może samo rozpisać...”) nie znika po dodaniu składników**
+- [x] **9. Baner `#rec-idea-expand-bar` („💡 Masz samą nazwę dania? AI może samo rozpisać...”) nie znika po dodaniu składników**
   - **Pliki:** `js/main.js` (`syncRecipeIdeaExpandBar` ok. linii 5442, `addIngredientRow`).
   - **Objaw:** `syncRecipeIdeaExpandBar` szuka selektora `.ing-row`, podczas gdy wiersze składników mają klasę `.ing-row-edit`, i nie odświeża się po dodaniu/usunięciu wiersza.
 

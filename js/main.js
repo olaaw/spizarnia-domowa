@@ -1125,6 +1125,13 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       return;
     }
 
+    const isGlobalPantryView =
+      Boolean(pantrySearch.trim()) ||
+      locationFilter === "opened" ||
+      locationFilter === "low" ||
+      locationFilter === "expiring";
+    const effectiveZone = isGlobalPantryView ? null : active3DZone;
+
     const getRecipeCountForProduct = (prodId) =>
       state.recipes.filter((r) => (r.ingredients || []).some((i) => resolveIngredientProd(i)?.id === prodId)).length;
 
@@ -1150,7 +1157,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
         };
 
         if (p.mode === "status") {
-          return renderSpiceJarRow(p, active3DZone || p.location || "kuchnia");
+          return renderSpiceJarRow(p, effectiveZone || p.location || "kuchnia");
         }
 
         const total = getTotalStock(p);
@@ -1185,7 +1192,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
                       <div class="loc-row-left">
                         <span>${l.icon}</span>
                         <span>${l.label}</span>
-                        ${!active3DZone ? renderShelfPill(l.id, true) : ""}
+                        ${!effectiveZone ? renderShelfPill(l.id, true) : ""}
                       </div>
                       <div class="loc-qty-controls">
                         <button class="qty-btn" data-action="adj-stock" data-loc="${l.id}" data-delta="${-step}" title="Odejmij">−</button>
@@ -1224,7 +1231,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
               <button class="btn btn-sm btn-ghost" data-action="edit-product" title="Edytuj">✏️</button>
             </div>
             <div class="prod-total-line">
-              Łącznie: <strong>${formatStockValue(total, p)}</strong> ${active3DZone ? renderShelfPill(active3DZone, true) : ""} ${statusBadge} ${expBadge} ${openedBadge}
+              Łącznie: <strong>${formatStockValue(total, p)}</strong> ${effectiveZone ? renderShelfPill(effectiveZone, true) : ""} ${statusBadge} ${expBadge} ${openedBadge}
             </div>
             ${expDetailsHtml}
             <div class="loc-breakdown">${locRowsHtml}</div>
@@ -1278,7 +1285,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       const showRefillBtn = spare > 0 && (jarLow || jarOut);
       const showShopBtn = spare === 0 && (jarLow || jarOut);
       const secMeta = getProductZoneSectionMeta(p, jarLoc);
-      const showShelfPill = !(active3DZone === "kuchnia" && secMeta.id === "cab_przyprawy");
+      const showShelfPill = !(effectiveZone === "kuchnia" && secMeta.id === "cab_przyprawy");
       const shelfPillHtml = showShelfPill
         ? `<button type="button" class="prod-shelf-pill prod-shelf-pill-inline" data-action="quick-pick-shelf" data-loc="${escapeHtml(jarLoc)}" title="Zmień szafkę">${escapeHtml(secMeta.icon || "🧂")} ${escapeHtml(secMeta.name)} ▾</button>`
         : "";
@@ -1414,20 +1421,21 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
 
     const renderCompactProductRow = (p) => {
       if (p.mode === "status") {
-        return renderSpiceJarRow(p, active3DZone || p.location || "kuchnia");
+        return renderSpiceJarRow(p, effectiveZone || p.location || "kuchnia");
       }
       const low = isProductLow(p);
       const out = isProductOut(p);
       const rowCls = out ? "is-out" : low ? "is-low" : "";
-      const shelfPillCompact = active3DZone
-        ? `<button type="button" class="prod-shelf-pill prod-shelf-pill-inline" data-action="quick-pick-shelf" data-loc="${escapeHtml(active3DZone)}" title="Zmień półkę">${escapeHtml(getProductZoneSectionMeta(p, active3DZone).icon || "🗄️")} ${escapeHtml(getProductZoneSectionMeta(p, active3DZone).name)} ▾</button>`
-        : "";
       const step = getStepForUnit(p.unit);
       const expInfo = getExpiryStatus(p);
       const expBadge = expInfo ? `<span class="alert-pill ${expInfo.cls}">${expInfo.label}</span>` : "";
       const locsToShow = LOCATIONS.some((l) => l.id === locationFilter)
         ? LOCATIONS.filter((l) => l.id === locationFilter)
         : LOCATIONS.filter((l) => (Number(p.stock?.[l.id]) || 0) > 0);
+      const compactPillLoc = effectiveZone || (locsToShow.length === 1 ? locsToShow[0].id : null);
+      const shelfPillCompact = compactPillLoc
+        ? `<button type="button" class="prod-shelf-pill prod-shelf-pill-inline" data-action="quick-pick-shelf" data-loc="${escapeHtml(compactPillLoc)}" title="Zmień półkę">${escapeHtml(getProductZoneSectionMeta(p, compactPillLoc).icon || "🗄️")} ${escapeHtml(getProductZoneSectionMeta(p, compactPillLoc).name)} ▾</button>`
+        : "";
       const ctrlHtml =
         locsToShow.length > 0
           ? locsToShow
@@ -3142,10 +3150,16 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     const bannerEl = document.getElementById("low-stock-banner");
     const listEl = document.getElementById("shopping-list");
 
-    const openProductIds = new Set(
-      state.shoppingList.filter((i) => !i.checked && i.productId).map((i) => i.productId)
-    );
-    const missingLowProducts = state.products.filter((p) => isProductLow(p) && !openProductIds.has(p.id));
+    const coveredProductIds = new Set();
+    state.shoppingList.forEach((i) => {
+      if (i.productId) {
+        coveredProductIds.add(i.productId);
+      } else if (i.name) {
+        const matched = findMatchingProduct(i.name);
+        if (matched) coveredProductIds.add(matched.id);
+      }
+    });
+    const missingLowProducts = state.products.filter((p) => isProductLow(p) && !coveredProductIds.has(p.id));
 
     if (missingLowProducts.length > 0) {
       const names = missingLowProducts.slice(0, 4).map((p) => p.name).join(", ");
@@ -3416,7 +3430,10 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     const openedCb = document.getElementById("prod-is-opened");
     const openedDetails = document.getElementById("prod-opened-details");
     if (openedCb) openedCb.checked = false;
-    if (openedDetails) openedDetails.classList.add("hidden");
+    if (openedDetails) {
+      openedDetails.classList.add("hidden");
+      delete openedDetails.dataset.selectedFrac;
+    }
     if (document.getElementById("prod-opened-rem")) document.getElementById("prod-opened-rem").value = "";
     if (document.getElementById("prod-opened-date")) document.getElementById("prod-opened-date").value = "";
 
@@ -3474,7 +3491,8 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
             document.getElementById("prod-opened-rem").value = p.openedRemaining > 0 ? p.openedRemaining : "";
           }
           if (document.getElementById("prod-opened-unit")) {
-            document.getElementById("prod-opened-unit").value = p.openedUnit || (p.packageUnit || (p.unit === "l" ? "ml" : p.unit === "kg" ? "g" : p.unit));
+            document.getElementById("prod-opened-unit").value =
+              p.openedUnit || p.packageUnit || p.unit || "g";
           }
           if (document.getElementById("prod-opened-date")) {
             document.getElementById("prod-opened-date").value = p.openedDate || "";
@@ -3960,9 +3978,13 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       amtInput.classList.toggle("hidden", statusMode);
     });
 
-    row.querySelector(".btn-remove-ing").addEventListener("click", () => row.remove());
+    row.querySelector(".btn-remove-ing").addEventListener("click", () => {
+      row.remove();
+      syncRecipeIdeaExpandBar();
+    });
     container.appendChild(row);
     updatePantryLinkBadge();
+    syncRecipeIdeaExpandBar();
   }
 
   function parseIngredientsText(text) {
@@ -4229,6 +4251,10 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     if (!btn) return;
     const target = btn.dataset.quickLoc;
     locationFilter = locationFilter === target ? "all" : target;
+    if (locationFilter !== "all") {
+      active3DZone = null;
+      pantry3DInstance?.setActiveZone(null, false);
+    }
     syncPantryFilterUI();
     renderPantry();
   });
@@ -4259,11 +4285,41 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     renderPantry();
   });
 
+  function computeOpenedFromFraction(frac, { unit, pkgAmt, pkgUnit, totalStock }) {
+    const f = Number(frac) || 0;
+    const pAmt = Number(pkgAmt) || 0;
+    if (pAmt > 0) {
+      const pUnit = pkgUnit || (unit && unit !== "szt." ? unit : "g");
+      if (pUnit === "kg") return { rem: Math.max(1, Math.round(pAmt * 1000 * f)), unit: "g" };
+      if (pUnit === "l") return { rem: Math.max(1, Math.round(pAmt * 1000 * f)), unit: "ml" };
+      if (pUnit === "g" || pUnit === "ml") return { rem: Math.max(1, Math.round(pAmt * f)), unit: pUnit };
+      return { rem: Number((pAmt * f).toFixed(2)), unit: pUnit };
+    }
+    if (unit && unit !== "szt.") {
+      const tot = Number(totalStock) || 0;
+      if (tot > 0) {
+        if (unit === "kg") {
+          return tot <= 5
+            ? { rem: Math.max(1, Math.round(tot * 1000 * f)), unit: "g" }
+            : { rem: Number((tot * f).toFixed(2)), unit: "kg" };
+        }
+        if (unit === "l") {
+          return tot <= 5
+            ? { rem: Math.max(1, Math.round(tot * 1000 * f)), unit: "ml" }
+            : { rem: Number((tot * f).toFixed(2)), unit: "l" };
+        }
+        return { rem: Math.max(1, Math.round(tot * f)), unit };
+      }
+      return { rem: "", unit };
+    }
+    return { rem: Number(f.toFixed(2)), unit: "szt." };
+  }
+
   document.getElementById("prod-is-opened")?.addEventListener("change", (e) => {
     const checked = e.target.checked;
     document.getElementById("prod-opened-details")?.classList.toggle("hidden", !checked);
     if (checked && !document.getElementById("prod-opened-date").value) {
-      document.getElementById("prod-opened-date").value = new Date().toISOString().slice(0, 10);
+      document.getElementById("prod-opened-date").value = getDateStrWithOffset(0);
     }
   });
 
@@ -4274,13 +4330,14 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     const pkgAmt = Number(document.getElementById("prod-pkg-amt").value) || 0;
     const pkgUnit = document.getElementById("prod-pkg-unit").value || "ml";
     const unit = document.getElementById("prod-unit").value;
-    if (unit === "szt." && pkgAmt > 0) {
-      document.getElementById("prod-opened-rem").value = Math.round(pkgAmt * frac);
-      document.getElementById("prod-opened-unit").value = pkgUnit === "l" ? "ml" : pkgUnit === "kg" ? "g" : pkgUnit;
-    } else {
-      document.getElementById("prod-opened-rem").value = frac;
-      document.getElementById("prod-opened-unit").value = "szt.";
-    }
+    const formTotalStock =
+      (Number(document.getElementById("stock-lodowka")?.value) || 0) +
+      (Number(document.getElementById("stock-kuchnia")?.value) || 0) +
+      (Number(document.getElementById("stock-spizarnia")?.value) || 0) +
+      (Number(document.getElementById("stock-zamrazarka")?.value) || 0);
+    const computed = computeOpenedFromFraction(frac, { unit, pkgAmt, pkgUnit, totalStock: formTotalStock });
+    document.getElementById("prod-opened-rem").value = computed.rem;
+    document.getElementById("prod-opened-unit").value = computed.unit;
     document.getElementById("prod-opened-details").dataset.selectedFrac = String(frac);
     showToast(`Ustawiono ~${Math.round(frac * 100)}% w otwartym opakowaniu`);
   });
@@ -4451,7 +4508,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
         const fracStr = document.getElementById("prod-opened-details")?.dataset.selectedFrac;
         if (fracStr) base.openedFraction = Number(fracStr);
         else if (prevProd?.openedFraction) base.openedFraction = prevProd.openedFraction;
-        base.openedDate = document.getElementById("prod-opened-date")?.value || new Date().toISOString().slice(0, 10);
+        base.openedDate = document.getElementById("prod-opened-date")?.value || getDateStrWithOffset(0);
       } else {
         base.isOpened = false;
       }
@@ -4743,8 +4800,8 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       document.getElementById("open-pkg-prod-name").textContent = `${prod.name} (łącznie: ${formatStockValue(getTotalStock(prod), prod)})`;
       document.getElementById("open-pkg-rem").value = prod.openedRemaining > 0 ? prod.openedRemaining : "";
       document.getElementById("open-pkg-unit").value =
-        prod.openedUnit || (prod.packageUnit || (prod.unit === "l" ? "ml" : prod.unit === "kg" ? "g" : prod.unit === "szt." ? "szt." : prod.unit));
-      document.getElementById("open-pkg-date").value = prod.openedDate || new Date().toISOString().slice(0, 10);
+        prod.openedUnit || prod.packageUnit || prod.unit || "g";
+      document.getElementById("open-pkg-date").value = prod.openedDate || getDateStrWithOffset(0);
       document.getElementById("form-open-package").dataset.selectedFrac = prod.openedFraction ? String(prod.openedFraction) : "";
       openModal("modal-open-package");
       return;
@@ -5873,7 +5930,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     const bar = document.getElementById("rec-idea-expand-bar");
     if (!bar) return;
     const hasName = (document.getElementById("rec-name")?.value || "").trim().length >= 3;
-    const ingCount = document.querySelectorAll("#recipe-ingredients-rows .ing-row").length;
+    const ingCount = document.querySelectorAll("#recipe-ingredients-rows .ing-row-edit").length;
     const hasNotes = (document.getElementById("rec-notes")?.value || "").trim().length > 0;
     bar.classList.toggle("hidden", !(hasName && ingCount === 0 && !hasNotes));
   }
@@ -7514,14 +7571,14 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
 
     const frac = Number(val);
     document.getElementById("form-open-package").dataset.selectedFrac = String(frac);
-    if (prod.unit === "szt." && prod.packageAmount > 0) {
-      document.getElementById("open-pkg-rem").value = Math.round(prod.packageAmount * frac);
-      document.getElementById("open-pkg-unit").value =
-        prod.packageUnit === "l" ? "ml" : prod.packageUnit === "kg" ? "g" : prod.packageUnit || "ml";
-    } else {
-      document.getElementById("open-pkg-rem").value = frac;
-      document.getElementById("open-pkg-unit").value = "szt.";
-    }
+    const computed = computeOpenedFromFraction(frac, {
+      unit: prod.unit,
+      pkgAmt: prod.packageAmount,
+      pkgUnit: prod.packageUnit,
+      totalStock: getTotalStock(prod)
+    });
+    document.getElementById("open-pkg-rem").value = computed.rem;
+    document.getElementById("open-pkg-unit").value = computed.unit;
   });
 
   document.getElementById("form-open-package")?.addEventListener("submit", (e) => {
@@ -7533,13 +7590,14 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     const rem = Number(document.getElementById("open-pkg-rem").value);
     if (rem > 0) {
       prod.openedRemaining = Number(rem.toFixed(2));
-      prod.openedUnit = document.getElementById("open-pkg-unit").value || "g";
+      prod.openedUnit = document.getElementById("open-pkg-unit").value || prod.unit || "g";
     } else {
       delete prod.openedRemaining;
+      prod.openedUnit = document.getElementById("open-pkg-unit").value || prod.unit || "g";
     }
     const fracStr = e.currentTarget.dataset.selectedFrac;
     if (fracStr) prod.openedFraction = Number(fracStr);
-    prod.openedDate = document.getElementById("open-pkg-date").value || new Date().toISOString().slice(0, 10);
+    prod.openedDate = document.getElementById("open-pkg-date").value || getDateStrWithOffset(0);
     saveState();
     closeModal("modal-open-package");
     renderAll();
@@ -7723,13 +7781,19 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
   // Shopping events
   document.getElementById("low-stock-banner").addEventListener("click", (e) => {
     if (e.target.id !== "btn-sync-low") return;
-    const openProductIds = new Set(
-      state.shoppingList.filter((i) => !i.checked && i.productId).map((i) => i.productId)
-    );
+    const coveredProductIds = new Set();
+    state.shoppingList.forEach((i) => {
+      if (i.productId) {
+        coveredProductIds.add(i.productId);
+      } else if (i.name) {
+        const matched = findMatchingProduct(i.name);
+        if (matched) coveredProductIds.add(matched.id);
+      }
+    });
     const targetListId = getTargetShoppingListId();
     let added = 0;
     state.products.forEach((p) => {
-      if (isProductLow(p) && !openProductIds.has(p.id)) {
+      if (isProductLow(p) && !coveredProductIds.has(p.id)) {
         state.shoppingList.unshift({
           id: uid("s"),
           productId: p.id,
@@ -7753,11 +7817,23 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
 
   document.getElementById("manual-shopping-form").addEventListener("submit", (e) => {
     e.preventDefault();
-    const name = document.getElementById("manual-item-name").value.trim();
-    if (!name) return;
+    const rawName = document.getElementById("manual-item-name").value.trim();
+    if (!rawName) return;
     const amtRaw = document.getElementById("manual-item-amount").value;
-    const amt = amtRaw ? Number(amtRaw) : null;
-    const unit = amt ? document.getElementById("manual-item-unit").value : null;
+    let name = rawName;
+    let amt = amtRaw ? Number(amtRaw) : null;
+    let unit = amt ? document.getElementById("manual-item-unit").value : null;
+
+    if (!amt) {
+      const parsed = parseVoiceShoppingInput(rawName);
+      if (parsed && parsed.name) {
+        name = parsed.name;
+        if (parsed.amount > 0) {
+          amt = parsed.amount;
+          unit = parsed.unit || "szt.";
+        }
+      }
+    }
 
     const matchedProd = findMatchingProduct(name);
     const chosenCat = manualCatTouched
@@ -8817,7 +8893,7 @@ ${ctx}`;
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `spizarnia-kopia-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `spizarnia-kopia-${getDateStrWithOffset(0)}.json`;
     a.click();
     URL.revokeObjectURL(url);
   });
@@ -9622,15 +9698,21 @@ ${ctx}`;
         }
         if (act.setOpened === true) {
           prod.isOpened = true;
-          prod.openedDate = new Date().toISOString().slice(0, 10);
+          prod.openedDate = getDateStrWithOffset(0);
           if (act.openedRemaining > 0) {
             prod.openedRemaining = Number(act.openedRemaining);
             prod.openedUnit = act.openedUnit || prod.packageUnit || prod.unit;
           } else if (act.openedFraction > 0) {
             prod.openedFraction = Number(act.openedFraction);
-            if (prod.unit === "szt." && prod.packageAmount > 0 && prod.packageUnit) {
-              prod.openedRemaining = Math.round(prod.packageAmount * prod.openedFraction);
-              prod.openedUnit = prod.packageUnit;
+            const computed = computeOpenedFromFraction(prod.openedFraction, {
+              unit: prod.unit,
+              pkgAmt: prod.packageAmount,
+              pkgUnit: prod.packageUnit,
+              totalStock: getTotalStock(prod)
+            });
+            if (computed.rem !== "") {
+              prod.openedRemaining = computed.rem;
+              prod.openedUnit = computed.unit;
             }
           }
         } else if (act.setOpened === false) {

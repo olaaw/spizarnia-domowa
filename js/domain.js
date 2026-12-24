@@ -610,7 +610,7 @@ export function createSeedState() {
       carbsPerBase: 0.7,
       carbsBasis: "100g",
       minThreshold: 200,
-      expiryDate: new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10),
+      expiryDate: getDateStrWithOffset(2),
       stock: { lodowka: 100, kuchnia: 0, spizarnia: 0, zamrazarka: 0 }
     },
     {
@@ -1107,12 +1107,28 @@ export function deductProductStockForCooking(prod, neededAmount, neededUnit) {
     let effRem = null;
     let effUnit = null;
     if (prod.openedRemaining > 0 && prod.openedUnit) {
-      effRem = Number(prod.openedRemaining);
-      effUnit = prod.openedUnit;
+      if (
+        prod.unit !== "szt." &&
+        prod.openedUnit === "szt." &&
+        !(prod.packageAmount > 0) &&
+        Number(prod.openedRemaining) > 0 &&
+        Number(prod.openedRemaining) < 1
+      ) {
+        const totalNow = getTotalStock(prod);
+        effRem = totalNow > 0 ? Number((totalNow * Number(prod.openedRemaining)).toFixed(2)) : null;
+        effUnit = prod.unit;
+      } else {
+        effRem = Number(prod.openedRemaining);
+        effUnit = prod.openedUnit;
+      }
     } else if (prod.openedFraction > 0) {
-      if (prod.unit === "szt." && prod.packageAmount > 0 && prod.packageUnit) {
+      if (prod.packageAmount > 0 && prod.packageUnit) {
         effRem = Number((prod.packageAmount * prod.openedFraction).toFixed(2));
         effUnit = prod.packageUnit;
+      } else if (prod.unit !== "szt.") {
+        const totalNow = getTotalStock(prod);
+        effRem = totalNow > 0 ? Number((totalNow * prod.openedFraction).toFixed(2)) : null;
+        effUnit = prod.unit;
       } else {
         effRem = Number(prod.openedFraction);
         effUnit = prod.unit;
@@ -1525,7 +1541,8 @@ export function evaluateMealPlan(state, items = null) {
         return;
       }
       if (prod.mode === "status") {
-        if (prod.status === "out" && !(isPantryStapleName(state, prod.name) && !prod.explicitOut)) {
+        const spare = Math.max(0, Math.round(Number(prod.pantrySpareCount) || 0));
+        if (prod.status === "out" && spare === 0 && !(isPantryStapleName(state, prod.name) && !prod.explicitOut)) {
           statusOutProds.set(prod.id, prod);
         }
         return;
