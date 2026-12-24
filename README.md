@@ -8,7 +8,7 @@ Aplikacja webowa (PWA) do domowego zarządzania zapasami, przepisami, planem pos
 - **Synchronizacja w chmurze:** kliknij `☁️ Chmura` w prawym górnym rogu, załóż jedno wspólne konto domowe (e-mail + hasło) i zaloguj się na komputerze oraz telefonach domowników. Dane zapisują się w prywatnej bazie **Supabase** (`dvbynvdipszkgctoxsjn`, RLS per użytkownik), a zrzuty ekranu przepisów w prywatnym Storage (`recipe-images`).
 
 ## Lokalizacja plików
-`C:\Users\olaw2\.gemini\antigravity\scratch\spizarnia-domowa`
+`C:\Projekty Ola\spizarnia-domowa`
 - `index.html` — struktura aplikacji (3 zakładki + modale, w tym logowanie do chmury)
 - `styles.css` — elegancki tryb ciemny (mobile-first + desktop)
 - `cloud.js` — integracja z Supabase Auth, Realtime sync i Storage (`recipe-images`)
@@ -16,9 +16,9 @@ Aplikacja webowa (PWA) do domowego zarządzania zapasami, przepisami, planem pos
 - `sw.js` + `manifest.webmanifest` + `icons/` — pełna obsługa PWA (instalacja na ekranie głównym + szybki start offline)
 
 ## Uruchomienie lokalne
-Uruchom lokalny serwer HTTP (wymagany dla modułów ES i Service Workera PWA):
+Kliknij dwukrotnie plik `uruchom-spizarnie.bat` w folderze projektu (automatycznie włączy serwer i otworzy przeglądarkę) lub uruchom w terminalu:
 ```powershell
-python -m http.server 8090 --directory "C:\Users\olaw2\.gemini\antigravity\scratch\spizarnia-domowa"
+python -m http.server 8090 --directory "C:\Projekty Ola\spizarnia-domowa"
 ```
 i wejdź na `http://localhost:8090`.
 
