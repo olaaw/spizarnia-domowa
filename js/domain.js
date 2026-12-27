@@ -1073,7 +1073,23 @@ export function normalizeState(raw) {
 
   const validCats = new Set(getAllCategories(s).map((c) => c.key));
 
+  const sanitizeStoredImageFields = (item) => {
+    if (!item || typeof item !== "object") return;
+    if (typeof item.imageDataUrl === "string" && item.imageDataUrl && !item.imageDataUrl.startsWith("data:image/")) {
+      const signMatch = item.imageDataUrl.match(/\/storage\/v1\/object\/sign\/recipe-images\/([^?#]+)/);
+      if (signMatch && signMatch[1] && !item.imagePath) {
+        try {
+          item.imagePath = decodeURIComponent(signMatch[1]);
+        } catch {
+          item.imagePath = signMatch[1];
+        }
+      }
+      item.imageDataUrl = "";
+    }
+  };
+
   s.products.forEach((p) => {
+    sanitizeStoredImageFields(p);
     if (p.category === "Warzywa i owoce") {
       p.category = isFruitName(p.name) ? "Owoce" : "Warzywa";
     } else if (!validCats.has(p.category)) {
@@ -1098,6 +1114,7 @@ export function normalizeState(raw) {
   });
 
   s.recipes.forEach((r) => {
+    sanitizeStoredImageFields(r);
     if (!r.mealCategory) {
       r.mealCategory = guessRecipeMealCategory(r);
     }
@@ -1162,6 +1179,7 @@ export function normalizeState(raw) {
   });
 
   s.shoppingList.forEach((item) => {
+    sanitizeStoredImageFields(item);
     if (item.category) {
       if (item.category === "Warzywa i owoce") {
         item.category = isFruitName(item.name) ? "Owoce" : "Warzywa";

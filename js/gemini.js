@@ -519,6 +519,7 @@ Zwróć WYŁĄCZNIE poprawny JSON po polsku:
     {
       "dateStr": "${getDateStrWithOffset(0)}",
       "day": "Dziś (${getPolishDayName(getDateStrWithOffset(0))})",
+      "slot": "obiad",
       "mealName": "Konkretna nazwa obiadu",
       "isKeto": true,
       "macrosSummary": "~460 kcal · B: 34g · W netto: 6g",
@@ -640,7 +641,7 @@ KIEDY WYPEŁNIAĆ DODATKOWE POLA JSON:
    Gdy wypełniasz "recipe", jego struktura MUSI być zgodna z:
    ${buildRecipeExtractInstructions(state)}
 
-2. "plan": Wypełnij obiektem planu { "summary": "...", "days": [{ "dateStr": "YYYY-MM-DD", "day": "Środa", "mealName": "...", "isKeto": true, "macrosSummary": "~450 kcal · W: 6g", "kidsSide": "", "prepNote": "", "usesExpiring": [], "missingIngredients": [{ "name": "...", "amount": 1, "unit": "szt.", "category": "Warzywa" }] }] } TYLKO wtedy, gdy użytkowniczka prosi o plan posiłków/obiadów na kilka dni. (Kalendarz dat: ${upcomingDatesRef}).
+2. "plan": Wypełnij obiektem planu { "summary": "...", "days": [{ "dateStr": "YYYY-MM-DD", "day": "Środa", "slot": "obiad", "mealName": "...", "isKeto": true, "macrosSummary": "~450 kcal · W: 6g", "kidsSide": "", "prepNote": "", "usesExpiring": [], "missingIngredients": [{ "name": "...", "amount": 1, "unit": "szt.", "category": "Warzywa" }] }] } TYLKO wtedy, gdy użytkowniczka prosi o plan posiłków/obiadów/śniadań/kolacji na kilka dni ("slot" ustaw z ["sniadanie", "obiad", "kolacja", "przekaska"] zgodnie z porą posiłku, domyślnie "obiad"). (Kalendarz dat: ${upcomingDatesRef}).
 
 3. "proposedActions": Tablica akcji do zatwierdzenia 1 kliknięciem przez użytkowniczkę. Wypełnij TYLKO gdy użytkowniczka wyraźnie prosi o operację na zakupach, kalendarzu lub stanie spiżarni (nigdy nie wymyślaj niechcianych akcji!). Dozwolone typy obiektów w "proposedActions":
    - Dopisanie do listy zakupów:
@@ -648,8 +649,9 @@ KIEDY WYPEŁNIAĆ DODATKOWE POLA JSON:
    - Aktualizacja stanu produktu w Spiżarni / otwartego opakowania:
      { "type": "update_pantry", "label": "Śmietanka 30%: oznacz jako otwarte (zostało 1/2)", "productName": "Dokładna nazwa produktu", "location": "lodowka", "stockDelta": null, "setStock": null, "unit": "szt.", "setStatus": null, "setOpened": true, "openedFraction": 0.5, "openedRemaining": null, "openedUnit": null }
      (Uwaga: "stockDelta" np. -200 gdy mówi "zużyłam 200 g masła"; "setStatus" z ["ok","low","out"] dla przypraw; "setOpened": false gdy mówi "zużyłam do końca otwarte opakowanie").
-   - Dodanie pojedynczego posiłku do Kalendarza obiadów:
-     { "type": "add_calendar", "label": "Dodaj do Kalendarza na Środę: Kurczak keto", "dateStr": "YYYY-MM-DD", "title": "Nazwa dania", "recipeId": null, "prepNote": "" }
+   - Dodanie pojedynczego posiłku do Kalendarza posiłków:
+     { "type": "add_calendar", "label": "Dodaj do Kalendarza na Środę (Kolacja): Kurczak keto", "dateStr": "YYYY-MM-DD", "slot": "obiad", "title": "Nazwa dania", "recipeId": null, "prepNote": "" }
+     (Uwaga: pole "slot" MUSI mieć wartość z ["sniadanie", "obiad", "kolacja", "przekaska"] dopasowaną do pory posiłku z rozmowy — np. śniadanie -> "sniadanie", obiad/zupa -> "obiad", kolacja -> "kolacja", przekąska/deser/lunchbox -> "przekaska").
 
 SZCZEGÓŁY PASUJĄCYCH ZAPISANYCH PRZEPISÓW Z BAZY (do ewentualnych przeróbek):
 ${detailedRecipes.length ? JSON.stringify(detailedRecipes, null, 2) : "brak"}

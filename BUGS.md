@@ -41,7 +41,7 @@ Po naprawieniu i przetestowaniu danego punktu zmień `[ ]` na `[x]`.
   - **Objaw:** Gdy przyprawa ma pusty pojemnik w Kuchni (`status === "out"`), ale ma zapasowe torebki w Spiżarni (`pantrySpareCount > 0`), pojedynczy przepis nie zgłasza braku, natomiast przycisk `🛒 Wyślij braki na Zakupy` w `📅 Planie posiłków` dopisuje tę przyprawę do listy zakupów.
   - **Rozwiązanie:** Uwzględnić `(Number(prod.pantrySpareCount) || 0) > 0` w `evaluateMealPlan` tak samo jak w `evaluateRecipe`.
 
-- [ ] **6. Błędy synchronizacji chmury i zdjęć w Supabase Storage (`cloud.js` + `js/main.js`)**
+- [x] **6. Błędy synchronizacji chmury i zdjęć w Supabase Storage (`cloud.js` + `js/main.js`)**
   - **Pliki:** `cloud.js` (`signIn`, `onAuthStateChange`), `js/main.js` (`openRecipeModal`, `persistRecipeFromModal`, `btn-remove-prod-image`, `btn-clear-checked`, `zero-stock-cleanup`).
   - **Objawy:**
     1. Przy edycji przepisu z chmury do `pendingRecipeImage` trafia tymczasowy (1-godzinny) link podpisany `https://.../object/sign/...`; kliknięcie `📑 Zapisz jako wariant` zapisuje ten wygasający link w `imageDataUrl` bez `imagePath` — po godzinie zdjęcie w wariancie przestaje się wyświetlać.
@@ -67,7 +67,7 @@ Po naprawieniu i przetestowaniu danego punktu zmień `[ ]` na `[x]`.
   - **Pliki:** `js/main.js` (`syncRecipeIdeaExpandBar` ok. linii 5442, `addIngredientRow`).
   - **Objaw:** `syncRecipeIdeaExpandBar` szuka selektora `.ing-row`, podczas gdy wiersze składników mają klasę `.ing-row-edit`, i nie odświeża się po dodaniu/usunięciu wiersza.
 
-- [ ] **10. Przycisk „Wstecz” na telefonie (Android / przeglądarka) zamyka całą zakładkę Przepisy zamiast cofnąć z podglądu przepisu**
+- [x] **10. Przycisk „Wstecz” na telefonie (Android / przeglądarka) zamyka całą zakładkę Przepisy zamiast cofnąć z podglądu przepisu**
   - **Pliki:** `js/main.js` (`switchTab`, `popstate`, otwieranie przepisu i działu).
   - **Objaw:** Fizyczny przycisk/gest „Wstecz” podczas czytania otwartego przepisu wyrzuca bezpośrednio do zakładki `Spiżarnia`, zamiast wrócić najpierw do listy przepisów / działów.
 
@@ -75,11 +75,11 @@ Po naprawieniu i przetestowaniu danego punktu zmień `[ ]` na `[x]`.
   - **Pliki:** `index.html` (linia 1681), `sw.js`.
   - **Objaw:** Synchroniczny `<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/...">` nie jest cache'owany przez `sw.js` — przy zawieszonym połączeniu mobilnym w sklepie opóźnia start modułu `js/main.js`.
 
-- [ ] **12. Drobne usterki UI, językowe, martwy kod i ostrzeżenie Supabase Auth**
-  - **Czat AI → Kalendarz bez pory posiłku (`slot`):** `add_calendar`, `save-full-plan` i `save-plan-day` (`js/main.js`, `js/gemini.js`) nie zapisują `slot`, przez co śniadanie/kolacja z czatu trafia jako `Obiad`.
-  - **Mikrofon w Asystencie kroku gotowania (`#btn-cook-assist-voice`):** używa nieistniejącej klasy CSS `.is-listening` zamiast `.listening` z `js/voice.js` i nie obsługuje braku uprawnień mikrofonu.
-  - **Podświetlenie braków w `✨ Co dziś zjeść?`:** `js/main.js` (ok. linii 1969) sprawdza `d.status === "missing"` zamiast `"out"`.
-  - **Widok 3D na ekranie `390 px`:** skrajna prawa kropka alertu na plakietce `📦 Spiżarnia` bywa lekko przycięta przy krawędzi (`js/scene3d.js` / `styles.css`).
-  - **Krok porcji i odmiana w komunikatach:** przyciski `−`/`+` zmieniają porcje o `0.5` zamiast o `1`; w toastach pojawia się `Dodano 1 produktów` / `Dodano 5 składniki`.
-  - **Martwy kod po Etapach 17–19:** nieużywany `#modal-suggest-wizard` w `index.html` oraz osierocone listenery dawnego paska filtrów Spiżarni w `js/main.js`.
-  - **Supabase Auth:** w panelu projektu `dvbynvdipszkgctoxsjn` warto włączyć *Leaked Password Protection*.
+- [x] **12. Drobne usterki UI, językowe, martwy kod i ostrzeżenie Supabase Auth**
+  - **Czat AI → Kalendarz bez pory posiłku (`slot`):** `add_calendar`, `save-full-plan` i `save-plan-day` (`js/main.js`, `js/gemini.js`) nie zapisują `slot`, przez co śniadanie/kolacja z czatu trafia jako `Obiad`. *(naprawione)*
+  - **Mikrofon w Asystencie kroku gotowania (`#btn-cook-assist-voice`):** używa nieistniejącej klasy CSS `.is-listening` zamiast `.listening` z `js/voice.js` i nie obsługuje braku uprawnień mikrofonu. *(naprawione)*
+  - **Podświetlenie braków w `✨ Co dziś zjeść?`:** `js/main.js` (ok. linii 1969) sprawdza `d.status === "missing"` zamiast `"out"`. *(naprawione)*
+  - **Widok 3D na ekranie `390 px`:** skrajna prawa kropka alertu na plakietce `📦 Spiżarnia` bywa lekko przycięta przy krawędzi (`js/scene3d.js` / `styles.css`). *(naprawione)*
+  - **Krok porcji i odmiana w komunikatach:** przyciski `−`/`+` zmieniają porcje o `0.5` zamiast o `1`; w toastach pojawia się `Dodano 1 produktów` / `Dodano 5 składniki`. *(naprawione)*
+  - **Martwy kod po Etapach 17–19:** nieużywany `#modal-suggest-wizard` w `index.html` oraz osierocone listenery dawnego paska filtrów Spiżarni w `js/main.js`. *(usunięte)*
+  - **Supabase Auth (ustawienie ręczne w panelu chmury):** w panelu projektu `dvbynvdipszkgctoxsjn` warto włączyć *Leaked Password Protection* (dostępne w planie Supabase Pro: *Authentication → Attack Protection*).

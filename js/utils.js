@@ -106,12 +106,18 @@ export function getDefaultCarbsBasis(unit, packageAmount, packageUnit) {
   return "100g";
 }
 
+export function pluralizePl(n, one, few, many) {
+  const abs = Math.abs(Number(n) || 0);
+  if (abs === 1) return one;
+  if (!Number.isInteger(abs)) return few;
+  const mod10 = abs % 10;
+  const mod100 = abs % 100;
+  if (mod10 >= 2 && mod10 <= 4 && !(mod100 >= 12 && mod100 <= 14)) return few;
+  return many;
+}
+
 export function formatPortionWord(n) {
-  if (n === 1) return "porcja";
-  const mod10 = n % 10;
-  const mod100 = n % 100;
-  if (mod10 >= 2 && mod10 <= 4 && !(mod100 >= 12 && mod100 <= 14)) return "porcje";
-  return "porcji";
+  return pluralizePl(n, "porcja", "porcje", "porcji");
 }
 
 export function formatDateIsoLocal(d) {

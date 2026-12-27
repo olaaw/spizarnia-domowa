@@ -17,6 +17,9 @@
     pendingOfflinePush = localStorage.getItem(PENDING_OFFLINE_KEY) === "1";
   } catch {}
   let lastSentSyncId = null;
+  let activeSignInPromise = null;
+  let activeSignInUserId = null;
+  let completedSignInUserId = null;
   const signedUrlCache = new Map(); // imagePath -> { url, expiresAt }
   const signedUrlInflight = new Map(); // imagePath -> Promise<string>
   let refreshImagesTimer = null;
@@ -109,6 +112,28 @@
 
   async function uploadProductImage(productId, dataUrl) {
     return uploadImage(`prod_${productId}`, dataUrl);
+  }
+
+  async function copyRecipeImage(sourcePath, targetRecipeId) {
+    const sb = getClient();
+    if (!sb || !currentUser || !sourcePath || !targetRecipeId) return null;
+    try {
+      const targetPath = `${currentUser.id}/${targetRecipeId}.jpg`;
+      if (sourcePath === targetPath) {
+        const url = await getSignedImageUrl(targetPath, false);
+        return { path: targetPath, url };
+      }
+      const { error } = await sb.storage.from(BUCKET_NAME).copy(sourcePath, targetPath);
+      if (error) {
+        console.error("Storage copy error:", error);
+        return null;
+      }
+      const url = await getSignedImageUrl(targetPath, true);
+      return { path: targetPath, url };
+    } catch (err) {
+      console.error("copyRecipeImage error:", err);
+      return null;
+    }
   }
 
   async function fetchRecipeFromUrl(url) {
@@ -432,22 +457,42 @@
   }
 
   async function handleSignedIn(user) {
-    currentUser = user;
-    if (!navigator.onLine) {
-      setStatus("offline");
+    if (!user?.id) return;
+    if (activeSignInPromise && activeSignInUserId === user.id) {
+      return activeSignInPromise;
+    }
+    if (completedSignInUserId === user.id && currentUser?.id === user.id) {
       return;
     }
-    if (pendingOfflinePush) {
-      await pushStateNow();
-      await resolveRecipeImages(callbacks.getState());
-    } else {
-      await pullOrInitCloudState();
-    }
-    subscribeRealtime();
+    activeSignInUserId = user.id;
+    activeSignInPromise = (async () => {
+      currentUser = user;
+      if (!navigator.onLine) {
+        setStatus("offline");
+        completedSignInUserId = user.id;
+        return;
+      }
+      if (pendingOfflinePush) {
+        await pushStateNow();
+        await resolveRecipeImages(callbacks.getState());
+      } else {
+        await pullOrInitCloudState();
+      }
+      subscribeRealtime();
+      completedSignInUserId = user.id;
+    })().finally(() => {
+      activeSignInPromise = null;
+      activeSignInUserId = null;
+    });
+    return activeSignInPromise;
   }
 
   function handleSignedOut() {
+    if (!currentUser && !completedSignInUserId && syncStatus === "local") return;
     currentUser = null;
+    completedSignInUserId = null;
+    activeSignInPromise = null;
+    activeSignInUserId = null;
     unsubscribeRealtime();
     signedUrlCache.clear();
     signedUrlInflight.clear();
@@ -545,6 +590,7 @@
     uploadRecipeImage,
     uploadShopImage,
     uploadProductImage,
+    copyRecipeImage,
     fetchRecipeFromUrl,
     deleteRecipeImage,
     getCachedImageUrl,

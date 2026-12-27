@@ -41,6 +41,7 @@ import {
   normSimple,
   parseSingleIngredientInput,
   parseVoiceShoppingInput,
+  pluralizePl,
   splitRecipeSteps,
   uid
 } from "./utils.js";
@@ -219,6 +220,7 @@ window.__SPIZARNIA_BOOTED__ = true;
   let pendingRecipeMacros = null;
   let recipesSubTab = "cookbook"; // cookbook | plan | decide
   let activeCookbookCategory = null; // null = chapter tiles home, or category key
+  let recipeReturnSubTab = null; // optional sub-tab ("plan" | "decide") to return to when closing recipe detail
   const recipeDetailMoreOpen = new Set(); // recipeIds with expanded "Więcej opcji i AI"
   let recipeModalStep = "choose"; // choose | voice | paste | loading | preview | form
   let recipeModalPrevStep = "choose";
@@ -757,14 +759,16 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
 
   function setRecipesSubTab(subTab) {
     recipesSubTab = ["cookbook", "plan", "decide"].includes(subTab) ? subTab : "cookbook";
-    if (recipesSubTab !== "cookbook" && wakeLockActive) {
-      releaseCookingWakeLock();
+    if (recipesSubTab !== "cookbook") {
+      recipeReturnSubTab = null;
+      if (wakeLockActive) releaseCookingWakeLock();
     }
     syncRecipesSubnavUI();
     renderRecipes();
   }
 
   function focusMealPlanBox() {
+    recipeReturnSubTab = null;
     recipesSubTab = "plan";
     switchTab("recipes");
     syncRecipesSubnavUI();
@@ -788,11 +792,197 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     document.getElementById("toast").classList.add("hidden");
   });
 
-  // Navigation (with browser/Android Back button support: Zakupy/Przepisy -> Spiżarnia -> Wyjście)
-  let pushedSubTabHistory = false;
+  // Layered Navigation History (Android / Browser Back button: Modal -> Przepis -> Dział -> Zakładka -> Spiżarnia)
+  let navHistoryDepth = 0;
+  let pendingHistoryGoCount = 0;
+  let isApplyingPopState = false;
+  let navSyncQueued = false;
+  let openModalStack = [];
+
+  function buildRootNavEntry() {
+    return {
+      spizarniaNav: true,
+      depth: 0,
+      tab: "pantry",
+      zone3d: null,
+      pantryLocFilter: "all",
+      recipesSubTab: "cookbook",
+      cookbookCat: null,
+      recipeCatFilter: "all",
+      recipeFilter: "all",
+      memberFilter: "all",
+      recipeSort: "default",
+      recipeId: null,
+      returnSubTab: null,
+      openModals: [],
+      hash: "#pantry"
+    };
+  }
+
+  function buildDesiredNavStack() {
+    const root = buildRootNavEntry();
+    const rawEntries = [];
+
+    if (activeTab === "pantry") {
+      if (active3DZone || (locationFilter && locationFilter !== "all")) {
+        rawEntries.push({
+          ...root,
+          tab: "pantry",
+          zone3d: active3DZone || null,
+          pantryLocFilter: locationFilter || "all",
+          hash: active3DZone ? `#pantry-${active3DZone}` : `#pantry-${locationFilter}`
+        });
+      }
+    } else if (activeTab === "shopping") {
+      rawEntries.push({
+        ...root,
+        tab: "shopping",
+        hash: "#shopping"
+      });
+    } else if (activeTab === "recipes") {
+      if (recipesSubTab !== "cookbook") {
+        rawEntries.push({
+          ...root,
+          tab: "recipes",
+          recipesSubTab,
+          hash: `#recipes-${recipesSubTab}`
+        });
+      } else if (selectedRecipeId && recipeReturnSubTab && recipeReturnSubTab !== "cookbook") {
+        rawEntries.push({
+          ...root,
+          tab: "recipes",
+          recipesSubTab: recipeReturnSubTab,
+          hash: `#recipes-${recipeReturnSubTab}`
+        });
+        rawEntries.push({
+          ...root,
+          tab: "recipes",
+          recipesSubTab: "cookbook",
+          cookbookCat: activeCookbookCategory || null,
+          recipeCatFilter: recipeCategoryFilter || "all",
+          recipeFilter: recipeFilter || "all",
+          memberFilter: memberFilter || "all",
+          recipeSort: recipeSort || "default",
+          recipeId: selectedRecipeId,
+          returnSubTab: recipeReturnSubTab,
+          hash: "#recipe"
+        });
+      } else {
+        rawEntries.push({
+          ...root,
+          tab: "recipes",
+          recipesSubTab: "cookbook",
+          hash: "#recipes"
+        });
+        const hasCookbookListLevel = Boolean(
+          activeCookbookCategory ||
+            recipeCategoryFilter !== "all" ||
+            recipeFilter !== "all" ||
+            memberFilter !== "all" ||
+            recipeSort !== "default"
+        );
+        if (hasCookbookListLevel) {
+          rawEntries.push({
+            ...root,
+            tab: "recipes",
+            recipesSubTab: "cookbook",
+            cookbookCat: activeCookbookCategory || null,
+            recipeCatFilter: recipeCategoryFilter || "all",
+            recipeFilter: recipeFilter || "all",
+            memberFilter: memberFilter || "all",
+            recipeSort: recipeSort || "default",
+            recipeId: null,
+            hash: "#recipes-list"
+          });
+        }
+        if (selectedRecipeId) {
+          rawEntries.push({
+            ...root,
+            tab: "recipes",
+            recipesSubTab: "cookbook",
+            cookbookCat: activeCookbookCategory || null,
+            recipeCatFilter: recipeCategoryFilter || "all",
+            recipeFilter: recipeFilter || "all",
+            memberFilter: memberFilter || "all",
+            recipeSort: recipeSort || "default",
+            recipeId: selectedRecipeId,
+            hash: "#recipe"
+          });
+        }
+      }
+    }
+
+    const activeModals = openModalStack.filter((id) => {
+      const el = document.getElementById(id);
+      return Boolean(el && !el.classList.contains("hidden"));
+    });
+    if (activeModals.length > 0) {
+      const baseView = rawEntries.length > 0 ? rawEntries[rawEntries.length - 1] : root;
+      for (let i = 0; i < activeModals.length; i++) {
+        rawEntries.push({
+          ...baseView,
+          openModals: activeModals.slice(0, i + 1),
+          hash: baseView.hash || "#pantry"
+        });
+      }
+    }
+
+    return rawEntries.map((entry, idx) => ({
+      ...entry,
+      spizarniaNav: true,
+      depth: idx + 1
+    }));
+  }
+
+  function flushNavHistorySync() {
+    navSyncQueued = false;
+    if (isApplyingPopState || pendingHistoryGoCount > 0) return;
+
+    const stack = buildDesiredNavStack();
+    const targetDepth = stack.length;
+
+    if (targetDepth < navHistoryDepth) {
+      const delta = navHistoryDepth - targetDepth;
+      navHistoryDepth = targetDepth;
+      pendingHistoryGoCount++;
+      try {
+        history.go(-delta);
+      } catch {
+        pendingHistoryGoCount = Math.max(0, pendingHistoryGoCount - 1);
+      }
+      return;
+    }
+
+    if (targetDepth === navHistoryDepth) {
+      const topEntry = targetDepth === 0 ? buildRootNavEntry() : stack[targetDepth - 1];
+      try {
+        history.replaceState(topEntry, "", topEntry.hash);
+      } catch {}
+      return;
+    }
+
+    // targetDepth > navHistoryDepth: ensure parent entry matches stack before pushing deeper layers
+    const parentEntry = navHistoryDepth === 0 ? buildRootNavEntry() : stack[navHistoryDepth - 1];
+    try {
+      history.replaceState(parentEntry, "", parentEntry.hash);
+    } catch {}
+    for (let d = navHistoryDepth + 1; d <= targetDepth; d++) {
+      const entry = stack[d - 1];
+      try {
+        history.pushState(entry, "", entry.hash);
+      } catch {}
+    }
+    navHistoryDepth = targetDepth;
+  }
+
+  function scheduleNavHistorySync() {
+    if (isApplyingPopState || navSyncQueued) return;
+    navSyncQueued = true;
+    queueMicrotask(flushNavHistorySync);
+  }
 
   try {
-    history.replaceState({ tab: "pantry" }, "", "#pantry");
+    history.replaceState(buildRootNavEntry(), "", "#pantry");
   } catch {}
 
   function applyTabUI(tab) {
@@ -810,39 +1000,84 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       btn.classList.toggle("active", btn.dataset.tab === tab);
     });
     renderAll();
+    scheduleNavHistorySync();
   }
 
-  function switchTab(tab, fromPopState = false) {
-    if (!fromPopState) {
-      if (tab === "pantry") {
-        if (pushedSubTabHistory) {
-          pushedSubTabHistory = false;
-          try {
-            history.back();
-            return;
-          } catch {}
-        }
-      } else {
-        try {
-          if (!pushedSubTabHistory) {
-            history.pushState({ tab }, "", `#${tab}`);
-            pushedSubTabHistory = true;
-          } else {
-            history.replaceState({ tab }, "", `#${tab}`);
-          }
-        } catch {}
-      }
-    }
+  function switchTab(tab) {
     applyTabUI(tab);
   }
 
   window.addEventListener("popstate", (e) => {
-    const targetTab = e.state?.tab || "pantry";
-    if (targetTab === "pantry") {
-      pushedSubTabHistory = false;
+    if (pendingHistoryGoCount > 0) {
+      pendingHistoryGoCount--;
+      if (pendingHistoryGoCount === 0) {
+        flushNavHistorySync();
+      }
+      return;
     }
-    closeAllModals();
-    applyTabUI(targetTab);
+
+    // Cancel any open transient confirmation/prompt dialog cleanly
+    const askCancelBtn = document.querySelector(".ask-dialog .ask-dialog-actions .btn");
+    if (askCancelBtn) {
+      askCancelBtn.click();
+    }
+
+    isApplyingPopState = true;
+    try {
+      const st = e.state && e.state.spizarniaNav ? e.state : buildRootNavEntry();
+      navHistoryDepth = typeof st.depth === "number" ? st.depth : 0;
+
+      const targetModals = Array.isArray(st.openModals) ? st.openModals : [];
+      if (targetModals.length === 0) {
+        closeAllModals();
+      } else {
+        const keep = new Set(targetModals);
+        document.querySelectorAll(".modal").forEach((m) => {
+          if (keep.has(m.id)) {
+            m.classList.remove("hidden");
+          } else if (!m.classList.contains("hidden")) {
+            closeModal(m.id);
+          }
+        });
+        openModalStack = targetModals.filter((id) => Boolean(document.getElementById(id)));
+        updateBgAiPill();
+      }
+
+      const targetTab = st.tab || "pantry";
+      if (targetTab === "pantry") {
+        active3DZone = st.zone3d || null;
+        locationFilter = st.pantryLocFilter || "all";
+        expandedKitchenGroups.clear();
+        pantry3DInstance?.setActiveZone(active3DZone, true);
+        syncPantryFilterUI();
+      } else if (targetTab === "recipes") {
+        recipesSubTab = ["cookbook", "plan", "decide"].includes(st.recipesSubTab) ? st.recipesSubTab : "cookbook";
+        activeCookbookCategory = st.cookbookCat || null;
+        recipeCategoryFilter = st.recipeCatFilter || "all";
+        recipeFilter = st.recipeFilter || "all";
+        memberFilter = st.memberFilter || "all";
+        recipeSort = st.recipeSort || "default";
+        selectedRecipeId = st.recipeId || null;
+        recipeReturnSubTab = st.returnSubTab || null;
+        if (!selectedRecipeId) {
+          recipeSearch = "";
+          const rs = document.getElementById("recipe-search");
+          if (rs) rs.value = "";
+        }
+        const fSel = document.getElementById("family-filter-select");
+        if (fSel) fSel.value = memberFilter;
+        const sSel = document.getElementById("recipe-sort-select");
+        if (sSel) sSel.value = recipeSort;
+        if ((!selectedRecipeId || recipesSubTab !== "cookbook") && wakeLockActive) {
+          releaseCookingWakeLock();
+        }
+        syncRecipesSubnavUI();
+      }
+
+      applyTabUI(targetTab);
+    } finally {
+      isApplyingPopState = false;
+    }
   });
 
   let barcodeScanner = null;
@@ -928,22 +1163,31 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
 
   // Modals
   function openModal(id) {
-    document.getElementById(id).classList.remove("hidden");
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.classList.remove("hidden");
+    openModalStack = openModalStack.filter((m) => m !== id);
+    openModalStack.push(id);
     updateBgAiPill();
+    scheduleNavHistorySync();
   }
 
   function closeModal(id) {
-    document.getElementById(id).classList.add("hidden");
+    document.getElementById(id)?.classList.add("hidden");
+    openModalStack = openModalStack.filter((m) => m !== id);
     if (id === "modal-barcode") barcodeScanner?.stopBarcodeScanner();
     if (id === "modal-cook-assistant") stopCookingSpeech();
     updateBgAiPill();
+    scheduleNavHistorySync();
   }
 
   function closeAllModals() {
     document.querySelectorAll(".modal").forEach((m) => m.classList.add("hidden"));
+    openModalStack = [];
     barcodeScanner?.stopBarcodeScanner();
     stopCookingSpeech();
     updateBgAiPill();
+    scheduleNavHistorySync();
   }
 
   // Render: Badges
@@ -1049,12 +1293,13 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
   }
 
   function renderPantry() {
+    if (activeTab === "pantry") scheduleNavHistorySync();
     const summaryEl = document.getElementById("pantry-summary-line");
     const totalCount = state.products.length;
     const lowCount = state.products.filter(isProductLow).length;
     const expCount = state.products.filter((p) => Boolean(getExpiryStatus(p)?.urgent)).length;
     if (summaryEl) {
-      const parts = [`${totalCount} produktów`];
+      const parts = [`${totalCount} ${pluralizePl(totalCount, "produkt", "produkty", "produktów")}`];
       if (lowCount > 0) parts.push(`${lowCount} kończy się`);
       if (expCount > 0) parts.push(`${expCount} z krótkim terminem`);
       summaryEl.textContent = parts.join(" · ");
@@ -2234,7 +2479,8 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
                 const isSt = d.ing.mode === "status" || d.ing.unit === "status" || d.prod?.mode === "status";
                 const icon = d.status === "ok" ? "✅" : d.status === "warn" ? "⚠️" : "🛒";
                 const qty = isSt ? "przyprawa" : `${formatNum(d.scaledAmount)} ${d.ing.unit}`;
-                return `<div class="ai-ing-status-row ${d.status === "missing" ? "is-missing" : ""}">
+                const rowCls = d.status === "out" ? "is-missing" : d.status === "warn" ? "is-warn" : "";
+                return `<div class="ai-ing-status-row ${rowCls}">
                   <span>${icon} <strong>${escapeHtml(d.displayName)}</strong> — ${escapeHtml(qty)}</span>
                   <span class="muted" style="font-size:0.76rem;">${escapeHtml(d.haveText)}</span>
                 </div>`;
@@ -2441,6 +2687,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
 
   // Render: Recipes Hub (Cookbook | Meal Plan | What to Eat Today)
   function renderRecipes() {
+    if (activeTab === "recipes") scheduleNavHistorySync();
     syncRecipesSubnavUI();
     renderMealPlan();
 
@@ -3032,9 +3279,9 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
           <h3>${escapeHtml(activeRecipe.name)}</h3>
           <div class="portions-stepper muted" style="margin-top:6px; flex-wrap:wrap;">
             <span>Porcje:</span>
-            <button type="button" class="qty-btn" data-action="adj-portions" data-id="${activeRecipe.id}" data-delta="-0.5">−</button>
+            <button type="button" class="qty-btn" data-action="adj-portions" data-id="${activeRecipe.id}" data-delta="-1">−</button>
             <strong>${formatNum(targetPortions)}</strong>
-            <button type="button" class="qty-btn" data-action="adj-portions" data-id="${activeRecipe.id}" data-delta="0.5">+</button>
+            <button type="button" class="qty-btn" data-action="adj-portions" data-id="${activeRecipe.id}" data-delta="1">+</button>
             ${activeRecipe.prepTime ? `<span>· ⏱️ ${activeRecipe.prepTime} min</span>` : ""}
             ${ketoInlineHint}
           </div>
@@ -3395,6 +3642,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     } else if (activeTab === "shopping") {
       renderShopping();
     }
+    scheduleNavHistorySync();
   }
 
   // Product Modal — Multiple expiry rows helper
@@ -4144,7 +4392,8 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       });
       const existingImgSrc = getRecipeImageSrc(r);
       if (existingImgSrc || r.imagePath) {
-        pendingRecipeImage = r.imageDataUrl || existingImgSrc || "";
+        pendingRecipeImage =
+          r.imageDataUrl && r.imageDataUrl.startsWith("data:image/") ? r.imageDataUrl : "";
         pendingRecipeImagePath = r.imagePath || "";
         if (existingImgSrc) {
           pendingRecipeImages = [existingImgSrc];
@@ -4229,23 +4478,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     renderPantry();
   });
 
-  document.getElementById("btn-toggle-pantry-view")?.addEventListener("click", (e) => {
-    pantryCompactView = !pantryCompactView;
-    const btn = e.currentTarget;
-    btn.textContent = pantryCompactView ? "▦ Karty" : "☰ Lista";
-    btn.title = pantryCompactView ? "Pokaż produkty jako karty" : "Pokaż produkty jako zwartą listę";
-    btn.classList.toggle("is-active", pantryCompactView);
-    renderPantry();
-  });
-
   function syncPantryFilterUI() {
-    document.querySelectorAll("#pantry-scope-filters .chip").forEach((c) => {
-      c.classList.toggle("active", c.dataset.scope === pantryScopeFilter);
-    });
-    const locOnly = ["lodowka", "kuchnia", "spizarnia", "zamrazarka"].includes(locationFilter) ? locationFilter : "all";
-    document.querySelectorAll("#location-filters .chip").forEach((c) => {
-      c.classList.toggle("active", c.dataset.loc === locOnly);
-    });
     const quickLabels = {
       opened: "🔓 Otwarte",
       low: "⚠️ Kończy się",
@@ -4261,53 +4494,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
           : quickLabels[qKey];
       }
     });
-
-    const activePills = [];
-    if (pantryScopeFilter === "food") activePills.push({ type: "scope", label: "🍳 Jedzenie" });
-    else if (pantryScopeFilter === "nonfood") activePills.push({ type: "scope", label: "🧴 Dom i Apteczka" });
-
-    const locLabels = {
-      lodowka: "❄️ Lodówka",
-      kuchnia: "🥣 Kuchnia",
-      spizarnia: "📦 Spiżarnia",
-      zamrazarka: "🧊 Zamrażarka"
-    };
-    if (locLabels[locationFilter]) activePills.push({ type: "loc", label: locLabels[locationFilter] });
-
-    const toggleBtn = document.getElementById("btn-pantry-filters");
-    const badge = document.getElementById("pantry-filter-badge");
-    if (badge) {
-      badge.textContent = String(activePills.length);
-      badge.classList.toggle("hidden", activePills.length === 0);
-    }
-    toggleBtn?.classList.toggle("has-active", activePills.length > 0);
-
-    const activeBar = document.getElementById("pantry-active-filters");
-    if (activeBar) {
-      if (activePills.length === 0) {
-        activeBar.classList.add("hidden");
-        activeBar.innerHTML = "";
-      } else {
-        activeBar.classList.remove("hidden");
-        activeBar.innerHTML = `
-          ${activePills
-            .map(
-              (p) =>
-                `<button type="button" class="active-filter-pill" data-clear-filter="${p.type}" title="Usuń filtr">${p.label} ✕</button>`
-            )
-            .join("")}
-          ${activePills.length > 1 ? `<button type="button" class="link-mini-btn" data-clear-filter="all">Wyczyść filtry</button>` : ""}
-        `;
-      }
-    }
   }
-
-  document.getElementById("btn-pantry-filters")?.addEventListener("click", (e) => {
-    const drawer = document.getElementById("pantry-filters-drawer");
-    if (!drawer) return;
-    const isHidden = drawer.classList.toggle("hidden");
-    e.currentTarget.setAttribute("aria-expanded", String(!isHidden));
-  });
 
   document.getElementById("pantry-quick-alerts")?.addEventListener("click", (e) => {
     const btn = e.target.closest("[data-quick-loc]");
@@ -4318,32 +4505,6 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       active3DZone = null;
       pantry3DInstance?.setActiveZone(null, false);
     }
-    syncPantryFilterUI();
-    renderPantry();
-  });
-
-  document.getElementById("pantry-active-filters")?.addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-clear-filter]");
-    if (!btn) return;
-    const type = btn.dataset.clearFilter;
-    if (type === "scope" || type === "all") pantryScopeFilter = "all";
-    if (type === "loc" || type === "all") locationFilter = "all";
-    syncPantryFilterUI();
-    renderPantry();
-  });
-
-  document.getElementById("pantry-scope-filters")?.addEventListener("click", (e) => {
-    const chip = e.target.closest(".chip");
-    if (!chip) return;
-    pantryScopeFilter = chip.dataset.scope;
-    syncPantryFilterUI();
-    renderPantry();
-  });
-
-  document.getElementById("location-filters")?.addEventListener("click", (e) => {
-    const chip = e.target.closest(".chip");
-    if (!chip) return;
-    locationFilter = chip.dataset.loc;
     syncPantryFilterUI();
     renderPantry();
   });
@@ -4422,7 +4583,6 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
   document.getElementById("btn-remove-prod-image")?.addEventListener("click", () => {
     pendingProductImage = "";
     pendingProductImagePath = "";
-    pendingProductEan = "";
     document.getElementById("prod-image-preview-wrap")?.classList.add("hidden");
   });
 
@@ -4627,16 +4787,16 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       }
     }
 
-    let finalImgDataUrl = pendingProductImage;
+    let finalImgDataUrl =
+      pendingProductImage && pendingProductImage.startsWith("data:image/") ? pendingProductImage : "";
     let finalImgPath = pendingProductImagePath;
-    if (pendingProductImage && pendingProductImage.startsWith("data:image/") && window.SpizarniaCloud?.getUser()) {
-      const uploaded = await window.SpizarniaCloud.uploadProductImage(prodId, pendingProductImage);
+    const prevProdImgPath = prevProd?.imagePath || "";
+    if (finalImgDataUrl && window.SpizarniaCloud?.getUser()) {
+      const uploaded = await window.SpizarniaCloud.uploadProductImage(prodId, finalImgDataUrl);
       if (uploaded?.path) {
         finalImgPath = uploaded.path;
         finalImgDataUrl = "";
       }
-    } else if (prevProd?.imagePath && !finalImgPath && window.SpizarniaCloud?.getUser()) {
-      window.SpizarniaCloud.deleteRecipeImage(prevProd.imagePath);
     }
     if (finalImgDataUrl) base.imageDataUrl = finalImgDataUrl;
     if (finalImgPath) base.imagePath = finalImgPath;
@@ -4648,6 +4808,9 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     } else {
       state.products.unshift(base);
       showToast("Dodano produkt");
+    }
+    if (prevProdImgPath && prevProdImgPath !== finalImgPath) {
+      deleteCloudImageIfUnreferenced(prevProdImgPath);
     }
     if (base.mode === "status") {
       const grpMeta = resolveProductSpiceGroup(base);
@@ -4684,10 +4847,11 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
         });
       });
     }
-    if (prod?.imagePath && window.SpizarniaCloud) {
-      window.SpizarniaCloud.deleteRecipeImage(prod.imagePath);
-    }
+    const removedProdImgPath = prod?.imagePath || "";
     state.products = state.products.filter((p) => p.id !== id);
+    if (removedProdImgPath) {
+      deleteCloudImageIfUnreferenced(removedProdImgPath);
+    }
     saveState();
     closeModal("modal-product");
     showToast("Usunięto produkt ze Spiżarni");
@@ -5452,11 +5616,17 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     renderAll();
 
     if (addedCount > 0 && updatedCount > 0) {
-      showToast(`🧂 Dodano ${addedCount} i uzupełniono ${updatedCount} pojemników w Kuchni`);
+      showToast(
+        `🧂 Dodano ${addedCount} i uzupełniono ${updatedCount} ${pluralizePl(updatedCount, "pojemnik", "pojemniki", "pojemników")} w Kuchni`
+      );
     } else if (addedCount > 0) {
-      showToast(`🧂 Dodano ${addedCount} pojemników z przyprawami do Kuchni`);
+      showToast(
+        `🧂 Dodano ${addedCount} ${pluralizePl(addedCount, "pojemnik", "pojemniki", "pojemników")} z przyprawami do Kuchni`
+      );
     } else if (updatedCount > 0) {
-      showToast(`🧂 Uzupełniono ${updatedCount} pojemników w Kuchni (🟢 Mam)`);
+      showToast(
+        `🧂 Uzupełniono ${updatedCount} ${pluralizePl(updatedCount, "pojemnik", "pojemniki", "pojemników")} w Kuchni (🟢 Mam)`
+      );
     } else {
       showToast("Te przyprawy są już w Twojej Kuchni");
     }
@@ -5725,7 +5895,8 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       previewSources.push(pendingRecipeImage);
     }
 
-    rereadBtn?.classList.toggle("hidden", previewSources.length === 0);
+    const hasLocalOcrPhotos = previewSources.some((u) => typeof u === "string" && u.startsWith("data:image/"));
+    rereadBtn?.classList.toggle("hidden", !hasLocalOcrPhotos);
     if (!wrap || !strip) return;
 
     if (previewSources.length === 0) {
@@ -5830,11 +6001,12 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     const idx = Number(btn.dataset.recImgIdx);
     if (pendingRecipeImages.length > 0) {
       pendingRecipeImages.splice(idx, 1);
-      pendingRecipeImage = pendingRecipeImages[0] || "";
+      const nextFirst = pendingRecipeImages[0] || "";
+      pendingRecipeImage = nextFirst.startsWith("data:image/") ? nextFirst : "";
     } else {
       pendingRecipeImage = "";
     }
-    if (!pendingRecipeImage) pendingRecipeImagePath = "";
+    if (pendingRecipeImages.length === 0 && !pendingRecipeImage) pendingRecipeImagePath = "";
     renderRecipeImagesStrip();
   });
 
@@ -6215,7 +6387,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     if (lastConvertedMsg) {
       showToast(lastConvertedMsg);
     } else if (added > 1) {
-      showToast(`Dodano ${added} składniki`);
+      showToast(`Dodano ${added} ${pluralizePl(added, "składnik", "składniki", "składników")}`);
     }
     return added;
   }
@@ -6570,6 +6742,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     }
     const card = e.target.closest(".recipe-card");
     if (!card) return;
+    recipeReturnSubTab = null;
     selectedRecipeId = card.dataset.recipeId;
     renderRecipes();
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -6670,6 +6843,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     }
     const openBtn = e.target.closest("[data-decide-open]");
     if (openBtn) {
+      recipeReturnSubTab = "decide";
       selectedRecipeId = openBtn.dataset.decideOpen;
       setRecipesSubTab("cookbook");
       window.scrollTo({ top: 0, behavior: "smooth" });
@@ -6772,7 +6946,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
         selectedRecipeId = stored.id;
         saveState();
         setRecipesSubTab("cookbook");
-        showToast(`💾 Zapisano przepis „${stored.name}”! Mozesz od razu gotować`);
+        showToast(`💾 Zapisano przepis „${stored.name}”! Możesz od razu gotować`);
       }
     }
   });
@@ -7022,33 +7196,42 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     askCookingStepAssistant(q);
   });
 
-  document.getElementById("btn-cook-assist-voice")?.addEventListener("click", () => {
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) {
-      showToast("Twoja przeglądarka nie obsługuje dyktowania głosowego");
+  document.getElementById("btn-cook-assist-voice")?.addEventListener("click", (e) => {
+    const inp = document.getElementById("cook-assist-input");
+    startVoiceDictation(inp, e.currentTarget, false, (txt) => {
+      if (inp) inp.value = txt;
+      askCookingStepAssistant(txt);
+    });
+  });
+
+  function isImagePathReferencedInState(imagePath) {
+    if (!imagePath) return false;
+    return (
+      (state.products || []).some((p) => p?.imagePath === imagePath) ||
+      (state.recipes || []).some((r) => r?.imagePath === imagePath) ||
+      (state.shoppingList || []).some((i) => i?.imagePath === imagePath)
+    );
+  }
+
+  function deleteCloudImageIfUnreferenced(imagePath) {
+    if (!imagePath || !window.SpizarniaCloud?.getUser()) return;
+    if (!isImagePathReferencedInState(imagePath)) {
+      window.SpizarniaCloud.deleteRecipeImage(imagePath);
+    }
+  }
+
+  async function cloneCloudImageToVariantInBackground(recipeObj, sourceImagePath) {
+    if (!recipeObj || !sourceImagePath || !window.SpizarniaCloud?.getUser() || !window.SpizarniaCloud?.copyRecipeImage) {
       return;
     }
-    const rec = new SR();
-    rec.lang = "pl-PL";
-    rec.interimResults = false;
-    const btn = document.getElementById("btn-cook-assist-voice");
-    if (btn) btn.classList.add("is-listening");
-    rec.onresult = (ev) => {
-      const txt = ev.results?.[0]?.[0]?.transcript || "";
-      if (txt.trim()) {
-        const inp = document.getElementById("cook-assist-input");
-        if (inp) inp.value = txt.trim();
-        askCookingStepAssistant(txt.trim());
-      }
-    };
-    rec.onend = () => {
-      if (btn) btn.classList.remove("is-listening");
-    };
-    rec.onerror = () => {
-      if (btn) btn.classList.remove("is-listening");
-    };
-    rec.start();
-  });
+    const copied = await window.SpizarniaCloud.copyRecipeImage(sourceImagePath, recipeObj.id);
+    if (copied?.path && recipeObj.imagePath === sourceImagePath) {
+      recipeObj.imagePath = copied.path;
+      recipeObj.imageDataUrl = "";
+      saveState();
+      renderAll();
+    }
+  }
 
   async function persistRecipeFromModal({ saveAsVariant = false } = {}) {
     const existingId = document.getElementById("rec-id").value;
@@ -7073,21 +7256,26 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     }
 
     const recId = id || uid("r");
-    let finalImageDataUrl = pendingRecipeImage;
+    const localDataUrl =
+      pendingRecipeImage && pendingRecipeImage.startsWith("data:image/") ? pendingRecipeImage : "";
+    let finalImageDataUrl = localDataUrl;
     let finalImagePath = isVariantCopy ? "" : pendingRecipeImagePath;
+    const prevRecImgPath = !isVariantCopy && prevRec?.imagePath ? prevRec.imagePath : "";
 
-    if (
-      pendingRecipeImage &&
-      pendingRecipeImage.startsWith("data:image/") &&
-      window.SpizarniaCloud?.getUser()
-    ) {
-      const uploaded = await window.SpizarniaCloud.uploadRecipeImage(recId, pendingRecipeImage);
+    if (localDataUrl && window.SpizarniaCloud?.getUser()) {
+      const uploaded = await window.SpizarniaCloud.uploadRecipeImage(recId, localDataUrl);
       if (uploaded?.path) {
         finalImagePath = uploaded.path;
         finalImageDataUrl = "";
       }
-    } else if (!isVariantCopy && prevRec?.imagePath && !finalImagePath && window.SpizarniaCloud?.getUser()) {
-      window.SpizarniaCloud.deleteRecipeImage(prevRec.imagePath);
+    } else if (isVariantCopy && !localDataUrl && pendingRecipeImagePath) {
+      if (window.SpizarniaCloud?.getUser() && window.SpizarniaCloud?.copyRecipeImage) {
+        const copied = await window.SpizarniaCloud.copyRecipeImage(pendingRecipeImagePath, recId);
+        finalImagePath = copied?.path || pendingRecipeImagePath;
+      } else {
+        finalImagePath = pendingRecipeImagePath;
+      }
+      finalImageDataUrl = "";
     }
 
     const rec = {
@@ -7120,6 +7308,9 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       recipesSubTab = "cookbook";
       showToast(isVariantCopy ? `📑 Zapisano nowy wariant: „${rec.name}”` : "💾 Zapisano przepis!");
     }
+    if (prevRecImgPath && prevRecImgPath !== finalImagePath) {
+      deleteCloudImageIfUnreferenced(prevRecImgPath);
+    }
     saveState();
     closeModal("modal-recipe");
     renderAll();
@@ -7138,11 +7329,12 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     const id = document.getElementById("rec-id").value;
     const rec = state.recipes.find((r) => r.id === id);
     if (!(await askConfirm(`Usunąć przepis „${rec?.name || ""}”?`))) return;
-    if (rec?.imagePath && window.SpizarniaCloud?.getUser()) {
-      window.SpizarniaCloud.deleteRecipeImage(rec.imagePath);
-    }
+    const removedRecImgPath = rec?.imagePath || "";
     state.recipes = state.recipes.filter((r) => r.id !== id);
     state.mealPlan = state.mealPlan.filter((m) => m.recipeId !== id);
+    if (removedRecImgPath) {
+      deleteCloudImageIfUnreferenced(removedRecImgPath);
+    }
     if (selectedRecipeId === id) selectedRecipeId = null;
     saveState();
     closeModal("modal-recipe");
@@ -7172,8 +7364,11 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       lastCookedAt: !asVariant && existingRecipe ? existingRecipe.lastCookedAt || null : null,
       cookedCount: !asVariant && existingRecipe ? existingRecipe.cookedCount || 0 : 0,
       macrosPerPortion: normalizeMacrosObj(r?.macrosPerPortion) || existingRecipe?.macrosPerPortion || null,
-      imageDataUrl: !asVariant && existingRecipe ? existingRecipe.imageDataUrl || "" : "",
-      imagePath: !asVariant && existingRecipe ? existingRecipe.imagePath || "" : "",
+      imageDataUrl:
+        existingRecipe?.imageDataUrl && existingRecipe.imageDataUrl.startsWith("data:image/")
+          ? existingRecipe.imageDataUrl
+          : "",
+      imagePath: existingRecipe?.imagePath || "",
       kidsSideNote: String(r?.kidsSideNote ?? existingRecipe?.kidsSideNote ?? "").trim(),
       notes: String(r?.notes ?? existingRecipe?.notes ?? "").trim(),
       ingredients
@@ -7237,7 +7432,14 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     if (action === "close-recipe-detail") {
       selectedRecipeId = null;
       if (wakeLockActive) releaseCookingWakeLock();
-      renderRecipes();
+      if (recipeReturnSubTab && recipeReturnSubTab !== "cookbook") {
+        const ret = recipeReturnSubTab;
+        recipeReturnSubTab = null;
+        setRecipesSubTab(ret);
+      } else {
+        recipeReturnSubTab = null;
+        renderRecipes();
+      }
       return;
     }
 
@@ -7384,6 +7586,9 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       if (asVariant) {
         state.recipes.unshift(built);
         selectedRecipeId = built.id;
+        if (recipe.imagePath) {
+          cloneCloudImageToVariantInBackground(built, recipe.imagePath);
+        }
         showToast(`📑 Zapisano nowy wariant: „${built.name}”`);
       } else {
         const idx = state.recipes.findIndex((r) => r.id === recipe.id);
@@ -7448,7 +7653,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     if (action === "adj-portions") {
       const delta = Number(btn.dataset.delta);
       const curr = getTargetPortions(recipe);
-      recipePortionsMap[recipe.id] = Math.max(0.5, Number((curr + delta).toFixed(1)));
+      recipePortionsMap[recipe.id] = Math.max(1, Number((curr + delta).toFixed(1)));
       renderRecipes();
     } else if (action === "select-eaters-all") {
       const allIds = state.familyMembers.map((m) => m.id);
@@ -7505,7 +7710,13 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
         openModal("modal-image");
       }
     } else if (action === "plan-recipe") {
-      openPlanModal({ mode: "recipe", recipeId: recipe.id, dateStr: getDateStrWithOffset(0) });
+      const mc = recipe.mealCategory || guessRecipeMealCategory(recipe);
+      openPlanModal({
+        mode: "recipe",
+        recipeId: recipe.id,
+        dateStr: getDateStrWithOffset(0),
+        slot: inferSlotFromMealCategory(mc)
+      });
     } else if (action === "edit-recipe") {
       openRecipeModal(recipe.id);
     } else if (action === "add-recipe-missing") {
@@ -7514,7 +7725,11 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       const added = addEvaluatedMissingToShopping(evalRes.details, `Przepis: ${recipe.name}`);
       saveState();
       renderAll();
-      showToast(added > 0 ? `Dodano ${added} brakujących składników do zakupów` : "Braki są już na liście zakupów");
+      showToast(
+        added > 0
+          ? `Dodano ${added} ${pluralizePl(added, "brakujący składnik", "brakujące składniki", "brakujących składników")} do zakupów`
+          : "Braki są już na liście zakupów"
+      );
     } else if (action === "cook-recipe") {
       const targetPortions = getTargetPortions(recipe);
       const scale = targetPortions / (recipe.portions || 1);
@@ -7780,16 +7995,16 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     const newUnit = newAmt ? document.getElementById("shop-edit-unit").value : item.unit === "status" ? "status" : null;
     const newNote = document.getElementById("shop-edit-note").value.trim();
 
-    let finalImgData = pendingShopImage;
+    let finalImgData =
+      pendingShopImage && pendingShopImage.startsWith("data:image/") ? pendingShopImage : "";
     let finalImgPath = pendingShopImagePath;
-    if (pendingShopImage && pendingShopImage.startsWith("data:image/") && window.SpizarniaCloud?.getUser()) {
-      const uploaded = await window.SpizarniaCloud.uploadShopImage(item.id, pendingShopImage);
+    const prevShopImgPath = item.imagePath || "";
+    if (finalImgData && window.SpizarniaCloud?.getUser()) {
+      const uploaded = await window.SpizarniaCloud.uploadShopImage(item.id, finalImgData);
       if (uploaded?.path) {
         finalImgPath = uploaded.path;
         finalImgData = "";
       }
-    } else if (item.imagePath && !finalImgPath && window.SpizarniaCloud?.getUser()) {
-      window.SpizarniaCloud.deleteRecipeImage(item.imagePath);
     }
 
     item.name = newName;
@@ -7800,6 +8015,9 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     item.note = newNote;
     item.imageDataUrl = finalImgData;
     item.imagePath = finalImgPath;
+    if (prevShopImgPath && prevShopImgPath !== finalImgPath) {
+      deleteCloudImageIfUnreferenced(prevShopImgPath);
+    }
 
     // Remember category correction for future auto-categorization & update linked product
     const normKey = normSimple(newName);
@@ -7821,13 +8039,13 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
 
   document.getElementById("btn-delete-shop-item")?.addEventListener("click", () => {
     const id = document.getElementById("shop-edit-id").value;
-    const item = state.shoppingList.find((s) => s.id === id);
-    if (item?.imagePath && window.SpizarniaCloud?.getUser()) {
-      window.SpizarniaCloud.deleteRecipeImage(item.imagePath);
-    }
     const itemToDel = state.shoppingList.find((s) => s.id === id);
+    const removedShopImgPath = itemToDel?.imagePath || "";
     if (itemToDel) archiveShoppingItem(itemToDel, itemToDel.checked ? "bought" : "removed");
     state.shoppingList = state.shoppingList.filter((s) => s.id !== id);
+    if (removedShopImgPath) {
+      deleteCloudImageIfUnreferenced(removedShopImgPath);
+    }
     saveState();
     closeModal("modal-shop-item");
     renderAll();
@@ -7968,7 +8186,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     const count = state.shoppingList.filter((i) => i.listId === lid).length;
     const msg =
       count > 0
-        ? `Usunąć listę „${lst.name}”? (${count} pozycji zostanie przeniesionych na listę „${targetFallback.name}”)`
+        ? `Usunąć listę „${lst.name}”? (${count} ${pluralizePl(count, "pozycja zostanie przeniesiona", "pozycje zostaną przeniesione", "pozycji zostanie przeniesionych")} na listę „${targetFallback.name}”)`
         : `Usunąć listę „${lst.name}”?`;
     if (!(await askConfirm(msg))) return;
     state.shoppingList.forEach((i) => {
@@ -8033,7 +8251,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     });
     saveState();
     renderAll();
-    showToast(`Dodano ${added} produktów do listy zakupów`);
+    showToast(`Dodano ${added} ${pluralizePl(added, "produkt", "produkty", "produktów")} do listy zakupów`);
   });
 
   document.getElementById("manual-shopping-form").addEventListener("submit", (e) => {
@@ -8134,15 +8352,18 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     }
 
     if (e.target.id === "btn-clear-checked") {
+      const removedPaths = [];
       state.shoppingList = state.shoppingList.filter((i) => {
         const inActiveView =
           activeShoppingListId === "all" || (i.listId || DEFAULT_SHOPPING_LIST.id) === activeShoppingListId;
         if (inActiveView && i.checked) {
+          if (i.imagePath) removedPaths.push(i.imagePath);
           archiveShoppingItem(i, "bought");
           return false;
         }
         return true;
       });
+      removedPaths.forEach((p) => deleteCloudImageIfUnreferenced(p));
       saveState();
       renderAll();
       showToast("Wyczyszczono kupione pozycje (zapisano w Historii)");
@@ -8191,6 +8412,12 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
               prod.stock[loc] = Number(((Number(prod.stock?.[loc]) || 0) + amt).toFixed(2));
               locCounts[loc] = (locCounts[loc] || 0) + 1;
             }
+            if (!prod.imagePath && !prod.imageDataUrl) {
+              if (item.imagePath) prod.imagePath = item.imagePath;
+              else if (item.imageDataUrl && item.imageDataUrl.startsWith("data:image/")) {
+                prod.imageDataUrl = item.imageDataUrl;
+              }
+            }
             archiveShoppingItem(item, "bought");
             restocked++;
             return; // remove restocked item from shopping list
@@ -8198,13 +8425,15 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
         }
         remaining.push(item);
       });
+      const prevShopPaths = snapshotShopping.map((i) => i.imagePath).filter(Boolean);
       state.shoppingList = remaining;
+      prevShopPaths.forEach((p) => deleteCloudImageIfUnreferenced(p));
       saveState();
       renderAll();
       const where = Object.entries(locCounts)
         .map(([id, n]) => `${LOCATIONS.find((l) => l.id === id)?.label || id}: ${n}`)
         .join(", ");
-      showToast(`Dodano ${restocked} produktów do domu (${where})`, () => {
+      showToast(`Dodano ${restocked} ${pluralizePl(restocked, "produkt", "produkty", "produktów")} do domu (${where})`, () => {
         state.products = snapshotProducts;
         state.shoppingList = snapshotShopping;
         saveState();
@@ -8260,11 +8489,12 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
         openModal("modal-image");
       }
     } else if (action === "remove-shop-item") {
-      if (item.imagePath && window.SpizarniaCloud?.getUser()) {
-        window.SpizarniaCloud.deleteRecipeImage(item.imagePath);
-      }
+      const removedItemImgPath = item.imagePath || "";
       archiveShoppingItem(item, item.checked ? "bought" : "removed");
       state.shoppingList = state.shoppingList.filter((s) => s.id !== item.id);
+      if (removedItemImgPath) {
+        deleteCloudImageIfUnreferenced(removedItemImgPath);
+      }
       saveState();
       renderAll();
       showToast(`Usunięto „${item.name}” (zapisano w Historii)`);
@@ -8320,8 +8550,18 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       const loc = document.getElementById("restock-location").value;
       prod.stock[loc] = Number(((Number(prod.stock?.[loc]) || 0) + amt).toFixed(2));
     }
+    if (!prod.imagePath && !prod.imageDataUrl) {
+      if (item.imagePath) prod.imagePath = item.imagePath;
+      else if (item.imageDataUrl && item.imageDataUrl.startsWith("data:image/")) {
+        prod.imageDataUrl = item.imageDataUrl;
+      }
+    }
+    const restockedShopImgPath = item.imagePath || "";
     archiveShoppingItem(item, "bought");
     state.shoppingList = state.shoppingList.filter((s) => s.id !== shopId);
+    if (restockedShopImgPath) {
+      deleteCloudImageIfUnreferenced(restockedShopImgPath);
+    }
     saveState();
     closeModal("modal-restock");
     renderAll();
@@ -8706,7 +8946,7 @@ ${ctx}`;
         missing.length === 0
           ? "Masz wszystkie składniki na cały ten tydzień!"
           : added > 0
-          ? `Dodano ${added} brakujących składników z tygodnia do zakupów`
+          ? `Dodano ${added} ${pluralizePl(added, "brakujący składnik", "brakujące składniki", "brakujących składników")} z tygodnia do zakupów`
           : "Wszystkie braki z tego tygodnia są już na liście"
       );
       return;
@@ -8724,6 +8964,7 @@ ${ctx}`;
 
     const mealCard = e.target.closest(".calendar-meal-item.is-recipe");
     if (mealCard && mealCard.dataset.recId) {
+      recipeReturnSubTab = "plan";
       selectedRecipeId = mealCard.dataset.recId;
       setRecipesSubTab("cookbook");
       window.scrollTo({ top: 0, behavior: "smooth" });
@@ -8852,7 +9093,7 @@ ${ctx}`;
       summaryEl.textContent =
         empties.length === 0
           ? "✅ Brak pustych produktów ze stanem 0 (bez progu alertu) — w Spiżarni jest czysto."
-          : `Znaleziono ${empties.length} pustych pozycji ze stanem 0 i progiem alertu 0.`;
+          : `Znaleziono ${empties.length} ${pluralizePl(empties.length, "pustą pozycję", "puste pozycje", "pustych pozycji")} ze stanem 0 i progiem alertu 0.`;
     }
     if (btnEl) {
       btnEl.disabled = empties.length === 0;
@@ -8926,11 +9167,17 @@ ${ctx}`;
         });
       });
 
+      const removedZeroImgPaths = state.products
+        .filter((p) => idsToDelete.has(p.id) && p.imagePath)
+        .map((p) => p.imagePath);
       state.products = state.products.filter((p) => !idsToDelete.has(p.id));
+      removedZeroImgPaths.forEach((p) => deleteCloudImageIfUnreferenced(p));
       saveState();
       renderZeroStockCleanupSettings(false);
       renderAll();
-      showToast(`🧹 Usunięto ${idsToDelete.size} pustych kart ze Spiżarni`, () => {
+      showToast(
+        `🧹 Usunięto ${idsToDelete.size} ${pluralizePl(idsToDelete.size, "pustą kartę", "puste karty", "pustych kart")} ze Spiżarni`,
+        () => {
         state.products = snapshotProducts;
         state.recipes = snapshotRecipes;
         saveState();
@@ -9725,10 +9972,12 @@ ${ctx}`;
                 .join(", ")}</div>`
             : `<div style="font-size:0.77rem; color: var(--ok);">✅ Wszystko masz w domu</div>`;
 
+        const slotId = normalizeMealSlot(d.slot, `${d.mealName || ""} ${plan?.summary || ""}`);
+        const slotMeta = MEAL_SLOTS.find((ms) => ms.id === slotId) || MEAL_SLOTS[1];
         return `
           <div class="ai-day-card">
             <div class="ai-report-row-top">
-              <strong>${escapeHtml(d.day || getPolishDayName(d.dateStr))}: ${escapeHtml(d.mealName || "")}</strong>
+              <strong>${escapeHtml(d.day || getPolishDayName(d.dateStr))} (${slotMeta.icon} ${escapeHtml(slotMeta.label)}): ${escapeHtml(d.mealName || "")}</strong>
               ${d.isKeto ? `<span class="tag-pill tag-keto">🥑 Keto</span>` : ""}
             </div>
             ${macrosTag}
@@ -9749,12 +9998,12 @@ ${ctx}`;
 
     return `
       <div class="ai-output-box" style="padding:10px;">
-        <div class="ai-section-title">📅 Plan obiadów (zero marnowania)</div>
+        <div class="ai-section-title">📅 Plan posiłków (zero marnowania)</div>
         ${daysHtml || `<div class="muted">Brak dni w planie.</div>`}
         <div class="ai-recipe-footer-actions" style="margin-top:6px;">
           ${
             days.length > 0
-              ? `<button type="button" class="btn btn-sm btn-primary" data-ai-act="save-full-plan" data-msg-id="${msgId}">📅 Wstaw cały plan do Kalendarza (${days.length} dni)</button>`
+              ? `<button type="button" class="btn btn-sm btn-primary" data-ai-act="save-full-plan" data-msg-id="${msgId}">📅 Wstaw cały plan do Kalendarza (${days.length} ${pluralizePl(days.length, "dzień", "dni", "dni")})</button>`
               : ""
           }
           ${
@@ -9765,6 +10014,37 @@ ${ctx}`;
         </div>
       </div>
     `;
+  }
+
+  function normalizeMealSlot(rawSlot, fallbackText = "", matchedRecipe = null) {
+    const s = normSimple(rawSlot || "");
+    if (s) {
+      if (s === "sniadanie" || s.includes("sniad") || s.includes("breakfast")) return "sniadanie";
+      if (s === "kolacja" || s.includes("kolac") || s.includes("supper")) return "kolacja";
+      if (
+        s === "przekaska" ||
+        s.includes("przekas") ||
+        s.includes("deser") ||
+        s.includes("lunch") ||
+        s.includes("snack")
+      ) {
+        return "przekaska";
+      }
+      if (s === "obiad" || s.includes("obiad") || s.includes("zup")) return "obiad";
+    }
+    if (matchedRecipe) {
+      const mc = matchedRecipe.mealCategory || guessRecipeMealCategory(matchedRecipe);
+      return inferSlotFromMealCategory(mc);
+    }
+    const hint = normSimple(fallbackText || "");
+    if (hint) {
+      if (hint.includes("sniad")) return "sniadanie";
+      if (hint.includes("kolac")) return "kolacja";
+      if (hint.includes("przekas") || hint.includes("lunchbox") || hint.includes("do pracy") || hint.includes("deser")) {
+        return "przekaska";
+      }
+    }
+    return "obiad";
   }
 
   function renderAiEmbeddedAuditCard(audit) {
@@ -9825,7 +10105,7 @@ ${ctx}`;
       zeroItems.length > 0
         ? `
           <div class="ai-action-confirm-card">
-            <span>🧹 W Spiżarni masz <strong>${zeroItems.length}</strong> pustych kart ze stanem 0 (np. po starych przepisach).</span>
+            <span>🧹 W Spiżarni masz <strong>${zeroItems.length}</strong> ${pluralizePl(zeroItems.length, "pustą kartę", "puste karty", "pustych kart")} ze stanem 0 (np. po starych przepisach).</span>
             <button type="button" class="btn btn-sm btn-secondary" data-ai-act="open-zero-cleanup">Przejrzyj i wyczyść</button>
           </div>
         `
@@ -10008,7 +10288,11 @@ ${ctx}`;
       act._executed = true;
       saveState();
       renderAll();
-      showToast(added > 0 ? `🛒 Dopisano ${added} poz. na zakupy` : "Te pozycje są już na liście zakupów");
+      showToast(
+        added > 0
+          ? `🛒 Dopisano ${added} ${pluralizePl(added, "pozycję", "pozycje", "pozycji")} na zakupy`
+          : "Te pozycje są już na liście zakupów"
+      );
     } else if (act.type === "update_pantry") {
       const prod = findMatchingProduct(act.productName || "");
       if (!prod) {
@@ -10074,19 +10358,22 @@ ${ctx}`;
         act.dateStr && /^\d{4}-\d{2}-\d{2}$/.test(act.dateStr) ? act.dateStr : getDateStrWithOffset(0);
       const day = getPolishDayName(dateStr);
       const matchedRec = act.recipeId ? state.recipes.find((r) => r.id === act.recipeId) : null;
+      const slot = normalizeMealSlot(act.slot, `${act.label || ""} ${act.title || ""}`, matchedRec);
+      const slotMeta = MEAL_SLOTS.find((ms) => ms.id === slot) || MEAL_SLOTS[1];
       state.mealPlan.push({
         id: uid("mp"),
         recipeId: matchedRec ? matchedRec.id : null,
-        customTitle: matchedRec ? "" : act.title || "Obiad z AI",
+        customTitle: matchedRec ? "" : act.title || `${slotMeta.label} z AI`,
         dateStr,
         day,
+        slot,
         memberName: "",
         prepNote: act.prepNote || ""
       });
       act._executed = true;
       saveState();
       renderAll();
-      showToast(`📅 Dodano do Kalendarza obiadów (${day})`, () => focusMealPlanBox(), "Zobacz plan");
+      showToast(`📅 Dodano do Kalendarza (${day} — ${slotMeta.label})`, () => focusMealPlanBox(), "Zobacz plan");
     }
   }
 
@@ -10317,7 +10604,11 @@ ${ctx}`;
       calendarExpanded = true;
       closeModal("modal-meal-menu");
       renderAll();
-      showToast(`📅 Zapisano ${added} posiłków do Kalendarza!`, () => focusMealPlanBox(), "Zobacz plan");
+      showToast(
+        `📅 Zapisano ${added} ${pluralizePl(added, "posiłek", "posiłki", "posiłków")} do Kalendarza!`,
+        () => focusMealPlanBox(),
+        "Zobacz plan"
+      );
       return;
     }
 
@@ -10346,7 +10637,11 @@ ${ctx}`;
       });
       saveState();
       renderAll();
-      showToast(added > 0 ? `🛒 Dodano ${added} brakujących produktów do Zakupów` : "Wszystkie braki są już na liście zakupów");
+      showToast(
+        added > 0
+          ? `🛒 Dodano ${added} ${pluralizePl(added, "brakujący produkt", "brakujące produkty", "brakujących produktów")} do Zakupów`
+          : "Wszystkie braki są już na liście zakupów"
+      );
     }
   });
 
@@ -10541,6 +10836,9 @@ ${ctx}`;
         if (idx !== -1) state.recipes[idx] = stored;
       } else {
         state.recipes.unshift(stored);
+        if (asVariant && existingTarget?.imagePath) {
+          cloneCloudImageToVariantInBackground(stored, existingTarget.imagePath);
+        }
       }
       selectedRecipeId = stored.id;
       saveState();
@@ -10549,7 +10847,12 @@ ${ctx}`;
         closeModal("modal-ai-analyst");
         recipesSubTab = "plan";
         switchTab("recipes");
-        openPlanModal({ mode: "recipe", recipeId: stored.id, dateStr: getDateStrWithOffset(0) });
+        openPlanModal({
+          mode: "recipe",
+          recipeId: stored.id,
+          dateStr: getDateStrWithOffset(0),
+          slot: inferSlotFromMealCategory(stored.mealCategory || guessRecipeMealCategory(stored))
+        });
         showToast(`💾 Zapisano „${stored.name}” — wybierz dzień w Planie`);
       } else {
         closeModal("modal-ai-analyst");
@@ -10572,7 +10875,11 @@ ${ctx}`;
       const added = addEvaluatedMissingToShopping(evalRes.details, `Propozycja AI: ${tempStored.name}`);
       saveState();
       renderAll();
-      showToast(added > 0 ? `🛒 Dodano ${added} brakujących składników na zakupy` : "Te składniki są już na liście");
+      showToast(
+        added > 0
+          ? `🛒 Dodano ${added} ${pluralizePl(added, "brakujący składnik", "brakujące składniki", "brakujących składników")} na zakupy`
+          : "Te składniki są już na liście"
+      );
       return;
     }
 
@@ -10589,6 +10896,7 @@ ${ctx}`;
         if (!d?.mealName) return;
         const dateStr = d.dateStr && /^\d{4}-\d{2}-\d{2}$/.test(d.dateStr) ? d.dateStr : getDateStrWithOffset(idx);
         const dayName = getPolishDayName(dateStr);
+        const slot = normalizeMealSlot(d.slot, `${d.mealName || ""} ${msgObj.plan.summary || ""}`);
         const noteParts = [d.prepNote, d.kidsSide ? `👶 ${d.kidsSide}` : ""].filter(Boolean).join(" · ");
         state.mealPlan.push({
           id: uid("mp"),
@@ -10596,6 +10904,7 @@ ${ctx}`;
           customTitle: d.mealName,
           dateStr,
           day: dayName,
+          slot,
           memberName: "",
           prepNote: noteParts
         });
@@ -10604,7 +10913,7 @@ ${ctx}`;
       saveState();
       closeModal("modal-ai-analyst");
       focusMealPlanBox();
-      showToast(`📅 Wstawiono plan (${added} dni) do Kalendarza obiadów!`);
+      showToast(`📅 Wstawiono plan (${added} ${pluralizePl(added, "dzień", "dni", "dni")}) do Kalendarza!`);
       return;
     }
 
@@ -10614,6 +10923,8 @@ ${ctx}`;
       if (!d?.mealName) return;
       const dateStr = d.dateStr && /^\d{4}-\d{2}-\d{2}$/.test(d.dateStr) ? d.dateStr : getDateStrWithOffset(idx);
       const dayName = getPolishDayName(dateStr);
+      const slot = normalizeMealSlot(d.slot, `${d.mealName || ""} ${msgObj.plan.summary || ""}`);
+      const slotMeta = MEAL_SLOTS.find((ms) => ms.id === slot) || MEAL_SLOTS[1];
       const noteParts = [d.prepNote, d.kidsSide ? `👶 ${d.kidsSide}` : ""].filter(Boolean).join(" · ");
       state.mealPlan.push({
         id: uid("mp"),
@@ -10621,6 +10932,7 @@ ${ctx}`;
         customTitle: d.mealName,
         dateStr,
         day: dayName,
+        slot,
         memberName: "",
         prepNote: noteParts
       });
@@ -10628,7 +10940,11 @@ ${ctx}`;
       renderAll();
       btn.disabled = true;
       btn.textContent = "✓ W kalendarzu";
-      showToast(`📅 Dodano „${d.mealName}” (${dayName}) do Kalendarza`, () => focusMealPlanBox(), "Zobacz plan");
+      showToast(
+        `📅 Dodano „${d.mealName}” (${dayName} — ${slotMeta.label}) do Kalendarza`,
+        () => focusMealPlanBox(),
+        "Zobacz plan"
+      );
       return;
     }
 
@@ -10662,7 +10978,11 @@ ${ctx}`;
       });
       saveState();
       renderAll();
-      showToast(added > 0 ? `🛒 Dodano ${added} składników z planu AI na zakupy` : "Braki są już na liście zakupów");
+      showToast(
+        added > 0
+          ? `🛒 Dodano ${added} ${pluralizePl(added, "składnik", "składniki", "składników")} z planu AI na zakupy`
+          : "Braki są już na liście zakupów"
+      );
     }
   });
 
