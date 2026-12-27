@@ -60,6 +60,7 @@
             <p class="muted" id="pantry-summary-line">Ładowanie...</p>
           </div>
           <div class="header-btn-group">
+            <button type="button" class="btn btn-secondary" id="btn-scan-receipt-pantry" title="Zrób zdjęcie paragonu lub wrzuć screeny e-paragonu i rozłóż zakupy do domu">🧾 Paragon</button>
             <button class="btn btn-secondary" id="btn-scan-barcode" title="Zeskanuj kod kreskowy produktu aparatem">📷 Skanuj kod</button>
             <button class="btn btn-primary" id="btn-add-product">+ Dodaj produkt</button>
           </div>
@@ -193,6 +194,9 @@
           <div>
             <h2>Lista zakupów (w sklepie)</h2>
             <p class="muted">Braki z przepisów, kończące się zapasy i szybkie dopiski</p>
+          </div>
+          <div class="header-btn-group">
+            <button type="button" class="btn btn-primary" id="btn-scan-receipt-shopping" title="Zrób zdjęcie paragonu po zakupach — rozłożymy produkty do domu i zdejmiemy z listy">🧾 Skanuj paragon</button>
           </div>
         </div>
 
@@ -1779,6 +1783,120 @@
           <input type="search" id="global-search-input" placeholder="Wpisz produkt, np. mąka, jajka, mleko..." autocomplete="off" />
         </div>
         <div id="global-search-results" class="global-search-results"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Receipt Scanner (🧾 Skanuj paragon — AI OCR + Voice Filter) -->
+  <div id="modal-receipt" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="receipt-modal-title">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card modal-recipe-card modal-receipt-card">
+      <div class="modal-header">
+        <div class="modal-header-left">
+          <button type="button" class="btn btn-sm btn-secondary hidden" id="btn-receipt-back-photos">← Zdjęcia</button>
+          <h3 id="receipt-modal-title">🧾 Skanuj paragon</h3>
+        </div>
+        <button class="icon-btn modal-close" aria-label="Zamknij">✕</button>
+      </div>
+
+      <div class="modal-body receipt-modal-body">
+        <input type="file" id="receipt-camera-input" accept="image/*" capture="environment" hidden />
+        <input type="file" id="receipt-gallery-input" accept="image/*" multiple hidden />
+
+        <!-- STEP 1: PHOTO / E-RECEIPT PICKER -->
+        <div id="receipt-step-upload" class="receipt-step-view">
+          <p class="rec-choose-subtitle">
+            Zrób zdjęcie papierowego paragonu (długi paragon możesz złapać w 2–4 częściach z bliska) albo wybierz screeny e-paragonu z galerii (np. Moja Biedronka, Lidl Plus). Ceny i reklamówki zostaną pominięte, a zdjęcia nie są zapisywane w chmurze.
+          </p>
+
+          <div class="receipt-upload-grid">
+            <label class="rec-method-tile rec-method-photo" for="receipt-camera-input">
+              <span class="rec-method-icon">📸</span>
+              <div class="rec-method-body">
+                <strong>Zrób zdjęcie aparatem</strong>
+                <span>Otwiera od razu aparat w telefonie — wyraźne zbliżenie na listę pozycji</span>
+              </div>
+            </label>
+
+            <label class="rec-method-tile" for="receipt-gallery-input">
+              <span class="rec-method-icon">🖼️</span>
+              <div class="rec-method-body">
+                <strong>Wybierz z galerii / e-paragon</strong>
+                <span>Wybierz 1–5 zdjęć lub zrzutów ekranu z aplikacji sklepu (na PC działa też Ctrl+V)</span>
+              </div>
+            </label>
+          </div>
+
+          <div id="receipt-staged-wrap" class="receipt-staged-wrap hidden">
+            <div class="receipt-staged-header">
+              <strong id="receipt-staged-count">Wybrane zdjęcia (1/5)</strong>
+              <button type="button" class="link-mini-btn" id="btn-receipt-clear-photos">Wyczyść zdjęcia</button>
+            </div>
+            <div id="receipt-staged-thumbs" class="receipt-staged-thumbs"></div>
+            <div class="receipt-staged-more-row">
+              <label class="btn btn-sm btn-secondary file-btn" for="receipt-camera-input">📸 + Kolejna część (aparat)</label>
+              <label class="btn btn-sm btn-secondary file-btn" for="receipt-gallery-input">🖼️ + Dołóż z galerii</label>
+            </div>
+            <button type="button" class="btn btn-primary rec-save-big-btn" id="btn-receipt-run-ocr">
+              ✨ Odczytaj produkty z paragonu
+            </button>
+          </div>
+        </div>
+
+        <!-- STEP 2: AI LOADING -->
+        <div id="receipt-step-loading" class="receipt-step-view hidden">
+          <div class="rec-loading-box">
+            <div class="rec-loading-spinner">🧾</div>
+            <h4 id="receipt-loading-title">Odczytuję produkty z paragonu...</h4>
+            <p class="muted" id="receipt-loading-sub">
+              Tłumaczę skróty sklepowe, przeliczam gramatury i dopasowuję do Twojej Spiżarni oraz listy zakupów. Możesz zaczekać chwilę albo zamknąć okno — AI dokończy w tle.
+            </p>
+          </div>
+        </div>
+
+        <!-- STEP 3: REVIEW + HYBRID VOICE BAR + RESTOCK -->
+        <div id="receipt-step-review" class="receipt-step-view hidden">
+          <form id="form-receipt-voice" class="receipt-voice-box">
+            <div class="receipt-voice-top">
+              <strong>🎤 Szybkie poprawki głosem lub tekstem</strong>
+              <span class="muted">Np. „odrzuć 7days i wodę”, „kurczaka daj do zamrażarki”</span>
+            </div>
+            <div class="receipt-voice-row">
+              <div class="voice-input-wrap" style="flex:1; min-width:0;">
+                <input
+                  type="text"
+                  id="receipt-voice-input"
+                  enterkeyhint="done"
+                  placeholder="Kliknij 🎤 i powiedz co odrzucić lub zmienić..."
+                  autocomplete="off"
+                />
+                <button type="button" class="voice-btn" id="btn-receipt-voice-mic" title="Powiedz co odrzucić lub zmienić" aria-label="Powiedz co odrzucić lub zmienić">🎤</button>
+              </div>
+              <button type="submit" class="btn btn-sm btn-primary" id="btn-receipt-voice-apply">Zastosuj</button>
+            </div>
+            <div id="receipt-voice-feedback" class="receipt-voice-feedback hidden"></div>
+          </form>
+
+          <div class="receipt-review-toolbar">
+            <div class="receipt-review-meta" id="receipt-review-meta"></div>
+            <div class="receipt-review-bulk">
+              <button type="button" class="link-mini-btn" id="btn-receipt-toggle-all">Odznacz wszystkie</button>
+              <button type="button" class="link-mini-btn" id="btn-receipt-add-manual-row">+ Dopisz pozycję</button>
+            </div>
+          </div>
+
+          <div id="receipt-items-list" class="receipt-items-list"></div>
+
+          <div class="receipt-review-footer">
+            <div id="receipt-dest-summary" class="checked-dest-summary"></div>
+            <div class="receipt-footer-btns">
+              <button type="button" class="btn btn-secondary" id="btn-receipt-rescan">🔄 Nowy paragon</button>
+              <button type="button" class="btn btn-primary" id="btn-receipt-commit" style="flex:1; justify-content:center;">
+                📥 Dodaj do domu
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   </div>

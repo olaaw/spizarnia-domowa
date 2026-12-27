@@ -809,3 +809,158 @@ ${ctx}`;
 
   return callGeminiUnified(apiKey, [{ text: prompt }], { expectJson: true, temperature: 0.45 });
 }
+
+export async function callGeminiReceipt(state, apiKey, dataUrls) {
+  const arr = (Array.isArray(dataUrls) ? dataUrls : [dataUrls]).filter(Boolean).slice(0, 5);
+  const allowedCats = getAllCategories(state)
+    .map((c) => `"${c.key}"`)
+    .join(", ");
+
+  const existingProducts = (state?.products || [])
+    .slice(0, 180)
+    .map((p) => {
+      const pkg =
+        p.mode === "quantity" && p.unit === "szt." && p.packageAmount > 0 && p.packageUnit
+          ? `, 1 szt.=${formatNum(p.packageAmount)}${p.packageUnit}`
+          : "";
+      const u = p.mode === "status" ? "status (przyprawa/pojemnik)" : p.unit || "szt.";
+      return `- id:"${p.id}" | "${p.name}" | kat:"${p.category}" | jednostka:${u}${pkg}`;
+    })
+    .join("\n");
+
+  const openShopping = (state?.shoppingList || [])
+    .filter((i) => !i.checked)
+    .slice(0, 120)
+    .map((i) => {
+      const listObj = (state?.shoppingLists || []).find((l) => l.id === i.listId);
+      const listName = listObj ? listObj.name : "Ogólna";
+      const qty = i.amount && i.unit && i.unit !== "status" ? ` (${formatNum(i.amount)} ${i.unit})` : "";
+      return `- shopId:"${i.id}" | "${i.name}"${qty} | lista:"${listName}"`;
+    })
+    .join("\n");
+
+  const promptText = `Odczytaj wszystkie kupione produkty z ${
+    arr.length > 1
+      ? `tych ${arr.length} zdjęć / screenów paragonu (mogą to być kolejne części długiego paragonu z zakładką albo kolejne ekrany e-paragonu — połącz je w jedną listę i USUŃ zduplikowane pozycje powtarzające się na łączeniu zdjęć)`
+      : "tego zdjęcia / screena paragonu sklepowego"
+  }.
+
+ZASADY KRYTYCZNE:
+1. CAŁKOWICIE POMIŃ (nie dodawaj do "items"):
+   - reklamówki, torby zakupowe, siatki, opakowania zwrotne, kaucje za butelki/puszki,
+   - wiersze rabatów/opustów (np. "RABAT", "OPUST", "PROMOCJA"), sumy częściowe, kwoty PLN, podatki PTU/VAT, numery kart, płatności.
+   - Nie zwracaj żadnych cen ani kwot.
+2. ROZSZYFRUJ SKRÓTY PARAGONOWE na czyste, naturalne polskie nazwy produktów:
+   - Np. "SER MOZZAR.BIEDR.125G" -> "Mozzarella", "FILET KURCZ.LUZ" -> "Pierś z kurczaka", "PAP.TOAL.RUMIAN.8SZT" -> "Papier toaletowy", "ROGAL 7DAYS MAX 80G" -> "Rogalik 7Days".
+3. DOPASOWANIE DO SPIŻARNI UŻYTKOWNICZKI ("matchedProductId"):
+   - Jeśli pozycja z paragonu to ten sam produkt co na liście ISTNIEJĄCYCH PRODUKTÓW W DOMU poniżej, wpisz jego dokładne "id" w "matchedProductId", użyj jego nazwy w "name" oraz PRZELICZ kupioną ilość na jego jednostkę z domu!
+   - Np. jeśli w domu jest "Pierś z kurczaka" w "g", a na paragonie "0,642 kg", zwróć "amount": 642, "unit": "g". Jeśli w domu jest "Mozzarella" w "szt.", a na paragonie "2 x 125g", zwróć "amount": 2, "unit": "szt.".
+   - Jeśli produktu nie ma w domu, ustaw "matchedProductId": null.
+4. DOPASOWANIE DO LISTY ZAKUPÓW ("matchedShoppingId"):
+   - Jeśli kupiona pozycja odpowiada czemuś z AKTUALNEJ LISTY ZAKUPÓW poniżej (nawet pod ogólniejszą nazwą, np. na liście "rogalik" albo "chusteczki", a na paragonie "7DAYS" / "CHUST.DADA"), wpisz jej "shopId" w "matchedShoppingId". Każdą pozycję z listy zakupów dopasuj maksymalnie raz. W przeciwnym razie ustaw null.
+5. JEDNOSTKI I GRAMATURY DLA NOWYCH PRODUKTÓW (zakaz szklanek/łyżek!):
+   - Dozwolone "unit" dla mode="quantity": WYŁĄCZNIE "szt.", "g", "kg", "ml", "l".
+   - Produkty paczkowane / butelkowane / na sztuki (np. "Mozzarella 125g x 2", "Mleko 1L x 3", "Płyn do naczyń 500ml"): ustaw "mode": "quantity", "unit": "szt.", "amount": liczba kupionych sztuk (np. 2), a pojemność 1 opakowania wpisz w "packageAmount" (np. 125) i "packageUnit" ("g" / "ml" / "kg" / "l"). Jeśli gramatura nie jest znana, ustaw "packageAmount": null, "packageUnit": null.
+   - Produkty ważone luzem (np. warzywa, owoce, mięso/wędliny na wagę "0,642 kg"): ustaw "mode": "quantity", dokładną wagę (np. "amount": 642, "unit": "g" albo "amount": 0.64, "unit": "kg"), "packageAmount": null.
+   - Przyprawy i suszone zioła w torebkach/słoiczkach (np. "Papryka słodka 20g", "Oregano", "Pieprz czarny"): ustaw "category": "Przyprawy", "mode": "status", "unit": "status", "amount": liczba kupionych opakowań (np. 1 lub 2).
+6. KATEGORIE, MIEJSCA I WĘGLOWODANY (KETO):
+   - "category": wybierz jedną z: [${allowedCats}]. Produkty niespożywcze (środki czystości, ręczniki papierowe, proszki, kosmetyki) przypisz do "Chemia", a leki/plastry/suplementy do "Apteczka". Mrożonki i lody do "Mrożonki".
+   - "targetLocation": wybierz najlepsze miejsce w domu spośród: "lodowka", "spizarnia", "kuchnia", "zamrazarka" (nabiał/mięso/wędliny/świeże warzywa -> "lodowka"; mrożonki/lody -> "zamrazarka"; przyprawy -> "kuchnia"; sypkie/puszki/napoje/chemia/słodycze -> "spizarnia").
+   - Dla produktów spożywczych z mode="quantity" oszacuj realistyczne węglowodany netto w "carbsPerBase" oraz "carbsBasis" ("100g", "100ml" lub "1szt"). Dla Chemii, Apteczki i Przypraw ustaw null.
+
+ISTNIEJĄCE PRODUKTY W DOMU:
+${existingProducts || "- brak"}
+
+AKTUALNA LISTA ZAKUPÓW (do kupienia):
+${openShopping || "- pusta"}
+
+Zwróć WYŁĄCZNIE poprawny JSON po polsku o strukturze:
+{
+  "storeName": "Rozpoznana nazwa sklepu (np. Biedronka, Lidl) lub pusty string",
+  "items": [
+    {
+      "rawLine": "Krótki fragment z paragonu, np. SER MOZZAR.125G x2",
+      "name": "Mozzarella",
+      "matchedProductId": null,
+      "matchedShoppingId": null,
+      "category": "Nabiał",
+      "mode": "quantity",
+      "amount": 2,
+      "unit": "szt.",
+      "packageAmount": 125,
+      "packageUnit": "g",
+      "targetLocation": "lodowka",
+      "carbsPerBase": 2.2,
+      "carbsBasis": "100g"
+    }
+  ]
+}`;
+
+  const parts = [{ text: promptText }];
+  for (const url of arr) {
+    const match = String(url || "").match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+    if (match) {
+      parts.push({ inline_data: { mime_type: match[1], data: match[2] } });
+    }
+  }
+  if (parts.length < 2) throw new Error("Brak poprawnych zdjęć paragonu do odczytu");
+  return callGeminiUnified(apiKey, parts, { expectJson: true, temperature: 0.15, fast: true });
+}
+
+export async function callGeminiReceiptVoiceEdit(apiKey, currentRows, commandText) {
+  const rowsSummary = (currentRows || []).map((r) => ({
+    rowId: r.rowId,
+    name: r.name,
+    includeHome: Boolean(r.includeHome),
+    crossOffShopping: Boolean(r.crossOffShopping),
+    hasShoppingMatch: Boolean(r.matchedShoppingId),
+    mode: r.mode,
+    amount: r.amount,
+    unit: r.unit,
+    targetLocation: r.targetLocation,
+    category: r.category
+  }));
+
+  const prompt = `Użytkowniczka przegląda listę produktów odczytanych z paragonu przed dodaniem ich do domu i wydała polecenie głosowe / tekstowe:
+POLECENIE: "${String(commandText || "").trim()}"
+
+AKTUALNA LISTA POZYCJI Z PARAGONU (JSON):
+${JSON.stringify(rowsSummary, null, 2)}
+
+ZASADY INTERPRETACJI POLECENIA:
+1. "odrzuć X", "bez X", "usuń X", "zjadłam X", "nie dodawaj X":
+   - ustaw dla pasujących pozycji "includeHome": false.
+   - WAŻNE: NIE zmieniaj "crossOffShopping" na false przy zwykłym odrzuceniu z domu (bo produkt został kupiony na paragonie, np. zjedzony po drodze, więc nadal ma zniknąć z listy zakupów) — CHYBA ŻE użytkowniczka wyraźnie powie "zostaw X na liście zakupów" lub "to błąd odczytu / nie kupiłam X", wtedy ustaw także "crossOffShopping": false.
+2. "przywróć X", "jednak dodaj X", "zaznacz X": ustaw "includeHome": true.
+3. Zmiana miejsca ("X daj do zamrażarki / lodówki / spiżarni / kuchni"): zmień "targetLocation" na "zamrazarka", "lodowka", "spizarnia" lub "kuchnia".
+4. Podział pozycji ("połowę kurczaka do zamrażarki, połowę do lodówki" lub "1 mleko do lodówki, 2 do spiżarni"):
+   - zmodyfikuj ilość w oryginalnym wierszu i dodaj nową pozycję w tablicy "addedRows" z drugą częścią ilości i drugim "targetLocation" (skopiuj "sourceRowId" z dzielonego wiersza).
+5. Zmiana ilości, jednostki lub nazwy ("zmień ilość X na 3 szt.", "nazwij X jako..."): zaktualizuj odpowiednie pola ("unit" wyłącznie z: "szt.", "g", "kg", "ml", "l", "status").
+
+Zwróć WYŁĄCZNIE poprawny JSON po polsku:
+{
+  "summary": "Krótkie potwierdzenie co zmieniono (1 zdanie, np. Odznaczono Rogalik 7Days i przeniesiono Pierś z kurczaka do Zamrażarki)",
+  "updates": [
+    {
+      "rowId": "id_wiersza",
+      "includeHome": false,
+      "crossOffShopping": true,
+      "name": "Opcjonalnie poprawiona nazwa",
+      "amount": 2,
+      "unit": "szt.",
+      "targetLocation": "lodowka"
+    }
+  ],
+  "addedRows": [
+    {
+      "sourceRowId": "id_dzielonego_wiersza",
+      "name": "Nazwa",
+      "amount": 1,
+      "unit": "szt.",
+      "targetLocation": "zamrazarka"
+    }
+  ]
+}`;
+
+  return callGeminiUnified(apiKey, [{ text: prompt }], { expectJson: true, temperature: 0.15, fast: true });
+}

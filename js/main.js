@@ -42,7 +42,9 @@ import {
   parseSingleIngredientInput,
   parseVoiceShoppingInput,
   pluralizePl,
+  polishWordsMatch,
   splitRecipeSteps,
+  tokenizeMeaningful,
   uid
 } from "./utils.js";
 import { createVoiceController } from "./voice.js";
@@ -134,6 +136,10 @@ window.__SPIZARNIA_BOOTED__ = true;
     Gemini.callGeminiCookingStepHelp(state, apiKey, recipe, stepIdx, stepText, question);
   const callGeminiGenerateFullMenu = (apiKey, opts) =>
     Gemini.callGeminiGenerateFullMenu(state, apiKey, opts);
+  const callGeminiReceipt = (apiKey, dataUrls) =>
+    Gemini.callGeminiReceipt(state, apiKey, dataUrls);
+  const callGeminiReceiptVoiceEdit = (apiKey, rows, cmd) =>
+    Gemini.callGeminiReceiptVoiceEdit(apiKey, rows, cmd);
   const buildAiContextSummary = () => Gemini.buildAiContextSummary(state, getAiAudienceInstruction());
 
   function archiveShoppingItem(item, reason = "removed") {
@@ -11874,6 +11880,1040 @@ ${ctx}`;
 
   attachReorderInteractions("pantry-list");
   attachReorderInteractions("shopping-list");
+
+  // ==========================================================================
+  // Etap 21: Skanowanie paragonu (AI OCR + hybrydowy mikrofon + rozkładanie)
+  // ==========================================================================
+  let pendingReceiptImages = []; // max 5 compressed dataUrls (memory-only, never stored in cloud)
+  let receiptParsedRows = [];
+  let receiptStoreName = "";
+  let receiptModalStep = "upload"; // upload | loading | review
+  let receiptOcrInFlight = false;
+  let openReceiptLocPickerId = null;
+
+  function setReceiptModalStep(step) {
+    receiptModalStep = step;
+    ["upload", "loading", "review"].forEach((s) => {
+      document.getElementById(`receipt-step-${s}`)?.classList.toggle("hidden", s !== step);
+    });
+    const backBtn = document.getElementById("btn-receipt-back-photos");
+    if (backBtn) {
+      backBtn.classList.toggle("hidden", step !== "review");
+    }
+  }
+
+  function resetReceiptScannerState() {
+    pendingReceiptImages = [];
+    receiptParsedRows = [];
+    receiptStoreName = "";
+    openReceiptLocPickerId = null;
+    const voiceIn = document.getElementById("receipt-voice-input");
+    if (voiceIn) voiceIn.value = "";
+    const fb = document.getElementById("receipt-voice-feedback");
+    if (fb) {
+      fb.textContent = "";
+      fb.classList.add("hidden");
+    }
+    renderReceiptStagedPhotos();
+    setReceiptModalStep("upload");
+  }
+
+  function openReceiptModal() {
+    if (receiptOcrInFlight) {
+      setReceiptModalStep("loading");
+    } else if (receiptParsedRows.length > 0) {
+      setReceiptModalStep("review");
+      renderReceiptReviewList();
+    } else {
+      renderReceiptStagedPhotos();
+      setReceiptModalStep("upload");
+    }
+    openModal("modal-receipt");
+  }
+
+  function renderReceiptStagedPhotos() {
+    const wrap = document.getElementById("receipt-staged-wrap");
+    const countEl = document.getElementById("receipt-staged-count");
+    const thumbsEl = document.getElementById("receipt-staged-thumbs");
+    const runBtn = document.getElementById("btn-receipt-run-ocr");
+    if (!wrap || !thumbsEl) return;
+
+    if (pendingReceiptImages.length === 0) {
+      wrap.classList.add("hidden");
+      thumbsEl.innerHTML = "";
+      return;
+    }
+
+    wrap.classList.remove("hidden");
+    if (countEl) {
+      countEl.textContent = `Zdjęcia do odczytu (${pendingReceiptImages.length}/5)`;
+    }
+    if (runBtn) {
+      runBtn.textContent =
+        pendingReceiptImages.length > 1
+          ? `✨ Odczytaj produkty z ${pendingReceiptImages.length} zdjęć`
+          : "✨ Odczytaj produkty z paragonu";
+    }
+    thumbsEl.innerHTML = pendingReceiptImages
+      .map(
+        (src, idx) => `
+          <div class="receipt-thumb-card">
+            <img src="${src}" alt="Część paragonu ${idx + 1}" />
+            <span class="receipt-thumb-index">#${idx + 1}</span>
+            <button type="button" class="receipt-thumb-remove" data-remove-receipt-img="${idx}" title="Usuń to zdjęcie">✕</button>
+          </div>
+        `
+      )
+      .join("");
+  }
+
+  async function addReceiptImageFiles(fileList) {
+    const files = Array.from(fileList || []).filter((f) => f && f.type && f.type.startsWith("image/"));
+    if (!files.length) return;
+    const slotsLeft = 5 - pendingReceiptImages.length;
+    if (slotsLeft <= 0) {
+      showToast("Możesz dodać maksymalnie 5 zdjęć jednego paragonu");
+      return;
+    }
+    for (const file of files.slice(0, slotsLeft)) {
+      try {
+        const compressed = await compressImage(file, 1500, 0.84, 3200);
+        if (compressed) pendingReceiptImages.push(compressed);
+      } catch {
+        showToast("Nie udało się wczytać zdjęcia paragonu");
+      }
+    }
+    renderReceiptStagedPhotos();
+  }
+
+  function normalizePhoneticReceiptAliases(str) {
+    return normSimple(str)
+      .replace(/\bseven\s*days\b/g, "7days")
+      .replace(/\bsevendays\b/g, "7days")
+      .replace(/\b7\s+days\b/g, "7days");
+  }
+
+  function doesReceiptTextMatchName(queryText, targetName) {
+    const qNorm = normalizePhoneticReceiptAliases(queryText);
+    const tNorm = normalizePhoneticReceiptAliases(targetName);
+    if (!qNorm || !tNorm) return false;
+    const qCompact = qNorm.replace(/[^a-z0-9]/g, "");
+    const tCompact = tNorm.replace(/[^a-z0-9]/g, "");
+    if (qCompact.length >= 3 && (tCompact.includes(qCompact) || qCompact.includes(tCompact))) {
+      return true;
+    }
+    const qTokens = tokenizeMeaningful(qNorm);
+    const tTokens = tokenizeMeaningful(tNorm);
+    if (!qTokens.length || !tTokens.length) return false;
+    return qTokens.every((qt) =>
+      tTokens.some((tt) => polishWordsMatch(qt, tt) || (qt.length >= 4 && tt.includes(qt)))
+    );
+  }
+
+  function findBestShoppingMatchForReceiptItem(itemName, rawLine, claimedShopIds, preferredListId) {
+    const openItems = (state.shoppingList || []).filter((s) => !s.checked && !claimedShopIds.has(s.id));
+    if (!openItems.length) return null;
+
+    const candidates = [
+      ...openItems.filter((s) => (s.listId || DEFAULT_SHOPPING_LIST.id) === preferredListId),
+      ...openItems.filter((s) => (s.listId || DEFAULT_SHOPPING_LIST.id) !== preferredListId)
+    ];
+
+    for (const shopItem of candidates) {
+      if (
+        doesReceiptTextMatchName(shopItem.name, itemName) ||
+        doesReceiptTextMatchName(itemName, shopItem.name) ||
+        (rawLine && doesReceiptTextMatchName(shopItem.name, rawLine))
+      ) {
+        return shopItem;
+      }
+    }
+    return null;
+  }
+
+  function buildReceiptReviewRows(parsed) {
+    const validCats = new Set(getAllCategories().map((c) => c.key));
+    const validUnits = new Set(["szt.", "g", "kg", "ml", "l"]);
+    const validLocs = new Set(LOCATIONS.map((l) => l.id));
+    const validCarbsBases = new Set(["100g", "100ml", "1szt"]);
+    const claimedShopIds = new Set();
+
+    const detectedStore = String(parsed?.storeName || "").trim();
+    receiptStoreName = detectedStore;
+
+    let preferredListId = getTargetShoppingListId();
+    if (detectedStore) {
+      const storeNorm = normSimple(detectedStore);
+      const byStore = (state.shoppingLists || []).find((l) => {
+        const ln = normSimple(l.name);
+        return ln && (ln.includes(storeNorm) || storeNorm.includes(ln));
+      });
+      if (byStore) preferredListId = byStore.id;
+    }
+
+    const rawItems = Array.isArray(parsed?.items) ? parsed.items : [];
+    const rows = [];
+
+    rawItems.forEach((raw) => {
+      const cleanName = String(raw?.name || "").trim();
+      if (!cleanName) return;
+      const capName = cleanName.charAt(0).toUpperCase() + cleanName.slice(1);
+
+      let matchedProd = raw?.matchedProductId ? getProductById(raw.matchedProductId) : null;
+      if (!matchedProd) {
+        matchedProd = findMatchingProduct(capName);
+      }
+
+      let matchedShop = null;
+      if (raw?.matchedShoppingId && !claimedShopIds.has(raw.matchedShoppingId)) {
+        const candidate = (state.shoppingList || []).find((s) => s.id === raw.matchedShoppingId && !s.checked);
+        if (candidate) matchedShop = candidate;
+      }
+      if (!matchedShop && matchedProd) {
+        const byProd = (state.shoppingList || []).find(
+          (s) => !s.checked && !claimedShopIds.has(s.id) && s.productId === matchedProd.id
+        );
+        if (byProd) matchedShop = byProd;
+      }
+      if (!matchedShop) {
+        matchedShop = findBestShoppingMatchForReceiptItem(capName, raw?.rawLine, claimedShopIds, preferredListId);
+      }
+      if (matchedShop) {
+        claimedShopIds.add(matchedShop.id);
+      }
+
+      let cat = matchedProd
+        ? migrateCategoryName(matchedProd.category, matchedProd.name)
+        : validCats.has(raw?.category)
+        ? raw.category
+        : migrateCategoryName(guessCategoryByName(capName), capName);
+      if (!validCats.has(cat)) cat = "Inne";
+
+      const isStatus =
+        matchedProd?.mode === "status" ||
+        cat === "Przyprawy" ||
+        raw?.mode === "status" ||
+        raw?.unit === "status";
+
+      let unit = isStatus
+        ? "status"
+        : validUnits.has(raw?.unit)
+        ? raw.unit
+        : matchedProd?.unit && validUnits.has(matchedProd.unit)
+        ? matchedProd.unit
+        : "szt.";
+
+      let amount = Number(raw?.amount);
+      if (!amount || Number.isNaN(amount) || amount <= 0) amount = 1;
+
+      const pkgAmt =
+        !isStatus && Number(raw?.packageAmount) > 0 ? Number(Number(raw.packageAmount).toFixed(2)) : null;
+      const pkgUnit =
+        pkgAmt && ["g", "kg", "ml", "l"].includes(raw?.packageUnit) ? raw.packageUnit : null;
+
+      if (!isStatus && matchedProd && matchedProd.mode === "quantity" && validUnits.has(matchedProd.unit)) {
+        if (unit !== matchedProd.unit) {
+          let converted = convertForProduct(amount, unit, matchedProd.unit, matchedProd);
+          if ((converted === null || converted <= 0) && unit === "szt." && pkgAmt && pkgUnit) {
+            converted = convertAmount(amount * pkgAmt, pkgUnit, matchedProd.unit);
+          }
+          if (converted !== null && converted > 0) {
+            amount = Number(converted.toFixed(2));
+            unit = matchedProd.unit;
+          }
+        }
+      }
+
+      let targetLocation = "spizarnia";
+      if (isStatus) {
+        if (matchedShop?.targetLocation && validLocs.has(matchedShop.targetLocation)) {
+          targetLocation = matchedShop.targetLocation;
+        } else if (matchedProd) {
+          targetLocation = matchedProd.status === "ok" ? "spizarnia" : matchedProd.location || "kuchnia";
+        } else {
+          targetLocation = "kuchnia";
+        }
+      } else if (matchedShop?.targetLocation && validLocs.has(matchedShop.targetLocation)) {
+        targetLocation = matchedShop.targetLocation;
+      } else if (matchedProd) {
+        targetLocation = getPreferredLocation(matchedProd);
+      } else if (validLocs.has(raw?.targetLocation)) {
+        targetLocation = raw.targetLocation;
+      } else {
+        targetLocation = getDefaultLocationForCategory(cat);
+      }
+
+      const rawCarbs =
+        raw?.carbsPerBase !== null && raw?.carbsPerBase !== undefined && raw?.carbsPerBase !== ""
+          ? Number(raw.carbsPerBase)
+          : null;
+      const carbsPerBase =
+        !isStatus && rawCarbs !== null && !Number.isNaN(rawCarbs) && rawCarbs >= 0
+          ? Number(rawCarbs.toFixed(1))
+          : null;
+      const carbsBasis = validCarbsBases.has(raw?.carbsBasis)
+        ? raw.carbsBasis
+        : getDefaultCarbsBasis(unit, pkgAmt, pkgUnit);
+
+      rows.push({
+        rowId: uid("rcp"),
+        rawLine: String(raw?.rawLine || "").trim(),
+        name: matchedProd ? matchedProd.name : capName,
+        matchedProductId: matchedProd ? matchedProd.id : null,
+        matchedShoppingId: matchedShop ? matchedShop.id : null,
+        category: isStatus ? "Przyprawy" : cat,
+        mode: isStatus ? "status" : "quantity",
+        amount: isStatus ? Math.max(1, Math.round(amount)) : Number(amount.toFixed(2)),
+        unit,
+        packageAmount: pkgAmt,
+        packageUnit: pkgUnit,
+        targetLocation,
+        carbsPerBase,
+        carbsBasis,
+        includeHome: true,
+        crossOffShopping: Boolean(matchedShop)
+      });
+    });
+
+    return rows;
+  }
+
+  function showReceiptVoiceFeedback(msg) {
+    const fb = document.getElementById("receipt-voice-feedback");
+    if (!fb) return;
+    if (!msg) {
+      fb.textContent = "";
+      fb.classList.add("hidden");
+      return;
+    }
+    fb.textContent = msg;
+    fb.classList.remove("hidden");
+  }
+
+  function renderReceiptReviewList() {
+    const listEl = document.getElementById("receipt-items-list");
+    const metaEl = document.getElementById("receipt-review-meta");
+    const toggleAllBtn = document.getElementById("btn-receipt-toggle-all");
+    const summaryEl = document.getElementById("receipt-dest-summary");
+    const commitBtn = document.getElementById("btn-receipt-commit");
+    if (!listEl) return;
+
+    const includedRows = receiptParsedRows.filter((r) => r.includeHome);
+    const crossedShopRows = receiptParsedRows.filter((r) => r.matchedShoppingId && r.crossOffShopping);
+
+    if (metaEl) {
+      const storeHtml = receiptStoreName
+        ? `<span class="receipt-store-pill">🏪 ${escapeHtml(receiptStoreName)}</span>`
+        : "";
+      metaEl.innerHTML = `${storeHtml}<span>Pozycji: <strong>${receiptParsedRows.length}</strong> (do domu: <strong>${includedRows.length}</strong>)</span>`;
+    }
+
+    if (toggleAllBtn) {
+      const allSelected = receiptParsedRows.length > 0 && includedRows.length === receiptParsedRows.length;
+      toggleAllBtn.textContent = allSelected ? "Odznacz wszystkie" : "Zaznacz wszystkie";
+    }
+
+    if (receiptParsedRows.length === 0) {
+      listEl.innerHTML = `<div class="empty-state">Nie rozpoznano produktów na tym zdjęciu — spróbuj zrobić wyraźniejsze zbliżenie lub dopisz pozycję ręcznie.</div>`;
+    } else {
+      listEl.innerHTML = receiptParsedRows
+        .map((row) => {
+          const locMeta = LOCATIONS.find((l) => l.id === row.targetLocation) || LOCATIONS[2];
+          const isPickerOpen = openReceiptLocPickerId === row.rowId;
+          const matchedProd = row.matchedProductId ? getProductById(row.matchedProductId) : null;
+          const matchedShop = row.matchedShoppingId
+            ? (state.shoppingList || []).find((s) => s.id === row.matchedShoppingId)
+            : null;
+          const shopListObj = matchedShop ? getShoppingListById(matchedShop.listId) : null;
+          const shopListSuffix =
+            shopListObj && state.shoppingLists.length > 1 ? ` (${escapeHtml(shopListObj.name)})` : "";
+
+          const qtyHtml =
+            row.mode === "status"
+              ? `<div class="receipt-qty-wrap">
+                  <span class="receipt-meta-tag">🧂 Przyprawa${row.amount > 1 ? ` ×${row.amount}` : ""}</span>
+                </div>`
+              : `<div class="receipt-qty-wrap">
+                  <input type="number" class="receipt-amt-input" data-receipt-field="amount" value="${escapeHtml(formatNum(row.amount))}" min="0.01" step="any" aria-label="Ilość" />
+                  <select class="receipt-unit-select" data-receipt-field="unit" aria-label="Jednostka">
+                    ${["szt.", "g", "kg", "ml", "l"]
+                      .map((u) => `<option value="${u}" ${row.unit === u ? "selected" : ""}>${u}</option>`)
+                      .join("")}
+                  </select>
+                </div>`;
+
+          const pkgTagHtml =
+            row.mode === "quantity" && row.unit === "szt." && row.packageAmount > 0 && row.packageUnit
+              ? `<span class="receipt-meta-tag">1 szt. = ${formatNum(row.packageAmount)} ${escapeHtml(row.packageUnit)}</span>`
+              : "";
+
+          const homeMatchHtml = matchedProd
+            ? `<span class="receipt-meta-tag">🏠 W domu</span>`
+            : `<span class="receipt-meta-tag">${escapeHtml(row.category || "Inne")}</span>`;
+
+          let shopMatchHtml = "";
+          if (matchedShop) {
+            if (row.crossOffShopping) {
+              shopMatchHtml = `
+                <span class="receipt-meta-tag is-shop-match">
+                  🛒 Zdejmie z listy: „${escapeHtml(matchedShop.name)}”${shopListSuffix}
+                  <button type="button" class="receipt-shop-toggle-btn" data-receipt-action="toggle-shop-cross">Zostaw na liście</button>
+                </span>
+              `;
+            } else {
+              shopMatchHtml = `
+                <span class="receipt-meta-tag is-shop-kept">
+                  ↩️ Zostaje na liście: „${escapeHtml(matchedShop.name)}”
+                  <button type="button" class="receipt-shop-toggle-btn" data-receipt-action="toggle-shop-cross">Zdejmij jako kupione</button>
+                </span>
+              `;
+            }
+          }
+
+          const locPillLabel =
+            row.mode === "status" && row.targetLocation === "spizarnia"
+              ? `Do domu: → 📦 Zapas w Spiżarni ▾`
+              : row.mode === "status" && row.targetLocation === "kuchnia"
+              ? `Do domu: → 🥣 Pojemnik w Kuchni ▾`
+              : `Do domu: → ${locMeta.icon} ${escapeHtml(locMeta.label)} ▾`;
+
+          const locControlHtml = row.includeHome
+            ? `
+              <button type="button" class="shop-target-loc-pill" data-receipt-action="pick-loc" style="margin-top:0;">
+                ${locPillLabel}
+              </button>
+              ${
+                isPickerOpen
+                  ? `<div class="shop-loc-picker-inline" style="width:100%;">
+                      ${LOCATIONS.map(
+                        (l) =>
+                          `<button type="button" class="chip ${l.id === row.targetLocation ? "active" : ""}" data-receipt-action="set-loc" data-loc="${l.id}">${l.icon} ${escapeHtml(l.label)}</button>`
+                      ).join("")}
+                    </div>`
+                  : ""
+              }
+            `
+            : `<span class="receipt-meta-tag">🚫 Pominięte (nie trafi do domu)</span>`;
+
+          return `
+            <div class="receipt-item-card ${row.includeHome ? "" : "is-excluded"}" data-receipt-row-id="${row.rowId}">
+              <div class="receipt-item-main">
+                <input type="checkbox" class="receipt-home-cb" data-receipt-action="toggle-home" ${row.includeHome ? "checked" : ""} title="Zaznacz, aby dodać do domu" />
+                <input type="text" class="receipt-name-input" data-receipt-field="name" value="${escapeHtml(row.name)}" placeholder="Nazwa produktu" />
+                ${qtyHtml}
+              </div>
+              <div class="receipt-item-sub">
+                ${locControlHtml}
+                ${pkgTagHtml}
+                ${homeMatchHtml}
+                ${shopMatchHtml}
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+    }
+
+    const destCounts = {};
+    includedRows.forEach((r) => {
+      destCounts[r.targetLocation] = (destCounts[r.targetLocation] || 0) + 1;
+    });
+    const destText = LOCATIONS.filter((l) => destCounts[l.id] > 0)
+      .map((l) => `${l.icon} ${l.label} (${destCounts[l.id]})`)
+      .join(" · ");
+
+    const summaryParts = [];
+    if (destText) summaryParts.push(`📍 Trafią do domu: <strong>${destText}</strong>`);
+    if (crossedShopRows.length > 0) {
+      summaryParts.push(`🛒 Zdejmie z listy zakupów: <strong>${crossedShopRows.length}</strong>`);
+    }
+    if (summaryEl) {
+      summaryEl.innerHTML = summaryParts.join(" &nbsp;·&nbsp; ") || "Brak zaznaczonych pozycji do zapisania.";
+    }
+
+    if (commitBtn) {
+      if (includedRows.length > 0) {
+        commitBtn.disabled = false;
+        commitBtn.textContent = `📥 Dodaj do domu (${includedRows.length})`;
+      } else if (crossedShopRows.length > 0) {
+        commitBtn.disabled = false;
+        commitBtn.textContent = `✅ Zdejmij kupione z listy (${crossedShopRows.length})`;
+      } else {
+        commitBtn.disabled = true;
+        commitBtn.textContent = "📥 Dodaj do domu (0)";
+      }
+    }
+  }
+
+  async function runReceiptOcr() {
+    if (pendingReceiptImages.length === 0) {
+      showToast("Najpierw zrób zdjęcie lub wybierz screen paragonu");
+      return;
+    }
+    const apiKey = (localStorage.getItem(GEMINI_KEY_STORAGE) || "").trim();
+    if (!apiKey) {
+      closeModal("modal-receipt");
+      requireGeminiKeyOrOpenSettings();
+      return;
+    }
+
+    receiptOcrInFlight = true;
+    showReceiptVoiceFeedback("");
+    const titleEl = document.getElementById("receipt-loading-title");
+    if (titleEl) {
+      titleEl.textContent =
+        pendingReceiptImages.length > 1
+          ? `Odczytuję paragon z ${pendingReceiptImages.length} zdjęć...`
+          : "Odczytuję produkty z paragonu...";
+    }
+    setReceiptModalStep("loading");
+    startBgAiJob("modal-receipt", "⏳ Odczytuję paragon w tle...", "✨ Paragon odczytany — sprawdź i dodaj do domu");
+
+    let ok = false;
+    try {
+      const parsed = await callGeminiReceipt(apiKey, pendingReceiptImages);
+      receiptParsedRows = buildReceiptReviewRows(parsed);
+      ok = true;
+      setReceiptModalStep("review");
+      renderReceiptReviewList();
+      if (isBgTargetVisible("modal-receipt")) {
+        showToast(
+          `🧾 Rozpoznano ${receiptParsedRows.length} ${pluralizePl(receiptParsedRows.length, "pozycję", "pozycje", "pozycji")} z paragonu`
+        );
+      }
+    } catch (err) {
+      showToast(`Błąd odczytu paragonu: ${err.message}`);
+      setReceiptModalStep("upload");
+    } finally {
+      receiptOcrInFlight = false;
+      finishBgAiJob("modal-receipt", ok);
+    }
+  }
+
+  function tryApplyLocalReceiptCommand(rawText) {
+    const cleaned = String(rawText || "").trim();
+    if (!cleaned || !receiptParsedRows.length) return null;
+
+    // Fall back to Gemini AI if command mentions splitting, quantities, numbers with units, or shopping list overrides
+    const normFull = normSimple(cleaned);
+    if (
+      /\b(polow|czes|dziel|podziel|sztuk|gram|kilo|litr|ml\b|kg\b|zostaw na liscie|na liscie|zmien nazw|nazwij)\b/.test(
+        normFull
+      )
+    ) {
+      return null;
+    }
+
+    const clauses = cleaned
+      .split(/\s*(?:,|;|\boraz\b|\ba takze\b|\bi potem\b|\ba\s+(?=[a-ząćęłńóśźż0-9]))\s*/i)
+      .map((c) => c.trim())
+      .filter(Boolean);
+    if (!clauses.length) return null;
+
+    const detectLoc = (s) => {
+      const n = normSimple(s);
+      if (/\b(do\s+)?zamrazar/.test(n)) return "zamrazarka";
+      if (/\b(do\s+)?lodowk/.test(n)) return "lodowka";
+      if (/\b(do\s+)?spizarn/.test(n)) return "spizarnia";
+      if (/\b(do\s+)?kuchni/.test(n)) return "kuchnia";
+      return null;
+    };
+
+    const actions = [];
+    for (const clause of clauses) {
+      const nc = normSimple(clause);
+      const loc = detectLoc(nc);
+
+      if (/^(odrzuc|usun|bez|pomin|odznacz|nie dodawaj|wywal|skasuj|zjadlam|zjadlem|zjedlismy|wypilam|wypilem)\b/.test(nc)) {
+        const targetPart = clause
+          .replace(/^(odrzuć|odrzuc|usuń|usun|bez|pomiń|pomin|odznacz|nie dodawaj|wywal|skasuj|zjadłam|zjadlam|zjadłem|zjadlem|zjedliśmy|zjedlismy|wypiłam|wypilam|wypiłem|wypilem)\s+/i, "")
+          .trim();
+        const subTargets = targetPart.split(/\s+(?:i|oraz)\s+|\s*,\s*/i).map((x) => x.trim()).filter(Boolean);
+        if (!subTargets.length) return null;
+        actions.push({ type: "exclude", targets: subTargets });
+      } else if (/^(przywroc|zaznacz|dodaj|wlacz)\b/.test(nc) && !loc) {
+        const targetPart = clause.replace(/^(przywróć|przywroc|zaznacz|dodaj|włącz|wlacz)\s+/i, "").trim();
+        const subTargets = targetPart.split(/\s+(?:i|oraz)\s+|\s*,\s*/i).map((x) => x.trim()).filter(Boolean);
+        if (!subTargets.length) return null;
+        actions.push({ type: "include", targets: subTargets });
+      } else if (loc) {
+        const targetPart = clause
+          .replace(/\b(daj|przenieś|przenies|wrzuć|wrzuc|wstaw|schowaj|przestaw)?\s*(do|w)\s+(zamrażarki|zamrazarki|zamrażarkę|lodówki|lodowki|lodówkę|spiżarni|spizarni|spiżarnię|kuchni|kuchnię)\b/gi, "")
+          .trim();
+        const subTargets = targetPart.split(/\s+(?:i|oraz)\s+|\s*,\s*/i).map((x) => x.trim()).filter(Boolean);
+        if (!subTargets.length) return null;
+        actions.push({ type: "move", loc, targets: subTargets });
+      } else {
+        return null;
+      }
+    }
+
+    const plannedChanges = [];
+    for (const act of actions) {
+      for (const t of act.targets) {
+        const matches = receiptParsedRows.filter((r) => doesReceiptTextMatchName(t, r.name) || (r.rawLine && doesReceiptTextMatchName(t, r.rawLine)));
+        if (matches.length === 0) {
+          return null; // Let Gemini fuzzy semantic matcher resolve it
+        }
+        plannedChanges.push({ act, matches });
+      }
+    }
+
+    const excludedNames = [];
+    const includedNames = [];
+    const movedDescs = [];
+
+    plannedChanges.forEach(({ act, matches }) => {
+      matches.forEach((row) => {
+        if (act.type === "exclude") {
+          row.includeHome = false;
+          if (!excludedNames.includes(row.name)) excludedNames.push(row.name);
+        } else if (act.type === "include") {
+          row.includeHome = true;
+          if (!includedNames.includes(row.name)) includedNames.push(row.name);
+        } else if (act.type === "move") {
+          row.targetLocation = act.loc;
+          row.includeHome = true;
+          const locLabel = LOCATIONS.find((l) => l.id === act.loc)?.label || act.loc;
+          movedDescs.push(`${row.name} → ${locLabel}`);
+        }
+      });
+    });
+
+    const summaryParts = [];
+    if (excludedNames.length) summaryParts.push(`Odrzucono z domu: ${excludedNames.join(", ")}`);
+    if (includedNames.length) summaryParts.push(`Przywrócono: ${includedNames.join(", ")}`);
+    if (movedDescs.length) summaryParts.push(`Przeniesiono: ${movedDescs.join(", ")}`);
+    return summaryParts.join(" · ");
+  }
+
+  async function applyReceiptVoiceOrTextCommand(rawCommand) {
+    const cmd = String(rawCommand || "").trim();
+    if (!cmd) return;
+    if (!receiptParsedRows.length) {
+      showToast("Brak pozycji z paragonu do edycji");
+      return;
+    }
+
+    // 1. Fast 0-ms local execution for straightforward commands ("odrzuć 7days i wodę", "kurczaka do zamrażarki")
+    const localSummary = tryApplyLocalReceiptCommand(cmd);
+    if (localSummary) {
+      const inputEl = document.getElementById("receipt-voice-input");
+      if (inputEl) inputEl.value = "";
+      renderReceiptReviewList();
+      showReceiptVoiceFeedback(`✅ ${localSummary}`);
+      showToast(`🎤 ${localSummary}`);
+      return;
+    }
+
+    // 2. AI fallback for nuanced commands (splitting quantities, changing amounts, fuzzy names)
+    const apiKey = (localStorage.getItem(GEMINI_KEY_STORAGE) || "").trim();
+    if (!apiKey) {
+      showReceiptVoiceFeedback("⚠️ Nie rozpoznano nazwy lokalnie — skonfiguruj klucz Gemini API lub odznacz pozycję ręcznie.");
+      return;
+    }
+
+    const applyBtn = document.getElementById("btn-receipt-voice-apply");
+    if (applyBtn) {
+      applyBtn.disabled = true;
+      applyBtn.textContent = "⏳...";
+    }
+    showReceiptVoiceFeedback("⏳ Dopasowuję polecenie przez AI...");
+
+    try {
+      const res = await callGeminiReceiptVoiceEdit(apiKey, receiptParsedRows, cmd);
+      const validUnits = new Set(["szt.", "g", "kg", "ml", "l", "status"]);
+      const validLocs = new Set(LOCATIONS.map((l) => l.id));
+
+      if (Array.isArray(res?.updates)) {
+        res.updates.forEach((u) => {
+          const row = receiptParsedRows.find((r) => r.rowId === u.rowId);
+          if (!row) return;
+          if (typeof u.includeHome === "boolean") row.includeHome = u.includeHome;
+          if (typeof u.crossOffShopping === "boolean" && row.matchedShoppingId) {
+            row.crossOffShopping = u.crossOffShopping;
+          }
+          if (u.name && String(u.name).trim()) row.name = String(u.name).trim();
+          if (Number(u.amount) > 0) {
+            row.amount = row.mode === "status" ? Math.max(1, Math.round(Number(u.amount))) : Number(Number(u.amount).toFixed(2));
+          }
+          if (u.unit && validUnits.has(u.unit) && row.mode !== "status" && u.unit !== "status") {
+            row.unit = u.unit;
+          }
+          if (u.targetLocation && validLocs.has(u.targetLocation)) {
+            row.targetLocation = u.targetLocation;
+          }
+        });
+      }
+
+      if (Array.isArray(res?.addedRows)) {
+        res.addedRows.forEach((ar) => {
+          const src = receiptParsedRows.find((r) => r.rowId === ar.sourceRowId) || receiptParsedRows[0];
+          const cleanName = String(ar?.name || src?.name || "").trim();
+          if (!cleanName) return;
+          const loc = validLocs.has(ar?.targetLocation) ? ar.targetLocation : src?.targetLocation || "lodowka";
+          const amt = Number(ar?.amount) > 0 ? Number(Number(ar.amount).toFixed(2)) : 1;
+          receiptParsedRows.push({
+            ...(src ? JSON.parse(JSON.stringify(src)) : {}),
+            rowId: uid("rcp"),
+            name: cleanName,
+            matchedShoppingId: null,
+            crossOffShopping: false,
+            amount: amt,
+            unit: validUnits.has(ar?.unit) && ar.unit !== "status" ? ar.unit : src?.unit || "szt.",
+            targetLocation: loc,
+            includeHome: true
+          });
+        });
+      }
+
+      const inputEl = document.getElementById("receipt-voice-input");
+      if (inputEl) inputEl.value = "";
+      renderReceiptReviewList();
+      const summary = String(res?.summary || "Zastosowano poprawki na liście paragonu").trim();
+      showReceiptVoiceFeedback(`✨ ${summary}`);
+      showToast(`✨ ${summary}`);
+    } catch (err) {
+      showReceiptVoiceFeedback(`⚠️ Nie udało się przetworzyć polecenia: ${err.message}`);
+    } finally {
+      if (applyBtn) {
+        applyBtn.disabled = false;
+        applyBtn.textContent = "Zastosuj";
+      }
+    }
+  }
+
+  function commitReceiptToHomeAndShopping() {
+    const includedRows = receiptParsedRows.filter((r) => r.includeHome && String(r.name || "").trim());
+    const shopIdsToCross = new Set(
+      receiptParsedRows
+        .filter((r) => r.matchedShoppingId && r.crossOffShopping)
+        .map((r) => r.matchedShoppingId)
+    );
+
+    if (includedRows.length === 0 && shopIdsToCross.size === 0) {
+      showToast("Zaznacz przynajmniej jedną pozycję");
+      return;
+    }
+
+    const snapshotProducts = JSON.parse(JSON.stringify(state.products));
+    const snapshotShopping = JSON.parse(JSON.stringify(state.shoppingList));
+    const snapshotHistory = JSON.parse(JSON.stringify(state.shoppingHistory || []));
+
+    let addedHomeCount = 0;
+    const locCounts = {};
+
+    includedRows.forEach((row) => {
+      const cleanName = String(row.name || "").trim();
+      if (!cleanName) return;
+
+      let prod = (row.matchedProductId && getProductById(row.matchedProductId)) || findMatchingProduct(cleanName);
+      const cat = migrateCategoryName(row.category || guessCategoryByName(cleanName), cleanName);
+      const isStatus = prod ? prod.mode === "status" : row.mode === "status" || cat === "Przyprawy";
+
+      if (!prod) {
+        if (isStatus) {
+          prod = {
+            id: uid("p"),
+            name: cleanName,
+            category: "Przyprawy",
+            mode: "status",
+            location: "kuchnia",
+            kitchenCabinetId: "cab_przyprawy",
+            zoneShelves: { kuchnia: "cab_przyprawy" },
+            status: "out",
+            pantrySpareCount: 0
+          };
+        } else {
+          const unit = ["szt.", "g", "kg", "ml", "l"].includes(row.unit) ? row.unit : "szt.";
+          prod = {
+            id: uid("p"),
+            name: cleanName,
+            category: cat,
+            mode: "quantity",
+            unit,
+            minThreshold: 0,
+            packageAmount: unit === "szt." && row.packageAmount > 0 ? row.packageAmount : null,
+            packageUnit: unit === "szt." && row.packageAmount > 0 && row.packageUnit ? row.packageUnit : null,
+            carbsPerBase: row.carbsPerBase !== null && row.carbsPerBase !== undefined ? row.carbsPerBase : null,
+            carbsBasis:
+              row.carbsPerBase !== null && row.carbsPerBase !== undefined
+                ? row.carbsBasis || getDefaultCarbsBasis(unit, row.packageAmount, row.packageUnit)
+                : getDefaultCarbsBasis(unit, row.packageAmount, row.packageUnit),
+            stock: { lodowka: 0, kuchnia: 0, spizarnia: 0, zamrazarka: 0 }
+          };
+        }
+        state.products.push(prod);
+      } else if (!isStatus) {
+        if (!prod.packageAmount && prod.unit === "szt." && row.unit === "szt." && row.packageAmount > 0 && row.packageUnit) {
+          prod.packageAmount = row.packageAmount;
+          prod.packageUnit = row.packageUnit;
+        }
+        if ((prod.carbsPerBase === null || prod.carbsPerBase === undefined || prod.carbsPerBase === "") && row.carbsPerBase !== null && row.carbsPerBase !== undefined) {
+          prod.carbsPerBase = row.carbsPerBase;
+          prod.carbsBasis = row.carbsBasis || getDefaultCarbsBasis(prod.unit, prod.packageAmount, prod.packageUnit);
+        }
+      }
+
+      const targetLoc = LOCATIONS.some((l) => l.id === row.targetLocation)
+        ? row.targetLocation
+        : isStatus
+        ? "kuchnia"
+        : getPreferredLocation(prod);
+
+      if (isStatus) {
+        const jarLoc = prod.location || "kuchnia";
+        const packs = Math.max(1, Math.round(Number(row.amount) || 1));
+        if (targetLoc === "spizarnia" && jarLoc !== "spizarnia") {
+          prod.pantrySpareCount = Math.max(0, Math.round(Number(prod.pantrySpareCount) || 0)) + packs;
+          locCounts.spizarnia = (locCounts.spizarnia || 0) + 1;
+        } else {
+          prod.status = "ok";
+          prod.explicitOut = false;
+          if (packs > 1) {
+            prod.pantrySpareCount = Math.max(0, Math.round(Number(prod.pantrySpareCount) || 0)) + (packs - 1);
+          }
+          locCounts[jarLoc] = (locCounts[jarLoc] || 0) + 1;
+        }
+      } else {
+        let amtToAdd = convertForProduct(Number(row.amount) || 1, row.unit, prod.unit, prod);
+        if ((amtToAdd === null || amtToAdd <= 0) && row.unit === "szt." && row.packageAmount > 0 && row.packageUnit) {
+          amtToAdd = convertAmount((Number(row.amount) || 1) * row.packageAmount, row.packageUnit, prod.unit);
+        }
+        if (amtToAdd === null || amtToAdd <= 0) {
+          amtToAdd = Number(row.amount) || getStepForUnit(prod.unit);
+        }
+        if (!prod.stock) prod.stock = { lodowka: 0, kuchnia: 0, spizarnia: 0, zamrazarka: 0 };
+        prod.stock[targetLoc] = Number(((Number(prod.stock[targetLoc]) || 0) + amtToAdd).toFixed(2));
+        locCounts[targetLoc] = (locCounts[targetLoc] || 0) + 1;
+      }
+
+      addedHomeCount++;
+    });
+
+    let crossedCount = 0;
+    const removedShopImagePaths = [];
+    if (shopIdsToCross.size > 0) {
+      const remainingShop = [];
+      state.shoppingList.forEach((item) => {
+        if (shopIdsToCross.has(item.id)) {
+          if (item.imagePath) removedShopImagePaths.push(item.imagePath);
+          archiveShoppingItem(item, "bought");
+          crossedCount++;
+        } else {
+          remainingShop.push(item);
+        }
+      });
+      state.shoppingList = remainingShop;
+      removedShopImagePaths.forEach((p) => deleteCloudImageIfUnreferenced(p));
+    }
+
+    resetReceiptScannerState();
+    closeModal("modal-receipt");
+    saveState();
+    renderAll();
+
+    const where = Object.entries(locCounts)
+      .map(([id, n]) => `${LOCATIONS.find((l) => l.id === id)?.label || id}: ${n}`)
+      .join(", ");
+
+    const msgParts = [];
+    if (addedHomeCount > 0) {
+      msgParts.push(
+        `Dodano ${addedHomeCount} ${pluralizePl(addedHomeCount, "produkt", "produkty", "produktów")} do domu${where ? ` (${where})` : ""}`
+      );
+    }
+    if (crossedCount > 0) {
+      msgParts.push(`zdjęto ${crossedCount} z listy zakupów`);
+    }
+
+    showToast(`🧾 ${msgParts.join(" i ")}`, () => {
+      state.products = snapshotProducts;
+      state.shoppingList = snapshotShopping;
+      state.shoppingHistory = snapshotHistory;
+      saveState();
+      renderAll();
+      showToast("Cofnięto rozłożenie paragonu");
+    });
+  }
+
+  // Receipt modal event listeners
+  document.getElementById("btn-scan-receipt-pantry")?.addEventListener("click", openReceiptModal);
+  document.getElementById("btn-scan-receipt-shopping")?.addEventListener("click", openReceiptModal);
+
+  document.getElementById("receipt-camera-input")?.addEventListener("change", async (e) => {
+    await addReceiptImageFiles(e.target.files);
+    e.target.value = "";
+  });
+
+  document.getElementById("receipt-gallery-input")?.addEventListener("change", async (e) => {
+    await addReceiptImageFiles(e.target.files);
+    e.target.value = "";
+  });
+
+  document.addEventListener("paste", async (e) => {
+    const modal = document.getElementById("modal-receipt");
+    if (!modal || modal.classList.contains("hidden") || receiptOcrInFlight) return;
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    const imgFiles = [];
+    for (const item of items) {
+      if (item.type && item.type.startsWith("image/")) {
+        const f = item.getAsFile();
+        if (f) imgFiles.push(f);
+      }
+    }
+    if (imgFiles.length > 0) {
+      e.preventDefault();
+      await addReceiptImageFiles(imgFiles);
+      if (receiptModalStep !== "upload") setReceiptModalStep("upload");
+      showToast(`Wklejono zdjęcie paragonu (${pendingReceiptImages.length}/5)`);
+    }
+  });
+
+  document.getElementById("receipt-staged-thumbs")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-remove-receipt-img]");
+    if (!btn) return;
+    const idx = Number(btn.dataset.removeReceiptImg);
+    if (!Number.isNaN(idx)) {
+      pendingReceiptImages.splice(idx, 1);
+      renderReceiptStagedPhotos();
+    }
+  });
+
+  document.getElementById("btn-receipt-clear-photos")?.addEventListener("click", () => {
+    pendingReceiptImages = [];
+    renderReceiptStagedPhotos();
+  });
+
+  document.getElementById("btn-receipt-run-ocr")?.addEventListener("click", () => {
+    runReceiptOcr();
+  });
+
+  document.getElementById("btn-receipt-back-photos")?.addEventListener("click", () => {
+    renderReceiptStagedPhotos();
+    setReceiptModalStep("upload");
+  });
+
+  document.getElementById("btn-receipt-rescan")?.addEventListener("click", () => {
+    resetReceiptScannerState();
+  });
+
+  document.getElementById("form-receipt-voice")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const inputEl = document.getElementById("receipt-voice-input");
+    if (inputEl && inputEl.value.trim()) {
+      applyReceiptVoiceOrTextCommand(inputEl.value);
+    }
+  });
+
+  document.getElementById("btn-receipt-voice-mic")?.addEventListener("click", (e) => {
+    const inputEl = document.getElementById("receipt-voice-input");
+    voice.startVoiceDictation(inputEl, e.currentTarget, false, (transcript) => {
+      if (inputEl) inputEl.value = transcript;
+      applyReceiptVoiceOrTextCommand(transcript);
+    });
+  });
+
+  document.getElementById("btn-receipt-toggle-all")?.addEventListener("click", () => {
+    const allSelected = receiptParsedRows.length > 0 && receiptParsedRows.every((r) => r.includeHome);
+    receiptParsedRows.forEach((r) => {
+      r.includeHome = !allSelected;
+    });
+    renderReceiptReviewList();
+  });
+
+  document.getElementById("btn-receipt-add-manual-row")?.addEventListener("click", () => {
+    receiptParsedRows.unshift({
+      rowId: uid("rcp"),
+      rawLine: "",
+      name: "",
+      matchedProductId: null,
+      matchedShoppingId: null,
+      category: "Inne",
+      mode: "quantity",
+      amount: 1,
+      unit: "szt.",
+      packageAmount: null,
+      packageUnit: null,
+      targetLocation: "lodowka",
+      carbsPerBase: null,
+      carbsBasis: "1szt",
+      includeHome: true,
+      crossOffShopping: false
+    });
+    renderReceiptReviewList();
+    const firstInput = document.querySelector("#receipt-items-list .receipt-name-input");
+    firstInput?.focus();
+  });
+
+  document.getElementById("receipt-items-list")?.addEventListener("click", (e) => {
+    const card = e.target.closest("[data-receipt-row-id]");
+    if (!card) return;
+    const row = receiptParsedRows.find((r) => r.rowId === card.dataset.receiptRowId);
+    if (!row) return;
+
+    const actBtn = e.target.closest("[data-receipt-action]");
+    if (!actBtn) return;
+    const act = actBtn.dataset.receiptAction;
+
+    if (act === "toggle-home") {
+      row.includeHome = Boolean(actBtn.checked);
+      if (!row.includeHome && openReceiptLocPickerId === row.rowId) {
+        openReceiptLocPickerId = null;
+      }
+      renderReceiptReviewList();
+    } else if (act === "pick-loc") {
+      openReceiptLocPickerId = openReceiptLocPickerId === row.rowId ? null : row.rowId;
+      renderReceiptReviewList();
+    } else if (act === "set-loc") {
+      const loc = actBtn.dataset.loc;
+      if (LOCATIONS.some((l) => l.id === loc)) {
+        row.targetLocation = loc;
+      }
+      openReceiptLocPickerId = null;
+      renderReceiptReviewList();
+    } else if (act === "toggle-shop-cross") {
+      row.crossOffShopping = !row.crossOffShopping;
+      renderReceiptReviewList();
+    }
+  });
+
+  document.getElementById("receipt-items-list")?.addEventListener("input", (e) => {
+    const card = e.target.closest("[data-receipt-row-id]");
+    if (!card) return;
+    const row = receiptParsedRows.find((r) => r.rowId === card.dataset.receiptRowId);
+    if (!row) return;
+    const field = e.target.dataset.receiptField;
+    if (field === "name") {
+      row.name = e.target.value;
+      const matched = findMatchingProduct(row.name);
+      row.matchedProductId = matched ? matched.id : null;
+    } else if (field === "amount") {
+      const val = Number(e.target.value);
+      if (val > 0) row.amount = val;
+    }
+  });
+
+  document.getElementById("receipt-items-list")?.addEventListener("change", (e) => {
+    const card = e.target.closest("[data-receipt-row-id]");
+    if (!card) return;
+    const row = receiptParsedRows.find((r) => r.rowId === card.dataset.receiptRowId);
+    if (!row) return;
+    const field = e.target.dataset.receiptField;
+    if (field === "unit" && ["szt.", "g", "kg", "ml", "l"].includes(e.target.value)) {
+      row.unit = e.target.value;
+      renderReceiptReviewList();
+    } else if (field === "name") {
+      const clean = String(row.name || "").trim();
+      if (clean && !row.matchedProductId) {
+        row.category = migrateCategoryName(guessCategoryByName(clean), clean);
+      }
+      renderReceiptReviewList();
+    }
+  });
+
+  document.getElementById("btn-receipt-commit")?.addEventListener("click", commitReceiptToHomeAndShopping);
 
   // Register Service Worker for PWA installability & offline shell
   if ("serviceWorker" in navigator) {
