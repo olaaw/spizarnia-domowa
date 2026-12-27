@@ -44,8 +44,7 @@ i wejdź na `http://localhost:8090`.
 - **Wygląd:** elegancki tryb ciemny (`#0f1311`, akcent `#52b788`), widok kart oraz szybka lista/spis.
 
 ## Kolejne planowane kroki i pomysły (pełna lista w `IDEAS.md`)
-1. **Wspólny dom i zakupy na 2 telefony bez nadpisywania:** osobne konta domowników przez kod zaproszenia w Supabase + scalanie zmian (`merge`) pojedynczych pozycji listy zakupów i produktów w `cloud.js`.
-2. **„Zostały porcje” po ugotowaniu (`🍲 Gotowe dania / obiady`):** odkładanie pozostałych porcji dania 1 kliknięciem do Lodówki lub Zamrażarki (z zachowaniem makro/węgli Keto) i priorytet w `✨ Co dziś zjeść?`.
-3. **Systemowe „Udostępnij do Spiżarni” na telefonie (`Web Share Target`):** wysyłanie przepisów z Instagrama/Facebooka/przeglądarki prosto do aplikacji z menu *Udostępnij*.
-4. **Stała baza zakupowa / szablony koszyka** oraz **szybka inwentaryzacja ze zdjęcia otwartej lodówki / półki (AI Vision)**.
-5. **Klucz Gemini powiązany z kontem w chmurze** + **podział `js/main.js` na moduły widoków** i lekkie testy automatyczne dla `js/domain.js` oraz `js/utils.js`.
+1. **Zakupy i sklep:** Wspólny dom i bezkolizyjne zakupy na 2 telefony (`merge` w `cloud.js`), Stała baza zakupowa / szablony koszyka oraz `🛍️ Tryb „W sklepie jedną ręką”` (`Wake Lock`, duże wiersze i pasek postępu).
+2. **Gotowanie i planowanie:** „Zostały porcje” po ugotowaniu (`🍲 Gotowe dania / obiady`), systemowe `Udostępnij do Spiżarni` (`Web Share Target`), `🧊 Asystent rozmrażania „na jutro”` (Plan ↔ Zamrażarka), `🍲 Gotowanie na 2 dni (Meal Prep)` oraz szybka podmiana braku w przepisie `🔄 Zamień na dziś`.
+3. **Spiżarnia 3D i dom:** `🎤 Głosowa aktualizacja zapasów` w kuchni („zjedzone / otwarte”), 1-klik `🫙 Otwórz 1 szt. ze Spiżarni do Lodówki`, szybka inwentaryzacja ze zdjęcia otwartej lodówki/półki (AI Vision) oraz `💊 Lekki tryb Apteczki i Chemii` (notatka dawkowania + 30-dniowy alert ważności leków).
+4. **Wygoda na telefonie i pod maską:** `📲 PWA App Shortcuts` po przytrzymaniu ikonki aplikacji na Androidzie, klucz Gemini powiązany z kontem w chmurze oraz podział `js/main.js` na moduły widoków z lekkimi testami automatycznymi.
