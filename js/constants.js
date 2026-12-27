@@ -74,6 +74,13 @@ export const DEFAULT_RECIPE_RULES = {
   customRules: ""
 };
 
+export const DEFAULT_KITCHEN_EQUIPMENT = [
+  { id: "eq_wok", name: "Wok", icon: "🥡" },
+  { id: "eq_patelnia_grill", name: "Patelnia grillowa", icon: "🥩" },
+  { id: "eq_piekarnik", name: "Piekarnik", icon: "🥘" },
+  { id: "eq_jednogarnkowe", name: "Jednogarnkowe", icon: "🍲" }
+];
+
 export const DEFAULT_RECIPE_CATEGORIES = [
   { key: "Śniadania", icon: "🍳" },
   { key: "Obiady", icon: "🍲" },
@@ -105,6 +112,7 @@ export const DEFAULT_ZONE_SECTIONS = {
     { id: "sec_lod_nabial", name: "Nabiał i jajka", icon: "🥛" },
     { id: "sec_lod_warzywa", name: "Warzywa i owoce", icon: "🥦" },
     { id: "sec_lod_wedliny", name: "Wędliny i mięso", icon: "🥓" },
+    { id: "sec_lod_gotowe", name: "Gotowe dania / obiady", icon: "🍲" },
     { id: "sec_lod_sloiki", name: "Słoiki i sosy", icon: "🥫" },
     { id: "sec_lod_napoje", name: "Napoje", icon: "🥤" },
     { id: "sec_lod_inne", name: "Inne", icon: "📦" }

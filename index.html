@@ -14,7 +14,7 @@
   <div class="app-shell">
     <!-- Top Header -->
     <header class="top-bar">
-      <div class="brand">
+      <div class="brand" id="brand-home-btn" role="button" tabindex="0" title="Wróć na ekran główny (Widok 3D)">
         <img src="icons/icon-192.png" alt="Spiżarnia Domowa" class="brand-logo-img" />
         <div>
           <h1>Spiżarnia Domowa</h1>
@@ -259,12 +259,20 @@
       </div>
       <form id="form-product" class="modal-body">
         <input type="hidden" id="prod-id" />
+        <div id="prod-back-spice-bar" class="prod-back-spice-bar hidden">
+          <button type="button" class="btn btn-sm btn-secondary" id="btn-back-to-spice-rack">← Wróć do Szybkiego Przyprawnika (dodaj wiele)</button>
+        </div>
         <div class="field-row" style="align-items:flex-end;">
           <label class="field" style="flex:1">
             <span>Nazwa produktu</span>
             <input type="text" id="prod-name" required placeholder="np. Mleko 3,2%, Mąka pszenna, Papryka słodka" />
           </label>
           <button type="button" class="btn btn-sm btn-secondary" id="btn-prod-scan-barcode" title="Zeskanuj kod kreskowy aparatem" style="margin-bottom:2px">📷 Skanuj kod</button>
+        </div>
+
+        <div class="prod-mode-top-switch" id="prod-mode-top-switch" role="group" aria-label="Sposób liczenia produktu">
+          <button type="button" class="prod-mode-switch-btn active" data-set-prod-mode="quantity">⚖️ Na ilość (szt., g, ml)</button>
+          <button type="button" class="prod-mode-switch-btn" data-set-prod-mode="status">🧂 Pojemnik / przyprawa (Mam / Brak)</button>
         </div>
 
         <!-- Ilość i miejsce -->
@@ -936,9 +944,22 @@
         </div>
         <hr class="divider" />
         <div class="family-settings-box">
+          <h4>🍳 Mój sprzęt w kuchni</h4>
+          <p class="field-hint">Sprzęt, który masz w domu (np. Wok, Patelnia grillowa, Piekarnik) — pojawia się jako szybki wybór w „✨ Co dziś zjeść?” oraz u Asystenta AI. Możesz edytować każdy wpis (✏️) i dopisać własny.</p>
+          <div id="kitchen-equipment-list" class="family-list"></div>
+          <form id="form-add-equipment" class="member-add-form" style="margin-top:8px;">
+            <input type="text" id="new-eq-icon" placeholder="🍳" maxlength="4" style="width:52px; text-align:center;" title="Ikona emoji" />
+            <input type="text" id="new-eq-name" placeholder="Dodaj sprzęt (np. Blender, Gofrownica, Wolnowar)..." required />
+            <button type="submit" class="btn btn-sm btn-primary">+ Dodaj sprzęt</button>
+          </form>
+        </div>
+        <hr class="divider" />
+        <div class="family-settings-box">
           <h4>📜 Reguły kuchni i tworzenia przepisów (AI)</h4>
           <p class="field-hint">Zaznacz styl, sprzęt i zasady — Analityk AI zawsze będzie się do nich stosował przy wymyślaniu, przerabianiu i planowaniu dań.</p>
           <div class="filter-chips" id="recipe-rules-presets" style="margin-bottom:10px;">
+            <button type="button" class="chip" data-rule-preset="Lubię szybkie dania z woka">🥡 Wok</button>
+            <button type="button" class="chip" data-rule-preset="Lubię dania z patelni grillowej">🥩 Patelnia grillowa</button>
             <button type="button" class="chip" data-rule-preset="Lubię dania z piekarnika">🥘 Piekarnik</button>
             <button type="button" class="chip" data-rule-preset="Preferuję dania jednogarnkowe (mniej zmywania)">🍲 Jednogarnkowe</button>
             <button type="button" class="chip" data-rule-preset="Czas przygotowania maksymalnie 30 minut">⏱️ Max 30 min</button>
@@ -1069,10 +1090,17 @@
         <button class="icon-btn modal-close" aria-label="Zamknij">✕</button>
       </div>
       <form id="form-new-list" class="modal-body">
-        <label class="field">
-          <span>Nazwa sklepu lub listy</span>
-          <input type="text" id="new-list-name" required placeholder="np. Biedronka, Lidl, Rossmann, Apteka..." />
-        </label>
+        <input type="hidden" id="edit-list-id" value="" />
+        <div class="field-row">
+          <label class="field" style="flex:0 0 72px;">
+            <span>Ikona</span>
+            <input type="text" id="new-list-icon" value="🛒" maxlength="4" style="text-align:center;" />
+          </label>
+          <label class="field" style="flex:1;">
+            <span>Nazwa sklepu lub listy</span>
+            <input type="text" id="new-list-name" required placeholder="np. Biedronka, Lidl, Rossmann, Apteka..." />
+          </label>
+        </div>
         <div class="field">
           <span>Szybki wybór:</span>
           <div class="filter-chips" id="new-list-presets">
@@ -1085,9 +1113,10 @@
           </div>
         </div>
         <div class="modal-footer">
+          <button type="button" class="btn btn-danger hidden" id="btn-delete-shop-list-modal">Usuń listę</button>
           <div class="spacer"></div>
           <button type="button" class="btn btn-secondary modal-close">Anuluj</button>
-          <button type="submit" class="btn btn-primary">Dodaj listę</button>
+          <button type="submit" class="btn btn-primary" id="btn-submit-shop-list">Zapisz listę</button>
         </div>
       </form>
     </div>
@@ -1271,6 +1300,8 @@
                 <div class="filter-chips" id="ai-filter-style">
                   <button type="button" class="chip active" data-ai-style="">Dowolny</button>
                   <button type="button" class="chip" data-ai-style="only_have">📦 Tylko z tego co mam</button>
+                  <button type="button" class="chip" data-ai-style="Danie z woka">🥡 Wok</button>
+                  <button type="button" class="chip" data-ai-style="Danie z patelni grillowej">🥩 Patelnia grillowa</button>
                   <button type="button" class="chip" data-ai-style="Danie z piekarnika">🥘 Piekarnik</button>
                   <button type="button" class="chip" data-ai-style="Danie jednogarnkowe / z jednej patelni">🍲 Jednogarnkowe</button>
                 </div>
@@ -1708,6 +1739,49 @@
           <button type="submit" class="btn btn-sm btn-primary">+ Utwórz i przenieś</button>
         </form>
       </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Universal Entity Editor (Chapters, Categories, Family Members, Equipment, Staples) -->
+  <div id="modal-entity-edit" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="entity-edit-title">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h3 id="entity-edit-title">✏️ Edytuj</h3>
+        <button class="icon-btn modal-close" aria-label="Zamknij">✕</button>
+      </div>
+      <form id="form-entity-edit" class="modal-body">
+        <div class="field-row">
+          <label class="field" id="entity-edit-icon-wrap" style="flex:0 0 72px;">
+            <span>Ikona</span>
+            <input type="text" id="entity-edit-icon" maxlength="4" style="text-align:center;" />
+          </label>
+          <label class="field" style="flex:1;">
+            <span id="entity-edit-name-label">Nazwa</span>
+            <input type="text" id="entity-edit-name" required />
+          </label>
+        </div>
+        <div id="entity-edit-member-extra" class="field-row hidden" style="align-items:center;">
+          <label class="field" style="flex:0 0 110px;">
+            <span>Wiek (opcjonalnie)</span>
+            <input type="number" id="entity-edit-age" min="0" max="120" step="1" placeholder="np. 34" />
+          </label>
+          <label class="tag-check" id="entity-edit-keto-wrap" style="margin-top:18px;">
+            <input type="checkbox" id="entity-edit-keto" /> 🥑 Dieta Keto
+          </label>
+        </div>
+        <div id="entity-edit-cat-extra" class="hidden">
+          <label class="tag-check" style="width:fit-content;">
+            <input type="checkbox" id="entity-edit-cat-recipes" checked /> 🍳 Wlicza się do przepisów i Analityka AI
+          </label>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-danger hidden" id="btn-entity-edit-delete">Usuń</button>
+          <div class="spacer"></div>
+          <button type="button" class="btn btn-secondary modal-close">Anuluj</button>
+          <button type="submit" class="btn btn-primary">💾 Zapisz</button>
+        </div>
+      </form>
     </div>
   </div>
 

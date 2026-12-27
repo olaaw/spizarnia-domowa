@@ -63,6 +63,8 @@ body {
   display: flex;
   align-items: center;
   gap: 10px;
+  cursor: pointer;
+  user-select: none;
 }
 
 .brand-icon {
@@ -5910,6 +5912,128 @@ body {
   color: #b7f0d4;
   font-size: 0.75rem;
   font-weight: 700;
+}
+
+.spice-shelf-group.is-empty-group > .spice-shelf-group-header {
+  opacity: 0.72;
+}
+
+.spice-shelf-group.is-empty-group .spice-shelf-group-count {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: #2b3831;
+  color: var(--muted);
+}
+
+.prod-back-spice-bar {
+  margin-bottom: 6px;
+}
+
+.prod-mode-top-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 12px;
+  background: #101613;
+  border: 1px solid #26332c;
+  margin-bottom: 6px;
+}
+
+.prod-mode-switch-btn {
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 0.81rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: center;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.prod-mode-switch-btn:hover {
+  color: var(--text);
+}
+
+.prod-mode-switch-btn.active {
+  background: rgba(82, 183, 136, 0.16);
+  border-color: rgba(82, 183, 136, 0.45);
+  color: #c7f5dd;
+}
+
+.cookbook-chapter-tile-wrap {
+  position: relative;
+  display: flex;
+}
+
+.cookbook-chapter-tile-wrap > .cookbook-chapter-tile {
+  width: 100%;
+  padding-right: 38px;
+}
+
+.cookbook-chapter-edit-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: rgba(15, 19, 17, 0.55);
+  color: var(--muted);
+  font-size: 0.78rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  z-index: 2;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.cookbook-chapter-edit-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: #2f3e36;
+  color: var(--text);
+}
+
+.shop-list-edit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 2px;
+  padding: 1px 4px;
+  border-radius: 6px;
+  font-size: 0.74rem;
+  opacity: 0.75;
+  transition: opacity 0.15s, background 0.15s;
+}
+
+.shop-list-edit:hover {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.decide-equip-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.decide-equip-label {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--muted);
+  margin-right: 2px;
+}
+
+.quick-alert-close-x {
+  margin-left: 4px;
+  font-weight: 700;
+  opacity: 0.9;
 }
 
 .spice-jar-shelf {

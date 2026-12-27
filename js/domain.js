@@ -4,6 +4,7 @@ import {
   COMMON_KITCHEN_SPICES,
   DEDUCT_ORDER,
   DEFAULT_KITCHEN_CABINETS,
+  DEFAULT_KITCHEN_EQUIPMENT,
   DEFAULT_PANTRY_STAPLES,
   DEFAULT_RECIPE_CATEGORIES,
   DEFAULT_RECIPE_RULES,
@@ -31,16 +32,25 @@ import {
 
 export function getAllCategories(state) {
   const flags = state?.categoryRecipeFlags || {};
-  const builtIn = CATEGORY_ORDER.map((c) => ({
-    ...c,
-    builtIn: true,
-    includeInRecipes: flags[c.key] !== undefined ? Boolean(flags[c.key]) : c.includeInRecipes !== false
-  }));
-  const builtInKeys = new Set(builtIn.map((c) => c.key));
+  const overrides = state?.categoryOverrides && typeof state.categoryOverrides === "object" ? state.categoryOverrides : {};
+  const builtIn = CATEGORY_ORDER
+    .filter((c) => c.key === "Inne" || !overrides[c.key]?.deleted)
+    .map((c) => {
+      const ov = overrides[c.key] || {};
+      return {
+        ...c,
+        label: ov.name && String(ov.name).trim() ? String(ov.name).trim() : c.key,
+        icon: ov.icon && String(ov.icon).trim() ? String(ov.icon).trim() : c.icon,
+        builtIn: true,
+        includeInRecipes: flags[c.key] !== undefined ? Boolean(flags[c.key]) : c.includeInRecipes !== false
+      };
+    });
+  const builtInKeys = new Set(CATEGORY_ORDER.map((c) => c.key));
   const custom = (Array.isArray(state?.customCategories) ? state.customCategories : [])
     .filter((c) => c && c.key && !builtInKeys.has(c.key))
     .map((c) => ({
       key: c.key,
+      label: c.label && String(c.label).trim() ? String(c.label).trim() : c.key,
       icon: c.icon || "📦",
       builtIn: false,
       includeInRecipes: flags[c.key] !== undefined ? Boolean(flags[c.key]) : c.includeInRecipes !== false
@@ -52,6 +62,12 @@ export function getAllCategories(state) {
   return [...builtIn, ...custom];
 }
 
+export function getCategoryDisplayName(state, catKey) {
+  if (!catKey) return "Inne";
+  const found = getAllCategories(state).find((c) => c.key === catKey);
+  return found ? found.label || found.key : catKey;
+}
+
 export function isCategoryIncludedInRecipes(state, catKey) {
   const all = getAllCategories(state);
   const found = all.find((c) => c.key === catKey);
@@ -59,15 +75,68 @@ export function isCategoryIncludedInRecipes(state, catKey) {
 }
 
 export function getAllRecipeCategories(state) {
+  const overrides =
+    state?.recipeCategoryOverrides && typeof state.recipeCategoryOverrides === "object"
+      ? state.recipeCategoryOverrides
+      : {};
+  const builtIn = DEFAULT_RECIPE_CATEGORIES
+    .filter((c) => c.key === "Inne" || !overrides[c.key]?.deleted)
+    .map((c) => {
+      const ov = overrides[c.key] || {};
+      return {
+        key: c.key,
+        label: ov.name && String(ov.name).trim() ? String(ov.name).trim() : c.key,
+        icon: ov.icon && String(ov.icon).trim() ? String(ov.icon).trim() : c.icon,
+        builtIn: true
+      };
+    });
   const builtInKeys = new Set(DEFAULT_RECIPE_CATEGORIES.map((c) => c.key));
   const custom = (Array.isArray(state?.customRecipeCategories) ? state.customRecipeCategories : [])
     .filter((c) => c && c.key && !builtInKeys.has(c.key))
-    .map((c) => ({ key: c.key, icon: c.icon || "🍽️", builtIn: false }));
-  const inneIdx = DEFAULT_RECIPE_CATEGORIES.findIndex((c) => c.key === "Inne");
+    .map((c) => ({
+      key: c.key,
+      label: c.label && String(c.label).trim() ? String(c.label).trim() : c.key,
+      icon: c.icon || "🍽️",
+      builtIn: false
+    }));
+  const inneIdx = builtIn.findIndex((c) => c.key === "Inne");
   if (inneIdx >= 0 && custom.length > 0) {
-    return [...DEFAULT_RECIPE_CATEGORIES.slice(0, inneIdx), ...custom, ...DEFAULT_RECIPE_CATEGORIES.slice(inneIdx)];
+    return [...builtIn.slice(0, inneIdx), ...custom, ...builtIn.slice(inneIdx)];
   }
-  return [...DEFAULT_RECIPE_CATEGORIES, ...custom];
+  return [...builtIn, ...custom];
+}
+
+export function getRecipeCategoryDisplayName(state, catKey) {
+  if (!catKey) return "Obiady";
+  const found = getAllRecipeCategories(state).find((c) => c.key === catKey);
+  return found ? found.label || found.key : catKey;
+}
+
+export function guessEquipmentIcon(name = "") {
+  const n = normSimple(name);
+  if (/wok/.test(n)) return "🥡";
+  if (/grill/.test(n)) return "🥩";
+  if (/piekarnik|blach|naczyni.*zaroodporn/.test(n)) return "🥘";
+  if (/garn|jednogarnk|wolnowar|szybkowar/.test(n)) return "🍲";
+  if (/blend|mikser|malakser|thermo|lidlo|robot/.test(n)) return "🥤";
+  if (/tost|opiekacz|panini/.test(n)) return "🥪";
+  if (/gofr/.test(n)) return "🧇";
+  if (/parowar|para/.test(n)) return "🥦";
+  if (/mikrofal/.test(n)) return "♨️";
+  return "🍳";
+}
+
+export function getKitchenEquipment(state) {
+  if (Array.isArray(state?.kitchenEquipment)) {
+    return state.kitchenEquipment
+      .filter((e) => e && e.id && e.name)
+      .map((e) => ({
+        id: e.id,
+        name: String(e.name).trim(),
+        icon: (e.icon && String(e.icon).trim()) || guessEquipmentIcon(e.name)
+      }));
+  }
+  return DEFAULT_KITCHEN_EQUIPMENT.map((e) => ({ ...e }));
 }
 
 const SPICE_RACK_CUSTOM_GROUP = "Własne przyprawy";
@@ -144,20 +213,29 @@ export function classifySpiceForRack(name) {
 }
 
 export function getOrderedSpiceGroups(state = null) {
-  const builtInMain = COMMON_KITCHEN_SPICES.map((grp) => ({
-    key: grp.group,
-    id: "",
-    name: grp.group,
-    icon: BUILT_IN_SPICE_GROUP_ICONS[grp.group] || "🧂",
-    builtIn: true,
-    isFallbackCustom: false
-  }));
-  const builtInNames = new Set([
-    ...builtInMain.map((g) => normSimple(g.name)),
+  const overrides =
+    state?.spiceGroupOverrides && typeof state.spiceGroupOverrides === "object"
+      ? state.spiceGroupOverrides
+      : {};
+  const builtInMain = COMMON_KITCHEN_SPICES
+    .filter((grp) => !overrides[grp.group]?.deleted)
+    .map((grp) => {
+      const ov = overrides[grp.group] || {};
+      return {
+        key: grp.group,
+        id: grp.group,
+        name: ov.name && String(ov.name).trim() ? String(ov.name).trim() : grp.group,
+        icon: (ov.icon && String(ov.icon).trim()) || BUILT_IN_SPICE_GROUP_ICONS[grp.group] || "🧂",
+        builtIn: true,
+        isFallbackCustom: false
+      };
+    });
+  const builtInKeys = new Set([
+    ...COMMON_KITCHEN_SPICES.map((g) => normSimple(g.group)),
     normSimple(SPICE_RACK_CUSTOM_GROUP)
   ]);
   const custom = (Array.isArray(state?.customSpiceGroups) ? state.customSpiceGroups : [])
-    .filter((g) => g && g.id && g.name && !builtInNames.has(normSimple(g.name)))
+    .filter((g) => g && g.id && g.name && !builtInKeys.has(normSimple(g.id)))
     .map((g) => ({
       key: g.id,
       id: g.id,
@@ -166,15 +244,17 @@ export function getOrderedSpiceGroups(state = null) {
       builtIn: false,
       isFallbackCustom: false
     }));
+  const fbOv = overrides[SPICE_RACK_CUSTOM_GROUP] || {};
   const fallbackGroup = {
     key: SPICE_RACK_CUSTOM_GROUP,
-    id: "",
-    name: SPICE_RACK_CUSTOM_GROUP,
-    icon: BUILT_IN_SPICE_GROUP_ICONS[SPICE_RACK_CUSTOM_GROUP] || "🧂",
+    id: SPICE_RACK_CUSTOM_GROUP,
+    name: fbOv.name && String(fbOv.name).trim() ? String(fbOv.name).trim() : SPICE_RACK_CUSTOM_GROUP,
+    icon: (fbOv.icon && String(fbOv.icon).trim()) || BUILT_IN_SPICE_GROUP_ICONS[SPICE_RACK_CUSTOM_GROUP] || "🧂",
     builtIn: true,
     isFallbackCustom: true
   };
-  const defaultList = [...builtInMain, ...custom, fallbackGroup];
+  const includeFallback = !fbOv.deleted || (builtInMain.length === 0 && custom.length === 0);
+  const defaultList = includeFallback ? [...builtInMain, ...custom, fallbackGroup] : [...builtInMain, ...custom];
   const savedOrder = Array.isArray(state?.spiceGroupOrder) ? state.spiceGroupOrder : [];
   if (savedOrder.length === 0) return defaultList;
 
@@ -199,7 +279,7 @@ export function getOrderedSpiceGroups(state = null) {
       used.add(g.key);
     }
   });
-  if (!used.has(fallbackGroup.key)) {
+  if (includeFallback && !used.has(fallbackGroup.key)) {
     ordered.push(fallbackGroup);
   }
   return ordered;
@@ -269,17 +349,15 @@ export function groupSpicesByRackOrder(items, state = null, options = {}) {
 
   if (includeEmptyCustom) {
     allGroups.forEach((g, idx) => {
-      if (!g.builtIn) {
-        buckets.set(g.key, {
-          key: g.key,
-          id: g.id || "",
-          orderIndex: idx,
-          group: g.name,
-          icon: g.icon,
-          builtIn: false,
-          items: []
-        });
-      }
+      buckets.set(g.key, {
+        key: g.key,
+        id: g.id || g.key,
+        orderIndex: idx,
+        group: g.name,
+        icon: g.icon,
+        builtIn: g.builtIn,
+        items: []
+      });
     });
   }
 
@@ -302,17 +380,62 @@ export function groupSpicesByRackOrder(items, state = null, options = {}) {
   return [...buckets.values()].sort((a, b) => a.orderIndex - b.orderIndex);
 }
 
+function applyZoneSectionOrder(list, savedOrder) {
+  if (!Array.isArray(savedOrder) || savedOrder.length === 0) return list;
+  const byId = new Map(list.map((s) => [s.id, s]));
+  const ordered = [];
+  const used = new Set();
+  savedOrder.forEach((id) => {
+    if (byId.has(id) && !used.has(id)) {
+      ordered.push(byId.get(id));
+      used.add(id);
+    }
+  });
+  list.forEach((s) => {
+    if (!used.has(s.id)) {
+      const inneIdx = ordered.findIndex((x) => x.id.endsWith("_inne") && !savedOrder.includes(x.id));
+      if (inneIdx >= 0) ordered.splice(inneIdx, 0, s);
+      else ordered.push(s);
+      used.add(s.id);
+    }
+  });
+  return ordered;
+}
+
 export function getKitchenCabinets(state) {
-  const builtIn = DEFAULT_KITCHEN_CABINETS.map((c) => ({ ...c, builtIn: true }));
-  const builtInIds = new Set(builtIn.map((c) => c.id));
+  const overrides =
+    state?.zoneSectionOverrides && typeof state.zoneSectionOverrides === "object"
+      ? state.zoneSectionOverrides
+      : {};
+  const rawBuiltIn = DEFAULT_KITCHEN_CABINETS
+    .filter((c) => !overrides[c.id]?.deleted)
+    .map((c) => {
+      const ov = overrides[c.id] || {};
+      return {
+        id: c.id,
+        name: ov.name && String(ov.name).trim() ? String(ov.name).trim() : c.name,
+        icon: (ov.icon && String(ov.icon).trim()) || c.icon,
+        builtIn: true
+      };
+    });
+  const builtInIds = new Set(DEFAULT_KITCHEN_CABINETS.map((c) => c.id));
   const custom = (Array.isArray(state?.kitchenCabinets) ? state.kitchenCabinets : [])
     .filter((c) => c && c.id && c.name && !builtInIds.has(c.id))
-    .map((c) => ({ id: c.id, name: c.name, icon: c.icon || "🗄️", builtIn: false }));
-  const inneIdx = builtIn.findIndex((c) => c.id === "cab_inne");
+    .map((c) => ({ id: c.id, name: String(c.name).trim(), icon: c.icon || "🗄️", builtIn: false }));
+
+  let combined = [];
+  const inneIdx = rawBuiltIn.findIndex((c) => c.id === "cab_inne");
   if (inneIdx >= 0 && custom.length > 0) {
-    return [...builtIn.slice(0, inneIdx), ...custom, ...builtIn.slice(inneIdx)];
+    combined = [...rawBuiltIn.slice(0, inneIdx), ...custom, ...rawBuiltIn.slice(inneIdx)];
+  } else {
+    combined = [...rawBuiltIn, ...custom];
   }
-  return [...builtIn, ...custom];
+  if (combined.length === 0) {
+    const fb = DEFAULT_KITCHEN_CABINETS[DEFAULT_KITCHEN_CABINETS.length - 1];
+    combined = [{ ...fb, builtIn: true }];
+  }
+  const savedOrder = state?.zoneSectionOrders?.kuchnia;
+  return applyZoneSectionOrder(combined, savedOrder);
 }
 
 export function guessKitchenCabinetIdForCategory(category) {
@@ -326,21 +449,79 @@ export function resolveProductKitchenCabinetId(state, product) {
   return resolveProductZoneSectionId(state, product, "kuchnia");
 }
 
+export function guessZoneSectionIcon(name = "", locId = "") {
+  const n = normSimple(name);
+  if (/nabial|mleko|jogurt|jaj/.test(n)) return "🥛";
+  if (/ser\b|sery|twarog/.test(n)) return "🧀";
+  if (/wedlin|szynk|kielbas|boczek/.test(n)) return "🥓";
+  if (/mies|kurczak|wolow|wieprz|ryb|stek/.test(n)) return "🥩";
+  if (/warzyw|salat|zielenin/.test(n)) return "🥦";
+  if (/owoc/.test(n)) return "🍎";
+  if (/obiad|gotow|zup|dani|garn/.test(n)) return "🍲";
+  if (/sloik|sos|przetwor|puszk|konserw/.test(n)) return "🥫";
+  if (/napoj|wod|sok|alkohol|piw|win/.test(n)) return "🥤";
+  if (/kaw|herbat/.test(n)) return "☕";
+  if (/slod|czekolad|ciast|przekask|lody|deser/.test(n)) return locId === "zamrazarka" ? "🍨" : "🍫";
+  if (/pieczyw|chleb|bulk/.test(n)) return "🥖";
+  if (/sypki|mak|ryz|makaron|kasz|platk|nasion|ziarn|orzech/.test(n)) return "🌾";
+  if (/przypraw|ziol/.test(n)) return "🧂";
+  if (/aptek|lek|witamin|suplement/.test(n)) return "💊";
+  if (/chemi|czyst|dom|kosmetyk/.test(n)) return "🧴";
+  if (/mroz|pierog/.test(n)) return "🥟";
+  return "🗄️";
+}
+
 export function getZoneSections(state, locId) {
   if (locId === "kuchnia") {
     return getKitchenCabinets(state).map((c) => ({ ...c, location: "kuchnia" }));
   }
+  const overrides =
+    state?.zoneSectionOverrides && typeof state.zoneSectionOverrides === "object"
+      ? state.zoneSectionOverrides
+      : {};
   const defaults = DEFAULT_ZONE_SECTIONS[locId] || [];
-  const builtIn = defaults.map((s) => ({ ...s, location: locId, builtIn: true }));
-  const builtInIds = new Set(builtIn.map((s) => s.id));
+  const builtIn = defaults
+    .filter((s) => !overrides[s.id]?.deleted)
+    .map((s) => {
+      const ov = overrides[s.id] || {};
+      return {
+        id: s.id,
+        name: ov.name && String(ov.name).trim() ? String(ov.name).trim() : s.name,
+        icon: (ov.icon && String(ov.icon).trim()) || s.icon,
+        location: locId,
+        builtIn: true
+      };
+    });
+  const builtInIds = new Set(defaults.map((s) => s.id));
   const custom = (Array.isArray(state?.shelves) ? state.shelves : [])
-    .filter((sh) => sh && sh.id && sh.name && !builtInIds.has(sh.id) && (!sh.location || sh.location === locId))
-    .map((sh) => ({ id: sh.id, name: sh.name, icon: sh.icon || "🗄️", location: sh.location || locId, builtIn: false }));
+    .filter(
+      (sh) =>
+        sh &&
+        sh.id &&
+        sh.name &&
+        !builtInIds.has(sh.id) &&
+        (sh.location === locId || (!sh.location && locId === "spizarnia"))
+    )
+    .map((sh) => ({
+      id: sh.id,
+      name: String(sh.name).trim(),
+      icon: sh.icon || guessZoneSectionIcon(sh.name, locId),
+      location: sh.location || locId,
+      builtIn: false
+    }));
+  let combined = [];
   const inneIdx = builtIn.findIndex((s) => s.id.endsWith("_inne"));
   if (inneIdx >= 0 && custom.length > 0) {
-    return [...builtIn.slice(0, inneIdx), ...custom, ...builtIn.slice(inneIdx)];
+    combined = [...builtIn.slice(0, inneIdx), ...custom, ...builtIn.slice(inneIdx)];
+  } else {
+    combined = [...builtIn, ...custom];
   }
-  return [...builtIn, ...custom];
+  if (combined.length === 0 && defaults.length > 0) {
+    const fb = defaults[defaults.length - 1];
+    combined = [{ ...fb, location: locId, builtIn: true }];
+  }
+  const savedOrder = state?.zoneSectionOrders?.[locId];
+  return applyZoneSectionOrder(combined, savedOrder);
 }
 
 export function guessZoneSectionId(locId, category, itemName = "") {
@@ -348,6 +529,14 @@ export function guessZoneSectionId(locId, category, itemName = "") {
     return guessKitchenCabinetIdForCategory(category);
   }
   if (locId === "lodowka") {
+    const n = normSimple(itemName);
+    if (
+      /zupa|obiad|gulasz|leczo|bigos|pierogi|nalesnik|krokiet|kotlet|pulpet|golabk|lasagne|zapiekank|danie|ugotowan|salatk/.test(
+        n
+      )
+    ) {
+      return "sec_lod_gotowe";
+    }
     if (category === "Nabiał") return "sec_lod_nabial";
     if (category === "Warzywa" || category === "Owoce") return "sec_lod_warzywa";
     if (category === "Wędliny" || category === "Mięso i ryby") return "sec_lod_wedliny";
@@ -774,11 +963,17 @@ export function createSeedState() {
     pantryStaples: [...DEFAULT_PANTRY_STAPLES],
     shelves: [],
     kitchenCabinets: [],
+    zoneSectionOverrides: {},
+    zoneSectionOrders: {},
     customSpiceGroups: [],
+    spiceGroupOverrides: {},
     spiceGroupOrder: [],
+    categoryOverrides: {},
+    recipeCategoryOverrides: {},
     pantryCategoryOrder: [],
     shoppingCategoryOrders: {},
     shoppingHistory: [],
+    kitchenEquipment: DEFAULT_KITCHEN_EQUIPMENT.map((e) => ({ ...e })),
     recipeRules: { ...DEFAULT_RECIPE_RULES, presets: [...DEFAULT_RECIPE_RULES.presets] }
   };
 }
@@ -798,11 +993,17 @@ export function createEmptyState() {
     pantryStaples: [...DEFAULT_PANTRY_STAPLES],
     shelves: [],
     kitchenCabinets: [],
+    zoneSectionOverrides: {},
+    zoneSectionOrders: {},
     customSpiceGroups: [],
+    spiceGroupOverrides: {},
     spiceGroupOrder: [],
+    categoryOverrides: {},
+    recipeCategoryOverrides: {},
     pantryCategoryOrder: [],
     shoppingCategoryOrders: {},
     shoppingHistory: [],
+    kitchenEquipment: DEFAULT_KITCHEN_EQUIPMENT.map((e) => ({ ...e })),
     recipeRules: { ...DEFAULT_RECIPE_RULES, presets: [...DEFAULT_RECIPE_RULES.presets] }
   };
 }
@@ -834,11 +1035,27 @@ export function normalizeState(raw) {
   if (!Array.isArray(s.pantryStaples)) s.pantryStaples = [...DEFAULT_PANTRY_STAPLES];
   if (!Array.isArray(s.shelves)) s.shelves = [];
   if (!Array.isArray(s.kitchenCabinets)) s.kitchenCabinets = [];
+  if (!s.zoneSectionOverrides || typeof s.zoneSectionOverrides !== "object") s.zoneSectionOverrides = {};
+  if (!s.zoneSectionOrders || typeof s.zoneSectionOrders !== "object") s.zoneSectionOrders = {};
   if (!Array.isArray(s.customSpiceGroups)) s.customSpiceGroups = [];
+  if (!s.spiceGroupOverrides || typeof s.spiceGroupOverrides !== "object") s.spiceGroupOverrides = {};
   if (!Array.isArray(s.spiceGroupOrder)) s.spiceGroupOrder = [];
+  if (!s.categoryOverrides || typeof s.categoryOverrides !== "object") s.categoryOverrides = {};
+  if (!s.recipeCategoryOverrides || typeof s.recipeCategoryOverrides !== "object") s.recipeCategoryOverrides = {};
   if (!Array.isArray(s.pantryCategoryOrder)) s.pantryCategoryOrder = [];
   if (!s.shoppingCategoryOrders || typeof s.shoppingCategoryOrders !== "object") s.shoppingCategoryOrders = {};
   s.shoppingHistory = pruneShoppingHistory(s.shoppingHistory);
+  if (!Array.isArray(s.kitchenEquipment)) {
+    s.kitchenEquipment = DEFAULT_KITCHEN_EQUIPMENT.map((e) => ({ ...e }));
+  } else {
+    s.kitchenEquipment = s.kitchenEquipment
+      .filter((e) => e && e.id && e.name && !/air\s?fry/i.test(String(e.name)))
+      .map((e) => ({
+        id: String(e.id),
+        name: String(e.name).trim(),
+        icon: (e.icon && String(e.icon).trim()) || guessEquipmentIcon(e.name)
+      }));
+  }
   if (!s.recipeRules || typeof s.recipeRules !== "object") {
     s.recipeRules = { ...DEFAULT_RECIPE_RULES, presets: [...DEFAULT_RECIPE_RULES.presets] };
   } else {
@@ -850,15 +1067,11 @@ export function normalizeState(raw) {
 
   if (!Array.isArray(s.shoppingLists) || s.shoppingLists.length === 0) {
     s.shoppingLists = [{ ...DEFAULT_SHOPPING_LIST }];
-  } else if (!s.shoppingLists.some((l) => l.id === DEFAULT_SHOPPING_LIST.id)) {
-    s.shoppingLists.unshift({ ...DEFAULT_SHOPPING_LIST });
   }
   const validListIds = new Set(s.shoppingLists.map((l) => l.id));
+  const fallbackListId = s.shoppingLists[0]?.id || DEFAULT_SHOPPING_LIST.id;
 
-  const validCats = new Set([
-    ...CATEGORY_ORDER.map((c) => c.key),
-    ...s.customCategories.map((c) => c?.key).filter(Boolean)
-  ]);
+  const validCats = new Set(getAllCategories(s).map((c) => c.key));
 
   s.products.forEach((p) => {
     if (p.category === "Warzywa i owoce") {
@@ -957,7 +1170,7 @@ export function normalizeState(raw) {
       }
     }
     if (!item.listId || !validListIds.has(item.listId)) {
-      item.listId = DEFAULT_SHOPPING_LIST.id;
+      item.listId = fallbackListId;
     }
   });
 
@@ -1578,9 +1791,13 @@ export function evaluateMealPlan(state, items = null) {
 
 export function getRecipeRulesSummaryText(state) {
   const r = state?.recipeRules || { presets: [], dislikes: "", customRules: "" };
+  const eq = getKitchenEquipment(state);
   const lines = [];
+  if (eq.length > 0) {
+    lines.push(`- Dostępny sprzęt w kuchni: ${eq.map((e) => e.name).join(", ")}`);
+  }
   if (Array.isArray(r.presets) && r.presets.length > 0) {
-    lines.push(`- Preferencje i sprzęt: ${r.presets.join("; ")}`);
+    lines.push(`- Preferencje i styl gotowania: ${r.presets.join("; ")}`);
   }
   if (r.dislikes && r.dislikes.trim()) {
     lines.push(`- UNIKAJ / ALERGIE / NIE LUBIMY: ${r.dislikes.trim()}`);

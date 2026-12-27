@@ -299,11 +299,17 @@
       pantryStaples: Array.isArray(stateObj.pantryStaples) ? stateObj.pantryStaples : null,
       shelves: stateObj.shelves || [],
       kitchenCabinets: stateObj.kitchenCabinets || [],
+      zoneSectionOverrides: stateObj.zoneSectionOverrides || {},
+      zoneSectionOrders: stateObj.zoneSectionOrders || {},
       customSpiceGroups: stateObj.customSpiceGroups || [],
+      spiceGroupOverrides: stateObj.spiceGroupOverrides || {},
       spiceGroupOrder: stateObj.spiceGroupOrder || [],
+      categoryOverrides: stateObj.categoryOverrides || {},
+      recipeCategoryOverrides: stateObj.recipeCategoryOverrides || {},
       pantryCategoryOrder: stateObj.pantryCategoryOrder || [],
       shoppingCategoryOrders: stateObj.shoppingCategoryOrders || {},
       shoppingHistory: Array.isArray(stateObj.shoppingHistory) ? stateObj.shoppingHistory : [],
+      kitchenEquipment: Array.isArray(stateObj.kitchenEquipment) ? stateObj.kitchenEquipment : null,
       recipeRules:
         stateObj.recipeRules && typeof stateObj.recipeRules === "object"
           ? stateObj.recipeRules
