@@ -43,6 +43,9 @@ i wejdź na `http://localhost:8090`.
 - **Konwersacyjny Asystent AI (`✨ AI` w nagłówku — czat z pamięcią, głos `🎤` i zatwierdzane akcje):** rozmowa z pamięcią kontekstu (dopytania typu „zamień kurczaka na indyka”, „przelicz na 4 porcje”), pigułki filtrów przed wymyśleniem przepisu (pora posiłku, czas, sprzęt np. Airfryer, otwarte/krótkoterminowe składniki z domu), na karcie propozycji AI od razu live-status ze Spiżarnią (`✅ Masz / 🛒 Brakuje`) oraz makro i węglowodany Keto, wstawianie wygenerowanego planu obiadów 1 klikiem prosto do `📅 Kalendarza obiadów` (oraz rozwijanie dnia w pełny przepis), dyktowanie głosowe `🎤` do czatu oraz bezpieczne akcje w aplikacji (dopisywanie do konkretnej listy zakupów, przerabianie zapisanych przepisów, aktualizacja stanu/otwartego opakowania w Spiżarni) wykonywane zawsze po kliknięciu `✅ Zatwierdź`, plus bezpieczne czyszczenie starych pustych kart `0` w Ustawieniach.
 - **Wygląd:** elegancki tryb ciemny (`#0f1311`, akcent `#52b788`), widok kart oraz szybka lista/spis.
 
-## Kolejne planowane kroki i pomysły
-1. **Wspólny dom (osobne konta domowników):** opcjonalne dołączanie drugiego konta (np. męża z własnym e-mailem i hasłem) do wspólnej spiżarni przez kod zaproszenia w Supabase.
-2. **Dalszy podział warstwy renderowania UI z `app.js`** (widoki zakładek i modali) oraz lekkie testy automatyczne dla `js/domain.js` i `js/utils.js`.
+## Kolejne planowane kroki i pomysły (pełna lista w `IDEAS.md`)
+1. **Wspólny dom i zakupy na 2 telefony bez nadpisywania:** osobne konta domowników przez kod zaproszenia w Supabase + scalanie zmian (`merge`) pojedynczych pozycji listy zakupów i produktów w `cloud.js`.
+2. **„Zostały porcje” po ugotowaniu (`🍲 Gotowe dania / obiady`):** odkładanie pozostałych porcji dania 1 kliknięciem do Lodówki lub Zamrażarki (z zachowaniem makro/węgli Keto) i priorytet w `✨ Co dziś zjeść?`.
+3. **Systemowe „Udostępnij do Spiżarni” na telefonie (`Web Share Target`):** wysyłanie przepisów z Instagrama/Facebooka/przeglądarki prosto do aplikacji z menu *Udostępnij*.
+4. **Stała baza zakupowa / szablony koszyka** oraz **szybka inwentaryzacja ze zdjęcia otwartej lodówki / półki (AI Vision)**.
+5. **Klucz Gemini powiązany z kontem w chmurze** + **podział `js/main.js` na moduły widoków** i lekkie testy automatyczne dla `js/domain.js` oraz `js/utils.js`.
