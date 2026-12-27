@@ -83,3 +83,22 @@ Po naprawieniu i przetestowaniu danego punktu zmień `[ ]` na `[x]`.
   - **Krok porcji i odmiana w komunikatach:** przyciski `−`/`+` zmieniają porcje o `0.5` zamiast o `1`; w toastach pojawia się `Dodano 1 produktów` / `Dodano 5 składniki`. *(naprawione)*
   - **Martwy kod po Etapach 17–19:** nieużywany `#modal-suggest-wizard` w `index.html` oraz osierocone listenery dawnego paska filtrów Spiżarni w `js/main.js`. *(usunięte)*
   - **Supabase Auth (ustawienie ręczne w panelu chmury):** w panelu projektu `dvbynvdipszkgctoxsjn` warto włączyć *Leaked Password Protection* (dostępne w planie Supabase Pro: *Authentication → Attack Protection*).
+
+---
+
+## 🛡️ Dogłębny audyt bezpieczeństwa danych i pracy offline (2026-12-27)
+
+- [x] **13. Ciche nadpisywanie świeżych zmian lokalnych starszym stanem z chmury (`cloud.js`)**
+  - **Pliki:** `cloud.js` (`schedulePush`, `pushStateNow`, `pullOrInitCloudState`, `visibilitychange`, `pagehide`, `subscribeRealtime`).
+  - **Objaw:** Flaga `spizarnia_pending_offline_push_v1` zapisywała się wyłącznie przy `navigator.onLine === false` lub po błędzie sieciowym. Zamknięcie/zablokowanie telefonu w ciągu `650 ms` po zapisie (np. po rozłożeniu paragonu lub odhaczeniu zakupów) albo kliknięcie czegokolwiek podczas startowego `getSession()` / `pullOrInitCloudState()` skutkowało bezwarunkowym nadpisaniem nowszego `localStorage` starszym rekordem z Supabase przy kolejnym otwarciu. Dodatkowo wybudzenie otwartej karty (`visibilitychange === "visible"`) nie sprawdzało, czy w chmurze pojawiła się nowsza wersja z drugiego urządzenia (`updated_at`), przez co pierwsze kliknięcie na telefonie mogło nadpisać zmiany zrobione wcześniej na komputerze.
+  - **Rozwiązanie:** Natychmiast oznaczać lokalne zmiany jako oczekujące na synchronizację (`pendingOfflinePush = true` + lokalny znacznik czasu i licznik rewizji `localMutationRev`), wysyłać oczekujący zapis przy `visibilitychange === "hidden"` / `pagehide`, blokować nadpisanie lokalnego stanu przez spóźniony `pull` / echo Realtime, a przy wybudzeniu karty (`visibilitychange === "visible"`) sprawdzać `updated_at` w `pantry_state` i dociągać nowszą wersję z chmury.
+
+- [x] **14. Ryzyko wykasowania całego cache'u offline PWA podczas aktualizacji na słabym zasięgu (`sw.js`)**
+  - **Pliki:** `sw.js` (`install`, `fetch`).
+  - **Objaw:** W zdarzeniu `install` wywołanie `await cache.addAll(SHELL_ASSETS).catch(() => {})` połykało błąd atomowego pobierania plików, a `self.skipWaiting()` i tak aktywowało nowego Service Workera, który w `activate` kasował poprzedni sprawny cache — zostawiając aplikację z pustym cachem i zwracając `undefined` do `event.respondWith(...)` bez internetu.
+  - **Rozwiązanie:** Pobrać atomowo wszystkie pliki `SHELL_ASSETS` z `{ cache: "reload" }` przed `self.skipWaiting()` (w razie błędu sieci przerwać instalację nowego SW, zachowując poprzedni działający cache), zachowywać kopię skryptów CDN ze starego cache'u oraz zawsze zwracać poprawny obiekt `Response` w trybie offline.
+
+- [x] **15. Fizyczne kasowanie zdjęć z Supabase Storage przed wygaśnięciem `Cofnij` oraz gubienie zdjęć przy skanie paragonu (`js/main.js`)**
+  - **Pliki:** `js/main.js` (`deleteCloudImageIfUnreferenced`, `showToast`, `commitReceiptToHomeAndShopping`, `btn-restock-all-checked`, `form-restock`).
+  - **Objaw:** Po zatwierdzeniu paragonu lub kliknięciu `📥 Dodaj wszystkie kupione do domu` pliki `imagePath` usuwanych pozycji zakupowych były od razu kasowane z Supabase Storage, zanim użytkowniczka zdążyła kliknąć `Cofnij` (po cofnięciu zdjęcie było martwe). Dodatkowo `commitReceiptToHomeAndShopping` nie przenosiło zdjęcia z pozycji listy zakupów na nowo tworzony produkt w Spiżarni, a `Cofnij` przy `btn-restock-all-checked` i `form-restock` nie cofało wpisów dopisanych do `shoppingHistory`.
+  - **Rozwiązanie:** Wstrzymywać fizyczne usuwanie osieroconych plików w Supabase Storage do czasu wygaśnięcia okna `Cofnij` (i ponownie weryfikować `isImagePathReferencedInState`), przenosić zdjęcie z dopasowanej pozycji zakupowej na produkt przy zatwierdzaniu paragonu oraz przywracać `shoppingHistory` przy cofnięciu przeniesienia zakupów.

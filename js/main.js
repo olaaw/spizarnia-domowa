@@ -661,6 +661,8 @@ window.__SPIZARNIA_BOOTED__ = true;
 
   let toastTimer = null;
   let toastUndoHandler = null;
+  const pendingCloudImageDeletes = new Set();
+  let cloudImageCleanupTimer = null;
   function askDialog({ message, withInput = false, okLabel = "OK", cancelLabel = "Anuluj", danger = false }) {
   return new Promise((resolve) => {
     const wrap = document.createElement("div");
@@ -723,13 +725,21 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     const el = document.getElementById("toast");
     const msgEl = document.getElementById("toast-msg");
     const undoBtn = document.getElementById("toast-undo");
+    const hadPreviousUndo = typeof toastUndoHandler === "function" && !onUndo;
     msgEl.textContent = msg;
     toastUndoHandler = onUndo;
     undoBtn.textContent = actionLabel || "Cofnij";
     undoBtn.classList.toggle("hidden", !onUndo);
     el.classList.remove("hidden");
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.add("hidden"), onUndo ? 5500 : 2800);
+    toastTimer = setTimeout(() => {
+      el.classList.add("hidden");
+      toastUndoHandler = null;
+      flushPendingCloudImageDeletes();
+    }, onUndo ? 5500 : 2800);
+    if (hadPreviousUndo) {
+      flushPendingCloudImageDeletes();
+    }
   }
 
   function inferSlotFromMealCategory(catKey) {
@@ -792,8 +802,10 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
 
   document.getElementById("toast-undo").addEventListener("click", () => {
     if (typeof toastUndoHandler === "function") {
-      toastUndoHandler();
+      const fn = toastUndoHandler;
       toastUndoHandler = null;
+      fn();
+      flushPendingCloudImageDeletes();
     }
     document.getElementById("toast").classList.add("hidden");
   });
@@ -7219,12 +7231,36 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     );
   }
 
+  function flushPendingCloudImageDeletes({ ignoreActiveUndo = false } = {}) {
+    if (pendingCloudImageDeletes.size === 0) return;
+    if (!ignoreActiveUndo && typeof toastUndoHandler === "function") {
+      clearTimeout(cloudImageCleanupTimer);
+      cloudImageCleanupTimer = setTimeout(() => flushPendingCloudImageDeletes(), 1500);
+      return;
+    }
+    if (!window.SpizarniaCloud?.getUser()) {
+      pendingCloudImageDeletes.clear();
+      return;
+    }
+    const paths = Array.from(pendingCloudImageDeletes);
+    pendingCloudImageDeletes.clear();
+    paths.forEach((p) => {
+      if (!isImagePathReferencedInState(p)) {
+        window.SpizarniaCloud.deleteRecipeImage(p);
+      }
+    });
+  }
+
   function deleteCloudImageIfUnreferenced(imagePath) {
     if (!imagePath || !window.SpizarniaCloud?.getUser()) return;
-    if (!isImagePathReferencedInState(imagePath)) {
-      window.SpizarniaCloud.deleteRecipeImage(imagePath);
-    }
+    pendingCloudImageDeletes.add(imagePath);
+    clearTimeout(cloudImageCleanupTimer);
+    cloudImageCleanupTimer = setTimeout(() => flushPendingCloudImageDeletes(), 6200);
   }
+
+  window.addEventListener("pagehide", () => {
+    flushPendingCloudImageDeletes({ ignoreActiveUndo: true });
+  });
 
   async function cloneCloudImageToVariantInBackground(recipeObj, sourceImagePath) {
     if (!recipeObj || !sourceImagePath || !window.SpizarniaCloud?.getUser() || !window.SpizarniaCloud?.copyRecipeImage) {
@@ -8379,6 +8415,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     if (e.target.id === "btn-restock-all-checked") {
       const snapshotProducts = JSON.parse(JSON.stringify(state.products));
       const snapshotShopping = JSON.parse(JSON.stringify(state.shoppingList));
+      const snapshotHistory = JSON.parse(JSON.stringify(state.shoppingHistory || []));
       let restocked = 0;
       const locCounts = {};
       const remaining = [];
@@ -8442,6 +8479,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       showToast(`Dodano ${restocked} ${pluralizePl(restocked, "produkt", "produkty", "produktów")} do domu (${where})`, () => {
         state.products = snapshotProducts;
         state.shoppingList = snapshotShopping;
+        state.shoppingHistory = snapshotHistory;
         saveState();
         renderAll();
         showToast("Cofnięto dodanie do zapasów");
@@ -8532,6 +8570,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
 
     const snapshotProducts = JSON.parse(JSON.stringify(state.products));
     const snapshotShopping = JSON.parse(JSON.stringify(state.shoppingList));
+    const snapshotHistory = JSON.parse(JSON.stringify(state.shoppingHistory || []));
 
     if (prod.mode === "status") {
       const jarLoc = prod.location || "kuchnia";
@@ -8574,6 +8613,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     showToast(`Dodano „${prod.name}” do zapasów`, () => {
       state.products = snapshotProducts;
       state.shoppingList = snapshotShopping;
+      state.shoppingHistory = snapshotHistory;
       saveState();
       renderAll();
       showToast("Cofnięto dodanie do zapasów");
@@ -12608,6 +12648,9 @@ ${ctx}`;
       if (!cleanName) return;
 
       let prod = (row.matchedProductId && getProductById(row.matchedProductId)) || findMatchingProduct(cleanName);
+      const matchedShopItem = row.matchedShoppingId
+        ? (state.shoppingList || []).find((s) => s.id === row.matchedShoppingId)
+        : null;
       const cat = migrateCategoryName(row.category || guessCategoryByName(cleanName), cleanName);
       const isStatus = prod ? prod.mode === "status" : row.mode === "status" || cat === "Przyprawy";
 
@@ -12652,6 +12695,14 @@ ${ctx}`;
         if ((prod.carbsPerBase === null || prod.carbsPerBase === undefined || prod.carbsPerBase === "") && row.carbsPerBase !== null && row.carbsPerBase !== undefined) {
           prod.carbsPerBase = row.carbsPerBase;
           prod.carbsBasis = row.carbsBasis || getDefaultCarbsBasis(prod.unit, prod.packageAmount, prod.packageUnit);
+        }
+      }
+
+      if (matchedShopItem && !prod.imagePath && !prod.imageDataUrl) {
+        if (matchedShopItem.imagePath) {
+          prod.imagePath = matchedShopItem.imagePath;
+        } else if (matchedShopItem.imageDataUrl && matchedShopItem.imageDataUrl.startsWith("data:image/")) {
+          prod.imageDataUrl = matchedShopItem.imageDataUrl;
         }
       }
 

@@ -3,6 +3,8 @@
   const SUPABASE_KEY = "sb_publishable_igj9_9Et5LbP3kAsqlfl_A_ic0erAq3";
   const BUCKET_NAME = "recipe-images";
   const PENDING_OFFLINE_KEY = "spizarnia_pending_offline_push_v1";
+  const LOCAL_UPDATED_AT_KEY = "spizarnia_local_updated_at_v1";
+  const LAST_REMOTE_UPDATED_AT_KEY = "spizarnia_remote_updated_at_v1";
   const SIGNED_URL_TTL_SECONDS = 3600;
   const SIGNED_URL_REFRESH_MS = 50 * 60 * 1000;
 
@@ -10,13 +12,20 @@
   let currentUser = null;
   let realtimeChannel = null;
   let pushTimer = null;
+  let pushInFlightPromise = null;
+  let initSessionPending = false;
   let lastSyncAt = null;
   let syncStatus = "local"; // local | syncing | synced | offline | error
   let pendingOfflinePush = false;
+  let localUpdatedAt = 0;
+  let lastKnownRemoteUpdatedAt = 0;
+  let localMutationRev = 0;
   try {
     pendingOfflinePush = localStorage.getItem(PENDING_OFFLINE_KEY) === "1";
+    localUpdatedAt = Number(localStorage.getItem(LOCAL_UPDATED_AT_KEY)) || 0;
+    lastKnownRemoteUpdatedAt = Number(localStorage.getItem(LAST_REMOTE_UPDATED_AT_KEY)) || 0;
   } catch {}
-  let lastSentSyncId = null;
+  const recentSentSyncIds = new Set();
   let activeSignInPromise = null;
   let activeSignInUserId = null;
   let completedSignInUserId = null;
@@ -30,6 +39,43 @@
       if (pendingOfflinePush) localStorage.setItem(PENDING_OFFLINE_KEY, "1");
       else localStorage.removeItem(PENDING_OFFLINE_KEY);
     } catch {}
+  }
+
+  function setLocalUpdatedAt(tsMs) {
+    localUpdatedAt = Number(tsMs) || 0;
+    try {
+      if (localUpdatedAt > 0) localStorage.setItem(LOCAL_UPDATED_AT_KEY, String(localUpdatedAt));
+      else localStorage.removeItem(LOCAL_UPDATED_AT_KEY);
+    } catch {}
+  }
+
+  function setLastKnownRemoteUpdatedAt(tsMs) {
+    lastKnownRemoteUpdatedAt = Number(tsMs) || 0;
+    try {
+      if (lastKnownRemoteUpdatedAt > 0) {
+        localStorage.setItem(LAST_REMOTE_UPDATED_AT_KEY, String(lastKnownRemoteUpdatedAt));
+      } else {
+        localStorage.removeItem(LAST_REMOTE_UPDATED_AT_KEY);
+      }
+    } catch {}
+  }
+
+  function rememberSentSyncId(syncId) {
+    if (!syncId) return;
+    recentSentSyncIds.add(syncId);
+    if (recentSentSyncIds.size > 25) {
+      const oldest = recentSentSyncIds.values().next().value;
+      if (oldest) recentSentSyncIds.delete(oldest);
+    }
+  }
+
+  function isLocalStateCompletelyEmpty(stateObj) {
+    if (!stateObj || typeof stateObj !== "object") return true;
+    return (
+      (!Array.isArray(stateObj.products) || stateObj.products.length === 0) &&
+      (!Array.isArray(stateObj.recipes) || stateObj.recipes.length === 0) &&
+      (!Array.isArray(stateObj.shoppingList) || stateObj.shoppingList.length === 0)
+    );
   }
 
   function isSignedUrlFresh(imagePath) {
@@ -291,7 +337,7 @@
     return changed;
   }
 
-  function buildCloudPayload(stateObj, syncId) {
+  function buildCloudPayload(stateObj, syncId, updatedAtMs) {
     const cleanProducts = (stateObj.products || []).map((p) => {
       if (p.imagePath) {
         return { ...p, imageDataUrl: "" };
@@ -339,11 +385,12 @@
         stateObj.recipeRules && typeof stateObj.recipeRules === "object"
           ? stateObj.recipeRules
           : null,
-      _syncId: syncId
+      _syncId: syncId,
+      _updatedAt: updatedAtMs || localUpdatedAt || Date.now()
     };
   }
 
-  async function pushStateNow() {
+  async function runSinglePush() {
     const sb = getClient();
     if (!sb || !currentUser) return;
     if (!navigator.onLine) {
@@ -351,27 +398,38 @@
       setStatus("offline");
       return;
     }
-    const stateObj = callbacks.getState();
-    if (!stateObj) return;
+    const initialStateObj = callbacks.getState();
+    if (!initialStateObj) return;
 
     setStatus("syncing");
     try {
-      await migrateLocalImagesToStorage(stateObj);
-      const syncId = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-      lastSentSyncId = syncId;
-      const payload = buildCloudPayload(stateObj, syncId);
+      await migrateLocalImagesToStorage(initialStateObj);
+      const latestStateObj = callbacks.getState() || initialStateObj;
+      const revSent = localMutationRev;
+      const nowMs = Date.now();
+      const sentIso = new Date(nowMs).toISOString();
+      const syncId = `${nowMs.toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+      rememberSentSyncId(syncId);
+      const payload = buildCloudPayload(latestStateObj, syncId, nowMs);
       const { error } = await sb.from("pantry_state").upsert(
         {
           user_id: currentUser.id,
           data: payload,
-          updated_at: new Date().toISOString()
+          updated_at: sentIso
         },
         { onConflict: "user_id" }
       );
       if (error) throw error;
-      setPendingOfflinePush(false);
-      lastSyncAt = new Date();
-      setStatus("synced");
+      setLastKnownRemoteUpdatedAt(nowMs);
+      lastSyncAt = new Date(nowMs);
+      if (localMutationRev === revSent) {
+        setPendingOfflinePush(false);
+        setLocalUpdatedAt(nowMs);
+        setStatus("synced");
+      } else {
+        setPendingOfflinePush(true);
+        schedulePush({ skipMarkDirty: true });
+      }
     } catch (err) {
       console.error("Cloud push error:", err);
       setPendingOfflinePush(true);
@@ -379,22 +437,53 @@
     }
   }
 
-  function schedulePush() {
-    if (!currentUser) return;
+  async function pushStateNow() {
+    if (pushTimer) {
+      clearTimeout(pushTimer);
+      pushTimer = null;
+    }
+    if (pushInFlightPromise) {
+      await pushInFlightPromise;
+      if (!pendingOfflinePush) return;
+    }
+    pushInFlightPromise = runSinglePush().finally(() => {
+      pushInFlightPromise = null;
+    });
+    return pushInFlightPromise;
+  }
+
+  function schedulePush({ skipMarkDirty = false } = {}) {
+    if (!skipMarkDirty) {
+      localMutationRev += 1;
+      setLocalUpdatedAt(Date.now());
+    }
+    if (!currentUser) {
+      if (initSessionPending) {
+        setPendingOfflinePush(true);
+      }
+      return;
+    }
+    setPendingOfflinePush(true);
     if (!navigator.onLine) {
-      setPendingOfflinePush(true);
       setStatus("offline");
       return;
     }
     clearTimeout(pushTimer);
     pushTimer = setTimeout(() => {
+      pushTimer = null;
       pushStateNow();
     }, 650);
   }
 
-  async function pullOrInitCloudState() {
+  async function pullOrInitCloudState({ forcePull = false } = {}) {
     const sb = getClient();
     if (!sb || !currentUser) return;
+    if (!forcePull && (pendingOfflinePush || pushTimer)) {
+      await pushStateNow();
+      await resolveRecipeImages(callbacks.getState());
+      return;
+    }
+    const revBeforePull = localMutationRev;
     setStatus("syncing");
     try {
       const { data, error } = await sb
@@ -405,8 +494,33 @@
 
       if (error) throw error;
 
+      if (!forcePull && (localMutationRev !== revBeforePull || pendingOfflinePush || pushTimer)) {
+        await pushStateNow();
+        await resolveRecipeImages(callbacks.getState());
+        return;
+      }
+
       if (data && data.data && Array.isArray(data.data.products)) {
         const remote = data.data;
+        const remoteMs = Math.max(
+          Date.parse(data.updated_at || "") || 0,
+          Number(remote._updatedAt) || 0
+        );
+        if (
+          !forcePull &&
+          localUpdatedAt > 0 &&
+          remoteMs > 0 &&
+          localUpdatedAt > remoteMs + 1000 &&
+          !isLocalStateCompletelyEmpty(callbacks.getState())
+        ) {
+          await pushStateNow();
+          await resolveRecipeImages(callbacks.getState());
+          return;
+        }
+        const appliedMs = remoteMs || Date.now();
+        setLastKnownRemoteUpdatedAt(appliedMs);
+        setLocalUpdatedAt(appliedMs);
+        setPendingOfflinePush(false);
         callbacks.applyRemoteState(remote);
         await resolveRecipeImages(remote);
         lastSyncAt = new Date();
@@ -418,6 +532,64 @@
     } catch (err) {
       console.error("Cloud pull error:", err);
       setStatus("error", err.message || "Nie udało się pobrać danych");
+    }
+  }
+
+  let foregroundCheckInFlight = false;
+  async function checkRemoteOnForeground() {
+    const sb = getClient();
+    if (!sb || !currentUser || !navigator.onLine || foregroundCheckInFlight) return;
+    if (
+      !realtimeChannel ||
+      realtimeChannel.state === "closed" ||
+      realtimeChannel.state === "errored"
+    ) {
+      subscribeRealtime();
+    }
+    resolveRecipeImages(callbacks.getState());
+    if (pendingOfflinePush || pushTimer || pushInFlightPromise) {
+      if (!pushInFlightPromise) {
+        pushStateNow();
+      }
+      return;
+    }
+    foregroundCheckInFlight = true;
+    const revBeforeCheck = localMutationRev;
+    try {
+      const { data: meta, error } = await sb
+        .from("pantry_state")
+        .select("updated_at")
+        .eq("user_id", currentUser.id)
+        .maybeSingle();
+      if (error || !meta?.updated_at) return;
+      const remoteMs = Date.parse(meta.updated_at) || 0;
+      if (
+        remoteMs > lastKnownRemoteUpdatedAt + 500 &&
+        !pendingOfflinePush &&
+        !pushTimer &&
+        !pushInFlightPromise &&
+        localMutationRev === revBeforeCheck
+      ) {
+        await pullOrInitCloudState();
+      }
+    } catch {
+      // Ignore transient foreground check failures
+    } finally {
+      foregroundCheckInFlight = false;
+    }
+  }
+
+  function flushPendingPushOnHide() {
+    if (!currentUser) return;
+    if (pushTimer || pendingOfflinePush) {
+      setPendingOfflinePush(true);
+      if (pushTimer) {
+        clearTimeout(pushTimer);
+        pushTimer = null;
+      }
+      if (navigator.onLine && !pushInFlightPromise) {
+        pushStateNow();
+      }
     }
   }
 
@@ -446,7 +618,16 @@
         async (payload) => {
           const remote = payload?.new?.data;
           if (!remote || !Array.isArray(remote.products)) return;
-          if (remote._syncId && remote._syncId === lastSentSyncId) return;
+          if (remote._syncId && recentSentSyncIds.has(remote._syncId)) return;
+          if (pendingOfflinePush || pushTimer || pushInFlightPromise) return;
+          const remoteMs =
+            Math.max(
+              Date.parse(payload?.new?.updated_at || "") || 0,
+              Number(remote._updatedAt) || 0
+            ) || Date.now();
+          setLastKnownRemoteUpdatedAt(remoteMs);
+          setLocalUpdatedAt(remoteMs);
+          setPendingOfflinePush(false);
           callbacks.applyRemoteState(remote);
           await resolveRecipeImages(remote);
           lastSyncAt = new Date();
@@ -489,6 +670,10 @@
 
   function handleSignedOut() {
     if (!currentUser && !completedSignInUserId && syncStatus === "local") return;
+    if (pushTimer) {
+      clearTimeout(pushTimer);
+      pushTimer = null;
+    }
     currentUser = null;
     completedSignInUserId = null;
     activeSignInPromise = null;
@@ -496,8 +681,11 @@
     unsubscribeRealtime();
     signedUrlCache.clear();
     signedUrlInflight.clear();
+    recentSentSyncIds.clear();
     lastSyncAt = null;
     setPendingOfflinePush(false);
+    setLocalUpdatedAt(0);
+    setLastKnownRemoteUpdatedAt(0);
     setStatus("local");
   }
 
@@ -511,7 +699,7 @@
 
     window.addEventListener("online", async () => {
       if (currentUser) {
-        if (pendingOfflinePush) {
+        if (pendingOfflinePush || pushTimer) {
           await pushStateNow();
           await resolveRecipeImages(callbacks.getState());
         } else {
@@ -525,15 +713,26 @@
       if (currentUser) setStatus("offline");
     });
 
+    window.addEventListener("pagehide", flushPendingPushOnHide);
+
     document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible" && currentUser && navigator.onLine) {
-        resolveRecipeImages(callbacks.getState());
+      if (document.visibilityState === "hidden") {
+        flushPendingPushOnHide();
+      } else if (document.visibilityState === "visible" && currentUser && navigator.onLine) {
+        checkRemoteOnForeground();
       }
     });
 
-    const { data } = await sb.auth.getSession();
-    if (data?.session?.user) {
-      await handleSignedIn(data.session.user);
+    initSessionPending = true;
+    let sessionUser = null;
+    try {
+      const { data } = await sb.auth.getSession();
+      sessionUser = data?.session?.user || null;
+    } finally {
+      initSessionPending = false;
+    }
+    if (sessionUser) {
+      await handleSignedIn(sessionUser);
     } else {
       setStatus("local");
     }
@@ -555,6 +754,10 @@
     const { data, error } = await sb.auth.signInWithPassword({ email, password });
     if (error) throw error;
     if (data?.user) {
+      if (isLocalStateCompletelyEmpty(callbacks.getState())) {
+        setPendingOfflinePush(false);
+        setLocalUpdatedAt(0);
+      }
       await handleSignedIn(data.user);
     }
     return data;

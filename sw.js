@@ -1,4 +1,4 @@
-﻿const CACHE_NAME = "spizarnia-shell-v42";
+﻿const CACHE_NAME = "spizarnia-shell-v43";
 const PINNED_CDN_ASSETS = [
   "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"
 ];
@@ -24,21 +24,48 @@ const SHELL_ASSETS = [
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then(async (cache) => {
-      await cache.addAll(SHELL_ASSETS).catch(() => {});
-      await Promise.all(PINNED_CDN_ASSETS.map((u) => cache.add(u).catch(() => {})));
-    })
+    (async () => {
+      const cache = await caches.open(CACHE_NAME);
+      // Atomic shell install: bypass HTTP cache so updated HTML/JS/CSS match versions.
+      // If any shell asset fails on weak signal, let install reject so the previous working SW & cache remain active.
+      await Promise.all(
+        SHELL_ASSETS.map(async (asset) => {
+          const req = new Request(asset, { cache: "reload" });
+          const res = await fetch(req);
+          if (!res || !res.ok) {
+            throw new Error(`Failed to pre-cache shell asset: ${asset}`);
+          }
+          await cache.put(req, res);
+        })
+      );
+      // Version-pinned CDN assets: fetch fresh or carry over from previous cache if CDN is unreachable
+      await Promise.all(
+        PINNED_CDN_ASSETS.map(async (cdnUrl) => {
+          try {
+            const res = await fetch(cdnUrl);
+            if (res && res.status === 200 && (res.type === "basic" || res.type === "cors")) {
+              await cache.put(cdnUrl, res);
+              return;
+            }
+          } catch {}
+          const prevCached = await caches.match(cdnUrl);
+          if (prevCached) {
+            await cache.put(cdnUrl, prevCached);
+          }
+        })
+      );
+      await self.skipWaiting();
+    })()
   );
-  self.skipWaiting();
 });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
-    )
+    caches
+      .keys()
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim())
   );
-  self.clients.claim();
 });
 
 self.addEventListener("fetch", (event) => {
@@ -50,14 +77,18 @@ self.addEventListener("fetch", (event) => {
   if (url.hostname === "cdn.jsdelivr.net") {
     event.respondWith(
       caches.open(CACHE_NAME).then((cache) =>
-        cache.match(req).then((cached) => {
+        cache.match(req).then(async (cached) => {
           if (cached) return cached;
-          return fetch(req).then((res) => {
-            if (res && res.status === 200 && (res.type === "basic" || res.type === "cors")) {
-              cache.put(req, res.clone()).catch(() => {});
-            }
-            return res;
-          });
+          const anyCached = await caches.match(req);
+          if (anyCached) return anyCached;
+          return fetch(req)
+            .then((res) => {
+              if (res && res.status === 200 && (res.type === "basic" || res.type === "cors")) {
+                cache.put(req, res.clone()).catch(() => {});
+              }
+              return res;
+            })
+            .catch(() => new Response("", { status: 503, statusText: "Offline" }));
         })
       )
     );
@@ -79,7 +110,11 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       caches.open(CACHE_NAME).then(async (cache) => {
         const cached =
-          (await cache.match(req)) || (req.mode === "navigate" ? await cache.match("./index.html") : undefined);
+          (await cache.match(req)) ||
+          (await caches.match(req)) ||
+          (req.mode === "navigate"
+            ? (await cache.match("./index.html")) || (await caches.match("./index.html"))
+            : undefined);
 
         const networkPromise = fetch(req, { cache: "no-cache" }).then((res) => {
           if (res && res.status === 200 && res.type === "basic") {
@@ -89,7 +124,14 @@ self.addEventListener("fetch", (event) => {
         });
 
         if (!cached) {
-          return networkPromise.catch(() => cached);
+          return networkPromise.catch(
+            () =>
+              new Response("Brak połączenia z internetem (tryb offline).", {
+                status: 503,
+                statusText: "Offline",
+                headers: { "Content-Type": "text/plain; charset=utf-8" }
+              })
+          );
         }
 
         let timerId;
@@ -117,7 +159,8 @@ self.addEventListener("fetch", (event) => {
   // Stale-while-revalidate for icons & manifest
   event.respondWith(
     caches.open(CACHE_NAME).then((cache) =>
-      cache.match(req).then((cached) => {
+      cache.match(req).then(async (cached) => {
+        const fallbackCached = cached || (await caches.match(req));
         const networkUpdate = fetch(req, { cache: "no-cache" })
           .then((res) => {
             if (res && res.status === 200 && res.type === "basic") {
@@ -125,9 +168,9 @@ self.addEventListener("fetch", (event) => {
             }
             return res;
           })
-          .catch(() => cached);
+          .catch(() => fallbackCached || new Response("", { status: 503, statusText: "Offline" }));
 
-        return cached || networkUpdate;
+        return fallbackCached || networkUpdate;
       })
     )
   );
