@@ -11378,6 +11378,7 @@ ${ctx}`;
     }
 
     btn.disabled = true;
+    document.getElementById("menu-gen-progress")?.classList.remove("hidden");
     btn.textContent =
       menuGenScope === "missing_dinners"
         ? `⏳ AI dobiera obiady na ${targetDates.length} puste dni...`
@@ -11418,6 +11419,7 @@ ${ctx}`;
     } finally {
       btn.disabled = false;
       btn.textContent = orig;
+      document.getElementById("menu-gen-progress")?.classList.add("hidden");
       finishBgAiJob("modal-meal-menu", ok);
     }
   });

@@ -651,6 +651,12 @@
             <div class="rec-loading-spinner">✨</div>
             <h4 id="rec-loading-title">Odczytuję i układam przepis...</h4>
             <p class="muted" id="rec-loading-sub">Przeliczam szklanki i łyżki na gramy/ml oraz porządkuję kroki 1. 2. 3. Możesz zaczekać chwilę albo zamknąć okno — AI dokończy w tle.</p>
+            <div class="ai-progress-wrap" role="progressbar" aria-label="Wczytywanie przepisu" aria-busy="true">
+              <div class="ai-progress-track">
+                <div class="ai-progress-bar"></div>
+              </div>
+              <span class="ai-progress-caption">AI pracuje…</span>
+            </div>
           </div>
           <div id="rec-loading-error-box" class="ai-error-retry-box hidden">
             <strong>⚠️ Nie udało się odczytać przepisu</strong>
@@ -1632,6 +1638,12 @@
             <input type="text" id="menu-custom-hint" placeholder="np. szybkie śniadania, zużyj kurczaka i cukinię..." />
           </label>
           <button type="button" class="btn btn-primary" id="btn-generate-full-menu" style="width:100%; margin-top:10px;">✨ Wygeneruj gotowy jadłospis</button>
+          <div id="menu-gen-progress" class="ai-progress-wrap hidden" role="progressbar" aria-label="Generowanie jadłospisu" aria-busy="true" style="margin-top:10px;">
+            <div class="ai-progress-track">
+              <div class="ai-progress-bar"></div>
+            </div>
+            <span class="ai-progress-caption">AI układa jadłospis…</span>
+          </div>
         </div>
         <div id="menu-gen-result" class="menu-gen-result hidden"></div>
       </div>
