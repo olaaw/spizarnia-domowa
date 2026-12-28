@@ -252,23 +252,37 @@ export function createBarcodeScannerController({
         }
 
         if (isBatch) {
-          const defLoc = getDefaultLocationForCategory(guessedCat);
-          const newProd = {
-            id: uid("p"),
-            name: fullName,
-            category: guessedCat,
-            ean: cleanEan,
-            mode: "quantity",
-            unit: "szt.",
-            minThreshold: 0,
-            stock: { lodowka: 0, kuchnia: 0, spizarnia: 0, zamrazarka: 0, [defLoc]: 1 },
-            expiryEntries: []
-          };
-          if (pkgAmt) {
+          const isSpice = guessedCat === "Przyprawy";
+          const defLoc = isSpice ? "kuchnia" : getDefaultLocationForCategory(guessedCat);
+          const newProd = isSpice
+            ? {
+                id: uid("p"),
+                name: fullName,
+                category: "Przyprawy",
+                ean: cleanEan,
+                mode: "status",
+                location: "kuchnia",
+                kitchenCabinetId: "cab_przyprawy",
+                zoneShelves: { kuchnia: "cab_przyprawy" },
+                status: "ok",
+                pantrySpareCount: 0
+              }
+            : {
+                id: uid("p"),
+                name: fullName,
+                category: guessedCat,
+                ean: cleanEan,
+                mode: "quantity",
+                unit: "szt.",
+                minThreshold: 0,
+                stock: { lodowka: 0, kuchnia: 0, spizarnia: 0, zamrazarka: 0, [defLoc]: 1 },
+                expiryEntries: []
+              };
+          if (!isSpice && pkgAmt) {
             newProd.packageAmount = pkgAmt;
             newProd.packageUnit = pkgUnit;
           }
-          if (carbsVal !== null) {
+          if (!isSpice && carbsVal !== null) {
             newProd.carbsPerBase = carbsVal;
             newProd.carbsBasis = pkgUnit === "ml" ? "100ml" : "100g";
           }
@@ -279,7 +293,9 @@ export function createBarcodeScannerController({
           barcodeBatchItems.unshift({
             productId: newProd.id,
             name: fullName,
-            note: `nowy · 1 szt. → ${locMeta ? locMeta.label : defLoc}`
+            note: isSpice
+              ? "nowa przyprawa · 🟢 Mam → Kuchnia"
+              : `nowy · 1 szt. → ${locMeta ? locMeta.label : defLoc}`
           });
           renderBarcodeBatchLog();
           showToast(`📷 Dodano do Spiżarni: ${fullName}`);
@@ -324,15 +340,24 @@ export function createBarcodeScannerController({
   }
 
   async function scanProductPhotoWithAi(dataUrl, fallbackEan = "") {
+    const resumeLiveScannerIfActive = () => {
+      if (barcodeStream && typeof barcodeResumeHandler === "function") {
+        barcodeResumeHandler();
+      }
+    };
     const apiKey = (localStorage.getItem(GEMINI_KEY_STORAGE) || "").trim();
     if (!apiKey) {
       showToast("Wpisz najpierw klucz Gemini API w ⚙️ Ustawieniach, aby odczytywać etykiety przez AI");
+      resumeLiveScannerIfActive();
       return;
     }
     const statusEl = document.getElementById("barcode-status");
     if (statusEl) statusEl.textContent = "⏳ AI odczytuje nazwę, gramaturę i węglowodany z etykiety...";
     const base64 = String(dataUrl || "").split(",")[1];
-    if (!base64) return;
+    if (!base64) {
+      resumeLiveScannerIfActive();
+      return;
+    }
     const prompt = `Odczytaj produkt spożywczy lub domowy z tego zdjęcia opakowania / etykiety.
 Zwróć WYŁĄCZNIE poprawny JSON po polsku:
 {
@@ -356,6 +381,7 @@ Zwróć WYŁĄCZNIE poprawny JSON po polsku:
       if (!fullName) {
         showToast("AI nie rozpoznało produktu na zdjęciu — spróbuj bliżej etykiety");
         if (statusEl) statusEl.textContent = "Nie udało się odczytać etykiety — spróbuj ponownie.";
+        resumeLiveScannerIfActive();
         return;
       }
       const state = getState();
@@ -385,6 +411,7 @@ Zwróć WYŁĄCZNIE poprawny JSON po polsku:
     } catch (err) {
       if (statusEl) statusEl.textContent = `⚠️ Błąd odczytu AI: ${err.message || "spróbuj ponownie"}`;
       showToast("Nie udało się odczytać etykiety przez AI");
+      resumeLiveScannerIfActive();
     }
   }
 
@@ -542,6 +569,8 @@ Zwróć WYŁĄCZNIE poprawny JSON po polsku:
       }
     });
 
+    let pendingAiPhotoEan = "";
+
     document.getElementById("btn-barcode-ai-photo")?.addEventListener("click", () => {
       const video = document.getElementById("barcode-video");
       const frame = captureVideoFrameDataUrl(video);
@@ -549,6 +578,7 @@ Zwróć WYŁĄCZNIE poprawny JSON po polsku:
         barcodeScanning = false;
         scanProductPhotoWithAi(frame);
       } else {
+        pendingAiPhotoEan = "";
         document.getElementById("barcode-ai-file")?.click();
       }
     });
@@ -556,9 +586,11 @@ Zwróć WYŁĄCZNIE poprawny JSON po polsku:
     document.getElementById("barcode-ai-file")?.addEventListener("change", async (e) => {
       const file = e.target.files?.[0];
       e.target.value = "";
+      const eanToUse = pendingAiPhotoEan;
+      pendingAiPhotoEan = "";
       if (!file) return;
       const dataUrl = await compressImage(file, 1024);
-      scanProductPhotoWithAi(dataUrl);
+      scanProductPhotoWithAi(dataUrl, eanToUse);
     });
 
     document.getElementById("barcode-match-box")?.addEventListener("click", (e) => {
@@ -583,8 +615,10 @@ Zwróć WYŁĄCZNIE poprawny JSON po polsku:
         const video = document.getElementById("barcode-video");
         const frame = captureVideoFrameDataUrl(video);
         if (frame) {
+          barcodeScanning = false;
           scanProductPhotoWithAi(frame, ean);
         } else {
+          pendingAiPhotoEan = ean;
           document.getElementById("barcode-ai-file")?.click();
         }
       } else if (act === "manual-add-ean") {

@@ -189,18 +189,23 @@ export const CATEGORY_KEYWORDS = {
     "witamina", "witaminy", "magnez", "plaster", "plastry", "bandaz", "bandaż", "gaza",
     "octenisept", "termometr", "krople do", "spray do nosa", "rutinoscorbin", "gripex",
     "theraflu", "stoperan", "smecta", "elektrolit", "probiotyk", "suplement", "masc", "maść",
-    "lek ", "leki", "apteczk", "aspiryna", "no-spa", "nospa", "xylometazolin", "panthenol"
+    "lek ", "leki", "apteczk", "aspiryna", "no-spa", "nospa", "xylometazolin", "panthenol",
+    "woda utleniona"
   ],
   Chemia: [
-    "plyn do", "proszek do", "kapsulk", "papier toalet", "recznik papier", "mydlo", "szampon",
+    "plyn do naczyn", "plyn do prania", "plyn do pluk", "plyn do podlog", "plyn do szyb",
+    "plyn do wc", "plyn do mycia", "plyn micelar", "plyn do kapieli",
+    "proszek do prania", "proszek do czysz", "proszek do zmywark", "proszek pior",
+    "kapsulk", "papier toalet", "recznik papier", "mydlo", "szampon",
     "odzywka do wlos", "pasta do zeb", "szczoteczk", "zel pod prysznic", "domestos", "kostka wc",
     "gabk", "zmywak", "worki na smieci", "folia alumini", "folia spozyw", "papier do piecz",
-    "chusteczk", "pieluch", "pampers", "dezodorant", "krem do", "balsam", "plyn do pluk",
-    "odplamiacz", "wybielacz", "tabletki do zmywark", "sol do zmywark", "nablys", "cif", "ajax",
+    "chusteczk", "pieluch", "pampers", "dezodorant",
+    "krem do rak", "krem do twarz", "krem do cial", "krem do stop", "krem nawilz", "krem z filtrem",
+    "balsam", "odplamiacz", "wybielacz", "tabletki do zmywark", "sol do zmywark", "nablys", "cif", "ajax",
     "mleczko do czysz", "odswiezacz", "wacik", "patyczki higien", "podpask", "tampon", "chemia"
   ],
   Pieczywo: [
-    "chleb", "bulki", "bulka", "bagietk", "kajzerk", "grahamk", "ciabatt", "focacci",
+    "chleb", "bulki", "bulka", "buleczk", "bagietk", "kajzerk", "grahamk", "ciabatt", "focacci",
     "tortill", "pita", "pieczyw", "tosty", "tostowy", "chałk", "chalk", "rogal ", "precel", "brioszk"
   ],
   Wędliny: [
@@ -236,7 +241,7 @@ export const CATEGORY_KEYWORDS = {
   "Mięso i ryby": [
     "kurczak", "indyk", "wolowin", "wieprzowin", "schab", "karkowk", "mielon", "boczek",
     "zelberk", "udk", "skrzydelk", "piers z", "watrobk", "kaczka", "losos", "dorsz",
-    "tunczyk", "makrel", "sledz", "pstrag", "krewetk", "ryba", "ryby", "filet", "mieso"
+    "tunczyk", "makrel", "sledz", "pstrag", "krewetk", "ryba", "ryby", "filet", "mieso", "porcja rosol"
   ],
   Mrożonki: [
     "mrozon", "mrozony", "mrozona", "mrozone", "zamraz", "pierogi", "uszka", "kopytk",
@@ -249,7 +254,7 @@ export const CATEGORY_KEYWORDS = {
     "maka", "ryz", "makaron", "kasza", "platki", "owsian", "cukier", "erytrytol", "ksylitol",
     "bulka tarta", "drozdze", "proszek do piecz", "soda", "kakao", "skrobia", "budyn", "kisiel",
     "galaretk", "otręb", "otreb", "siemie", "chia", "orzech", "migdal", "pestki", "slonecznik",
-    "sezam", "wiorki", "kuskus", "quinoa", "soczewic", "ciecierzyc", "fasola sucha", "groch"
+    "sezam", "wiorki", "kuskus", "quinoa", "soczewic", "ciecierzyc", "fasola", "groch"
   ],
   Przetwory: [
     "passat", "koncentrat", "przecier", "pomidory z puszki", "pomidory krojone", "ketchup",

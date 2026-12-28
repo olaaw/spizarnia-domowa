@@ -196,11 +196,15 @@ export function polishWordsMatch(a, b) {
   return sMin >= 4 && Math.abs(sa.length - sb.length) <= 1 && sPref >= sMin - 1;
 }
 
+const MEANINGFUL_STOP_WORDS = new Set([
+  "z", "ze", "do", "w", "we", "na", "i", "o", "od", "po", "u", "bez", "dla", "lub", "oraz"
+]);
+
 export function tokenizeMeaningful(str) {
   return normalizeText(str)
     .replace(/[^a-z0-9\s]/g, " ")
     .split(/\s+/)
-    .filter((t) => t && !/^\d+$/.test(t));
+    .filter((t) => t && !/^\d+$/.test(t) && !MEANINGFUL_STOP_WORDS.has(t));
 }
 
 export function convertCulinaryUnitToExact(amount, rawUnit, ingredientName) {
@@ -439,11 +443,11 @@ export function parseSingleIngredientInput(rawText) {
   });
 
   const normalizedLine = preNormalized
-    .replace(/\bkilo(?:gram(?:ów|y|a)?)?\b/gi, "kg")
-    .replace(/\bgram(?:ów|y|a)?\b/gi, "g")
-    .replace(/\bmililitr(?:ów|y|a)?\b/gi, "ml")
-    .replace(/\blitr(?:ów|y|a)?\b/gi, "l")
-    .replace(/\bsztuk[aię]?\b/gi, "szt.")
+    .replace(/(^|[\s\d,.])kilo(?:gram(?:ów|ow|y|a)?)?(?=[\s,.]|$)/gi, "$1kg")
+    .replace(/(^|[\s\d,.])gram(?:ów|ow|y|a)?(?=[\s,.]|$)/gi, "$1g")
+    .replace(/(^|[\s\d,.])mililitr(?:ów|ow|y|a)?(?=[\s,.]|$)/gi, "$1ml")
+    .replace(/(^|[\s\d,.])litr(?:ów|ow|y|a)?(?=[\s,.]|$)/gi, "$1l")
+    .replace(/(^|[\s\d,.])sztuk[aięe]?(?=[\s,.]|$)/gi, "$1szt.")
     .replace(/\b1\/2\b/g, "0.5")
     .replace(/\b1\/4\b/g, "0.25")
     .replace(/\b3\/4\b/g, "0.75")
@@ -455,7 +459,7 @@ export function parseSingleIngredientInput(rawText) {
     .trim();
 
   const unitRe =
-    "(kg|g|ml|l|szt\\.?|opak\\.?|łyżeczk[aie]?|łyżecz\\.?|lyzeczk[aie]?|łyżk[aie]?|łyżek|lyzk[aie]?|lyzek|szklank[aie]?|szkl\\.?|garśc[i]?|garść|garsc[i]?|szczypt[ay]?|plaster(?:ek|ki|ków|kow)?|ząb(?:ek|ki|ków)?|zab(?:ek|ki|kow)?)";
+    "(kg|g|ml|l|szt\\.?|opak(?:owan(?:ie|ia|i|ń|iem|iu)?|\\.)?|łyżeczk[aieę]?|łyżeczek|łyżecz\\.?|lyzeczk[aie]?|lyzeczek|łyżk[aieę]?|łyżek|lyzk[aie]?|lyzek|szklank[aieę]?|szklanek|szkl\\.?|garśc[i]?|garść|garsc[i]?|szczypt[ayę]?|plastr(?:y|ów|ow|em|ami)?|plaster(?:ek|ki|ków|kow)?|ząb(?:ek|ki|ków)?|zab(?:ek|ki|kow)?)";
 
   // Pattern 1: "2 łyżki oliwy" / "300 g kurczaka" / "3 jajka"
   const leadMatch = normalizedLine.match(new RegExp(`^(\\d+(?:[.,]\\d+)?)\\s*${unitRe}?\\s+(.+)$`, "i"));
@@ -488,7 +492,7 @@ export function parseSingleIngredientInput(rawText) {
       convertedFrom = `${formatNum(amount)} ${rawUnit}`;
       amount = converted.amount;
       unit = converted.unit;
-    } else if (rawUnitNorm === "szt" || rawUnitNorm === "opak" || !rawUnitNorm) {
+    } else if (rawUnitNorm === "szt" || rawUnitNorm.startsWith("opak") || !rawUnitNorm) {
       unit = "szt.";
     } else if (["g", "kg", "ml", "l"].includes(rawUnitNorm)) {
       unit = rawUnitNorm;

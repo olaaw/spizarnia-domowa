@@ -151,9 +151,12 @@ export function createVoiceController({ showToast, addVoiceParsedItemToShopping 
       };
 
       rec.onerror = (ev) => {
-        if (ev.error === "not-allowed") {
+        if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
           stopContinuousShoppingVoice();
           showToast("Brak zgody na mikrofon — włącz dostęp w przeglądarce");
+        } else if (ev.error === "audio-capture") {
+          stopContinuousShoppingVoice();
+          showToast("Nie wykryto mikrofonu — sprawdź ustawienia urządzenia");
         }
       };
 

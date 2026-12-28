@@ -53,6 +53,8 @@ export async function callGeminiUnified(
         }
       };
       let resp;
+      const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+      const timeoutId = controller ? setTimeout(() => controller.abort(), 45000) : null;
       try {
         resp = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
@@ -62,12 +64,18 @@ export async function callGeminiUnified(
               "Content-Type": "application/json",
               "x-goog-api-key": apiKey
             },
-            body: JSON.stringify(body)
+            body: JSON.stringify(body),
+            ...(controller ? { signal: controller.signal } : {})
           }
         );
-      } catch {
-        lastError = "Brak połączenia z internetem lub zablokowane żądanie";
+      } catch (fetchErr) {
+        lastError =
+          fetchErr?.name === "AbortError"
+            ? "Przekroczono czas oczekiwania na odpowiedź AI (45 s)"
+            : "Brak połączenia z internetem lub zablokowane żądanie";
         break;
+      } finally {
+        if (timeoutId) clearTimeout(timeoutId);
       }
 
       if (resp.status === 404) {

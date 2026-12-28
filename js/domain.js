@@ -659,6 +659,52 @@ export function getPantryStaples(state) {
   return [...DEFAULT_PANTRY_STAPLES];
 }
 
+const HARMLESS_PRODUCT_MODIFIERS = new Set([
+  "swiezy", "swieza", "swieze", "swiezych", "bio", "eko", "uht", "pasteryzowane",
+  "naturalny", "naturalna", "naturalne", "zwykly", "zwykla", "zwykle",
+  "czerwony", "czerwona", "czerwone", "zolty", "zolta", "zolte", "zielony", "zielona", "zielone",
+  "bialy", "biala", "biale", "s", "m", "l", "xl", "duzy", "duza", "duze", "maly", "mala", "male"
+]);
+
+const HARMLESS_STAPLE_MODIFIERS = new Set([
+  "morska", "morski", "kuchenna", "kuchenny", "himalajska", "jodowana", "gruboziarnista", "drobna", "smaku",
+  "czarny", "czarnego", "mielony", "mielonego", "ziarnisty", "swiezo",
+  "zimna", "zimnej", "ciepla", "cieplej", "goraca", "goracej", "letnia", "letniej",
+  "wrzaca", "wrzacej", "przegotowana", "przegotowanej", "mineralna", "niegazowana", "gazowana", "kranowa",
+  "roslinny", "roslinnego", "rzepakowy", "rzepakowego", "slonecznikowy", "slonecznikowego", "smazenia",
+  "oliwek", "extra", "virgin", "tloczona", "zimno"
+]);
+
+function extractPercentMarkers(str) {
+  const matches = String(str || "").match(/\d+(?:[.,]\d+)?\s*%/g) || [];
+  return matches.map((m) => m.replace(/\s+/g, "").replace(",", "."));
+}
+
+function hasIncompatiblePercents(a, b) {
+  const pa = extractPercentMarkers(a);
+  const pb = extractPercentMarkers(b);
+  if (pa.length === 0 || pb.length === 0) return false;
+  return !pa.some((x) => pb.includes(x));
+}
+
+function matchesCategoryKeyword(n, kw) {
+  const trimmed = kw.trim();
+  if (!trimmed) return false;
+  if (trimmed === "sol") {
+    return /(?:^|\s)sol(?:i|a)?(?:\s|$)/.test(n);
+  }
+  if (trimmed === "por") {
+    return /(?:^|\s)por(?:a|y|em|ow)?(?:\s|$)/.test(n);
+  }
+  if (kw.endsWith(" ")) {
+    return new RegExp(`(?:^|\\s)${trimmed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\s|$)`).test(n);
+  }
+  if (trimmed.length <= 4 && !trimmed.includes(" ")) {
+    return new RegExp(`(?:^|\\s)${trimmed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`).test(n);
+  }
+  return n.includes(trimmed);
+}
+
 export function findMatchingStaple(state, name) {
   const n = normSimple(name);
   if (!n) return null;
@@ -666,15 +712,23 @@ export function findMatchingStaple(state, name) {
   for (const st of getPantryStaples(state)) {
     const s = normSimple(st);
     if (!s) continue;
-    if (n === s || n.startsWith(s + " ") || s.startsWith(n + " ")) return st;
+    if (n === s) return st;
     const sTokens = tokenizeMeaningful(st);
+    if (nTokens.length === 0 || sTokens.length === 0) continue;
     if (
-      nTokens.length > 0 &&
-      sTokens.length > 0 &&
       nTokens.length === sTokens.length &&
       sTokens.every((tok, idx) => polishWordsMatch(tok, nTokens[idx]))
     ) {
       return st;
+    }
+    if (
+      nTokens.length > sTokens.length &&
+      sTokens.every((tok, idx) => polishWordsMatch(tok, nTokens[idx]))
+    ) {
+      const extraTokens = nTokens.slice(sTokens.length);
+      if (extraTokens.every((tok) => HARMLESS_STAPLE_MODIFIERS.has(tok))) {
+        return st;
+      }
     }
   }
   return null;
@@ -702,28 +756,34 @@ export function findMatchingProduct(state, rawName) {
   const tTokens = tokenizeMeaningful(rawName);
   if (tTokens.length === 0) return null;
 
+  // 1. Exact meaningful token count match (with compatible %)
   let best = products.find((p) => {
+    if (hasIncompatiblePercents(rawName, p.name)) return false;
     const pTokens = tokenizeMeaningful(p.name);
-    if (pTokens.length === 0 || !polishWordsMatch(tTokens[0], pTokens[0])) return false;
-    if (tTokens.length >= 2 && pTokens.length >= 2) {
-      return polishWordsMatch(tTokens[1], pTokens[1]);
-    }
-    return tTokens.length === 1 && pTokens.length === 1;
+    if (pTokens.length !== tTokens.length) return false;
+    return tTokens.every((tok, idx) => polishWordsMatch(tok, pTokens[idx]));
   });
   if (best) return best;
 
+  // 2. Single-token query matching multi-token non-spice product only when extra tokens are harmless modifiers
   if (tTokens.length === 1) {
     best = products.find((p) => {
+      if (hasIncompatiblePercents(rawName, p.name)) return false;
+      if (p.mode === "status" || p.category === "Przyprawy") return false;
       const pTokens = tokenizeMeaningful(p.name);
-      return pTokens.length > 0 && polishWordsMatch(tTokens[0], pTokens[0]);
+      if (pTokens.length < 2 || !polishWordsMatch(tTokens[0], pTokens[0])) return false;
+      return pTokens.slice(1).every((tok) => HARMLESS_PRODUCT_MODIFIERS.has(tok));
     });
     if (best) return best;
   }
 
+  // 3. Multi-token query matching single-token product only when extra tokens are harmless modifiers
   if (tTokens.length >= 2) {
     best = products.find((p) => {
+      if (hasIncompatiblePercents(rawName, p.name)) return false;
       const pTokens = tokenizeMeaningful(p.name);
-      return pTokens.length === 1 && polishWordsMatch(tTokens[0], pTokens[0]);
+      if (pTokens.length !== 1 || !polishWordsMatch(tTokens[0], pTokens[0])) return false;
+      return tTokens.slice(1).every((tok) => HARMLESS_PRODUCT_MODIFIERS.has(tok));
     });
     if (best) return best;
   }
@@ -750,18 +810,18 @@ export function guessCategoryByName(state, name) {
     "Pieczywo",
     "Wędliny",
     "Słodycze",
-    "Przyprawy",
     "Przetwory",
     "Napoje",
     "Nabiał",
     "Mięso i ryby",
     "Sypkie",
+    "Przyprawy",
     "Owoce",
     "Warzywa"
   ];
   for (const cat of checkOrder) {
     const keywords = CATEGORY_KEYWORDS[cat] || [];
-    if (keywords.some((kw) => n.includes(kw))) {
+    if (keywords.some((kw) => matchesCategoryKeyword(n, kw))) {
       return cat;
     }
   }
@@ -2084,19 +2144,49 @@ export function transferFrozenToFridge(prod, amount) {
   if (!prod || prod.mode !== "quantity") return 0;
   const frozenAvail = Number(prod.stock?.zamrazarka) || 0;
   if (frozenAvail <= 0) return 0;
-  const want = Number(amount) > 0 ? Number(amount) : frozenAvail;
+  const hasExplicitAmount = amount !== undefined && amount !== null && amount !== "";
+  const want = hasExplicitAmount ? Number(amount) : frozenAvail;
+  if (!Number.isFinite(want) || want <= 0) return 0;
   const actual = Math.min(frozenAvail, Number(want.toFixed(3)));
   if (actual <= 0) return 0;
 
   prod.stock.zamrazarka = Math.max(0, Number((frozenAvail - actual).toFixed(3)));
   prod.stock.lodowka = Number(((Number(prod.stock?.lodowka) || 0) + actual).toFixed(3));
 
+  const fridgeCapDate = getDateStrWithOffset(3);
   if (Array.isArray(prod.expiryEntries) && prod.expiryEntries.length > 0) {
     if (prod.stock.zamrazarka <= 0) {
       prod.expiryEntries.forEach((e) => {
-        if (e && e.location === "zamrazarka") e.location = "lodowka";
+        if (e && e.location === "zamrazarka") {
+          e.location = "lodowka";
+          if (!e.date || e.date > fridgeCapDate) e.date = fridgeCapDate;
+          if (prod.isPreparedMeal || /zamro/i.test(String(e.note || ""))) {
+            e.note = prod.isPreparedMeal ? "Rozmrożone porcje" : "Rozmrożone";
+          }
+        }
       });
+    } else {
+      const frozenDates = prod.expiryEntries
+        .filter((e) => e && e.location === "zamrazarka" && e.date)
+        .map((e) => e.date)
+        .sort();
+      const thawedDate = frozenDates[0] && frozenDates[0] < fridgeCapDate ? frozenDates[0] : fridgeCapDate;
+      const hasFridgeEarlier = prod.expiryEntries.some(
+        (e) => e && e.location === "lodowka" && e.date && e.date <= thawedDate
+      );
+      if (!hasFridgeEarlier) {
+        prod.expiryEntries.push({
+          date: thawedDate,
+          note: prod.isPreparedMeal ? "Rozmrożone porcje" : "Rozmrożone",
+          location: "lodowka"
+        });
+      }
     }
+    prod.expiryEntries.sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")));
+    prod.expiryDate = prod.expiryEntries[0]?.date || "";
+  } else if (prod.isPreparedMeal) {
+    prod.expiryEntries = [{ date: fridgeCapDate, note: "Rozmrożone porcje", location: "lodowka" }];
+    prod.expiryDate = fridgeCapDate;
   }
   return actual;
 }
@@ -2218,24 +2308,27 @@ export function getDefrostReminders(state) {
     });
   });
 
-  return Array.from(byProd.values()).map((entry) => {
-    const totalFrozen = Number(entry.prod.stock?.zamrazarka) || 0;
-    const amountToThaw =
-      entry.unit === "szt." && !entry.prod.isPreparedMeal
-        ? Math.min(totalFrozen, Math.ceil(entry.rawAmount))
-        : Math.min(totalFrozen, Number(entry.rawAmount.toFixed(2)));
-    const whenLabel =
-      entry.hasToday && entry.hasTomorrow ? "na dziś i jutro" : entry.hasToday ? "na dziś" : "na jutro";
-    return {
-      prod: entry.prod,
-      productId: entry.productId,
-      amountToThaw,
-      unit: entry.unit,
-      hasToday: entry.hasToday,
-      hasTomorrow: entry.hasTomorrow,
-      whenLabel,
-      planIds: entry.planIds,
-      meals: entry.meals
-    };
-  });
+  return Array.from(byProd.values())
+    .map((entry) => {
+      const totalFrozen = Number(entry.prod.stock?.zamrazarka) || 0;
+      const roundedNeed = Math.max(0.001, Number(entry.rawAmount.toFixed(3)));
+      const amountToThaw =
+        entry.unit === "szt." && !entry.prod.isPreparedMeal
+          ? Math.min(totalFrozen, Math.ceil(entry.rawAmount))
+          : Math.min(totalFrozen, roundedNeed);
+      const whenLabel =
+        entry.hasToday && entry.hasTomorrow ? "na dziś i jutro" : entry.hasToday ? "na dziś" : "na jutro";
+      return {
+        prod: entry.prod,
+        productId: entry.productId,
+        amountToThaw,
+        unit: entry.unit,
+        hasToday: entry.hasToday,
+        hasTomorrow: entry.hasTomorrow,
+        whenLabel,
+        planIds: entry.planIds,
+        meals: entry.meals
+      };
+    })
+    .filter((entry) => entry.amountToThaw > 0);
 }

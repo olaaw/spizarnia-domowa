@@ -392,14 +392,14 @@
 
   async function runSinglePush() {
     const sb = getClient();
-    if (!sb || !currentUser) return;
+    if (!sb || !currentUser) return { status: "signed_out" };
     if (!navigator.onLine) {
       setPendingOfflinePush(true);
       setStatus("offline");
-      return;
+      return { status: "offline" };
     }
     const initialStateObj = callbacks.getState();
-    if (!initialStateObj) return;
+    if (!initialStateObj) return { status: "error", message: "Brak danych do synchronizacji" };
 
     setStatus("syncing");
     try {
@@ -430,10 +430,13 @@
         setPendingOfflinePush(true);
         schedulePush({ skipMarkDirty: true });
       }
+      return { status: "synced" };
     } catch (err) {
       console.error("Cloud push error:", err);
       setPendingOfflinePush(true);
-      setStatus("error", err.message || "Błąd synchronizacji");
+      const msg = err.message || "Błąd synchronizacji";
+      setStatus("error", msg);
+      return { status: "error", message: msg };
     }
   }
 
@@ -443,8 +446,8 @@
       pushTimer = null;
     }
     if (pushInFlightPromise) {
-      await pushInFlightPromise;
-      if (!pendingOfflinePush) return;
+      const prevRes = await pushInFlightPromise;
+      if (!pendingOfflinePush) return prevRes;
     }
     pushInFlightPromise = runSinglePush().finally(() => {
       pushInFlightPromise = null;
@@ -705,7 +708,13 @@
         } else {
           await pullOrInitCloudState();
         }
-        if (!realtimeChannel) subscribeRealtime();
+        if (
+          !realtimeChannel ||
+          realtimeChannel.state === "closed" ||
+          realtimeChannel.state === "errored"
+        ) {
+          subscribeRealtime();
+        }
       }
     });
 
