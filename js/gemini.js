@@ -711,19 +711,31 @@ Zwróć WYŁĄCZNIE poprawny JSON:
   return Array.isArray(parsed?.suggestions) ? parsed.suggestions.map(String) : [];
 }
 
+function buildIngredientSourceInstruction(ingredientSource = "mixed") {
+  if (ingredientSource === "home") {
+    return "ŹRÓDŁO SKŁADNIKÓW — GŁÓWNIE Z DOMU: Opieraj propozycje na obecnych ZAPASACH KULINARNYCH (priorytetowo OTWARTE OPAKOWANIA i KRÓTKI TERMIN), DOSTĘPNYCH PRZYPRAWACH i BAZIE KUCHENNEJ. Minimalizuj dokupowanie nowych składników.";
+  }
+  if (ingredientSource === "free") {
+    return "ŹRÓDŁO SKŁADNIKÓW — PEŁNA SWOBODA (NIE OGRANICZAJ SIĘ DO ZAWARTOŚCI DOMU): Wymyślaj świetne, różnorodne, inspirujące dania bez ograniczania się do obecnych zapasów w lodówce i spiżarni! Śmiało korzystaj ze składników spoza domu (nie musisz na siłę zużywać otwartych paczek). W missingIngredients wypisz składniki, których brakuje w ZAPASACH KULINARNYCH.";
+  }
+  return "ŹRÓDŁO SKŁADNIKÓW — ZAPASY + ZAKUPY (MIESZANE): Łącz naturalnie to, co jest w domu (szczególnie otwarte lub z krótkim terminem), ze świeżymi składnikami do dokupienia w sklepie, żeby dania były naprawdę smaczne i różnorodne! Nie ograniczaj się wyłącznie do tego, co jest teraz w lodówce — brakujące składniki wpisz w missingIngredients.";
+}
+
 export async function callGeminiGenerateMealIdeas(state, apiKey, opts = {}) {
   const {
     audienceInstruction = "",
     mealCategory = "",
     maxTime = "",
     styleHint = "",
+    ingredientSource = "mixed",
     mustUseIngredients = [],
     customCraving = "",
     rejectedNames = []
   } = opts;
 
+  const effectiveSource = styleHint === "only_have" ? "home" : ingredientSource || "mixed";
   const ctx = buildAiContextSummary(state, audienceInstruction);
-  const filterLines = [];
+  const filterLines = [buildIngredientSourceInstruction(effectiveSource)];
   if (mealCategory && mealCategory !== "any") filterLines.push(`- Pora posiłku / kategoria: WYŁĄCZNIE "${mealCategory}"`);
   if (maxTime) filterLines.push(`- Maksymalny czas przygotowania: do ${maxTime} minut`);
   if (styleHint === "only_have") {
@@ -743,14 +755,21 @@ export async function callGeminiGenerateMealIdeas(state, apiKey, opts = {}) {
     );
   }
 
+  const stockRuleLine =
+    effectiveSource === "free"
+      ? "Nie ograniczaj wyboru ani gramatur do obecnych zapasów — jeśli składnika nie ma w domu, po prostu wpisz go w missingIngredients."
+      : effectiveSource === "mixed"
+        ? "Możesz śmiało proponować dania wymagające dokupienia 2–5 składników (wpisz je w missingIngredients), a gdy używasz produktu z domu, trzymaj się jego realnej ilości."
+        : "Sprawdzaj realne ilości w ZAPASACH KULINARNYCH (nie proponuj dania wymagającego 500 g mięsa, jeśli w domu jest tylko 150 g).";
+
   const prompt = `Jesteś kreatywnym szefem kuchni i doradcą kulinarnym aplikacji „Spiżarnia Domowa”.
-Zaproponuj 4 ŚWIEŻE, RÓŻNORODNE i naprawdę APETYCZNE pomysły na posiłek dopasowane do zapasów użytkowniczki (priorytetowo zużywając OTWARTE OPAKOWANIA i KRÓTKI TERMIN).
+Zaproponuj 4 ŚWIEŻE, RÓŻNORODNE i naprawdę APETYCZNE pomysły na posiłek zgodnie z wybranym trybem źródła składników.
 Każdy z 4 pomysłów powinien reprezentować INNY klimat / technikę (np. szybkie z patelni lub woka, danie z piekarnika lub jednogarnkowe, klasyk domowy w świetnym wydaniu, aromatyczna kuchnia świata / kreatywne połączenie) — dopasowane do wybranej pory posiłku i sprzętu.
 Jeśli gotujemy wspólnie dla dorosłych na KETO i dzieci/osób bez keto, zrób bazę 100% Keto (isKeto: true) i wpisz konkretny prosty dodatek węglowodanowy w "kidsSideNote".
-Sprawdzaj realne ilości w ZAPASACH KULINARNYCH (nie proponuj dania wymagającego 500 g mięsa, jeśli w domu jest tylko 150 g).
+${stockRuleLine}
 
 WYMAGANIA:
-${filterLines.length ? filterLines.join("\n") : "- Dobierz 4 różnorodne, pyszne propozycje najlepiej wykorzystujące obecne zapasy."}
+${filterLines.join("\n")}
 
 ${buildMealIdeasSchemaInstructions(state)}
 
@@ -767,11 +786,12 @@ ${ctx}`;
 }
 
 export async function callGeminiExpandIdeaToRecipe(state, apiKey, idea, opts = {}) {
-  const { audienceInstruction = "", styleHint = "", customCraving = "" } = opts;
+  const { audienceInstruction = "", styleHint = "", ingredientSource = "mixed", customCraving = "" } = opts;
+  const effectiveSource = styleHint === "only_have" ? "home" : ingredientSource || "mixed";
   const ctx = buildAiContextSummary(state, audienceInstruction);
   const ideaSummary = typeof idea === "string" ? idea : JSON.stringify(idea, null, 2);
 
-  const extraLines = [];
+  const extraLines = [buildIngredientSourceInstruction(effectiveSource)];
   if (styleHint === "only_have") {
     extraLines.push("- Użyj WYŁĄCZNIE składników, które już są w ZAPASACH KULINARNYCH, PRZYPRAWACH lub BAZIE KUCHENNEJ.");
   } else if (styleHint) {
@@ -783,7 +803,7 @@ export async function callGeminiExpandIdeaToRecipe(state, apiKey, idea, opts = {
 
   const prompt = `Jesteś domowym szefem kuchni i dietetykiem aplikacji „Spiżarnia Domowa”.
 Rozpisz poniższy WYBRANY POMYSŁ w kompletny, dopracowany, sprawdzony w praktyce przepis domowy.
-Zachowaj dokładnie charakter, smak i kluczowe składniki tego pomysłu, doprecyzuj dokładne gramatury (g/ml/szt. dopasowane do realnych zapasów w domu), konkretne przyprawy z DOSTĘPNYCH PRZYPRAW (nie ogólnikowe „dopraw do smaku”), jasne kroki 1. 2. 3. z temperaturami i czasami w minutach oraz praktyczną wskazówkę "chefTip".
+Zachowaj dokładnie charakter, smak i kluczowe składniki tego pomysłu, doprecyzuj dokładne gramatury (g/ml/szt.), konkretne przyprawy z DOSTĘPNYCH PRZYPRAW (nie ogólnikowe „dopraw do smaku”), jasne kroki 1. 2. 3. z temperaturami i czasami w minutach oraz praktyczną wskazówkę "chefTip".
 Jeśli gotujemy wspólnie dla dorosłych na KETO i dzieci/osób bez keto, zrób bazę 100% Keto (tag "keto", <= 10-12 g węgli netto/porcję) i wpisz konkretny dodatek węglowodanowy w "kidsSideNote".
 
 WYBRANY POMYSŁ DO ROZPISANIA:
@@ -1096,17 +1116,28 @@ Odpowiedz po polsku BARDZO zwięźle (2–4 konkretne zdania, bez lania wody, u�
 export async function callGeminiGenerateFullMenu(
   state,
   apiKey,
-  { audienceInstruction = "", scope = "day", startDateStr = "", targetDates = [], includeSnacks = false, customHint = "" } = {}
+  {
+    audienceInstruction = "",
+    scope = "day",
+    startDateStr = "",
+    targetDates = [],
+    includeSnacks = false,
+    ingredientSource = "mixed",
+    customHint = ""
+  } = {}
 ) {
   const isWeekScope = scope === "week";
   const ctx = buildAiContextSummary(state, audienceInstruction, { compact: isWeekScope });
   const isMissingDinners = scope === "missing_dinners" && Array.isArray(targetDates) && targetDates.length > 0;
-  const count = isMissingDinners ? targetDates.length : scope === "week" ? 7 : 1;
+  const count = isMissingDinners ? targetDates.length : isWeekScope ? 7 : 1;
   const baseDate = startDateStr ? new Date(`${startDateStr}T12:00:00`) : new Date();
+  const expectedDays = [];
   const daysSpec = [];
   if (isMissingDinners) {
     targetDates.forEach((iso, i) => {
-      daysSpec.push(`- dzień ${i + 1}: dateStr="${iso}", day="${getPolishDayName(iso)}"`);
+      const dayName = getPolishDayName(iso);
+      expectedDays.push({ dateStr: iso, day: dayName });
+      daysSpec.push(`- dzień ${i + 1}: dateStr="${iso}", day="${dayName}"`);
     });
   } else {
     for (let i = 0; i < count; i++) {
@@ -1116,9 +1147,12 @@ export async function callGeminiGenerateFullMenu(
       const m = String(d.getMonth() + 1).padStart(2, "0");
       const dayNum = String(d.getDate()).padStart(2, "0");
       const iso = `${y}-${m}-${dayNum}`;
-      daysSpec.push(`- dzień ${i + 1}: dateStr="${iso}", day="${getPolishDayName(iso)}"`);
+      const dayName = getPolishDayName(iso);
+      expectedDays.push({ dateStr: iso, day: dayName });
+      daysSpec.push(`- dzień ${i + 1}: dateStr="${iso}", day="${dayName}"`);
     }
   }
+  const firstExpected = expectedDays[0] || { dateStr: getDateStrWithOffset(0), day: getPolishDayName(getDateStrWithOffset(0)) };
 
   const allowedCats = getAllCategories(state)
     .filter((c) => c.includeInRecipes !== false)
@@ -1137,9 +1171,13 @@ export async function callGeminiGenerateFullMenu(
       ? "1 dzień"
       : "cały tydzień (7 dni)";
 
+  const sourceInstr = buildIngredientSourceInstruction(ingredientSource);
+
   const prompt = `Jesteś dietetykiem i szefem kuchni aplikacji „Spiżarnia Domowa”.
 Ułóż gotowy, różnorodny i praktyczny jadłospis (${scopeTitle}) — ${slotsDesc}.
-Priorytetowo wykorzystuj OTWARTE OPAKOWANIA, KRÓTKIE TERMINY i obecne zapasy w domu (zero marnowania!). Możesz też wykorzystywać pasujące ZAPISANE PRZEPISY UŻYTKOWNICZKI (wpisując ich "recipeId" jeśli używasz zapisanego przepisu).
+${sourceInstr}
+Możesz też (ale nie musisz) wykorzystywać pasujące ZAPISANE PRZEPISY UŻYTKOWNICZKI (wpisując ich "recipeId" tylko jeśli używasz zapisanego przepisu).
+WAŻNE O DATACH: Zwróć DOKŁADNIE ${expectedDays.length} dni z poniższej listy i użyj DOKŁADNIE podanych wartości "dateStr" oraz "day" (NIE wstawiaj dzisiejszej daty, jeśli wybrano inny termin!).
 ${customHint ? `DODATKOWE ŻYCZENIE UŻYTKOWNICZKI: ${customHint}\n` : ""}
 Dni do zaplanowania:
 ${daysSpec.join("\n")}
@@ -1149,8 +1187,8 @@ Zwróć WYŁĄCZNIE poprawny JSON po polsku:
   "summary": "Krótkie 1-2 zdaniowe podsumowanie jadłospisu",
   "days": [
     {
-      "dateStr": "${(isMissingDinners ? targetDates[0] : startDateStr) || getDateStrWithOffset(0)}",
-      "day": "Poniedziałek",
+      "dateStr": "${firstExpected.dateStr}",
+      "day": "${firstExpected.day}",
       "meals": [
         ${
           isMissingDinners
@@ -1201,13 +1239,22 @@ Dozwolone jednostki w missingIngredients: "g", "kg", "ml", "l", "szt.".
 DANE DOMU:
 ${ctx}`;
 
-  return callGeminiUnified(apiKey, [{ text: prompt }], {
+  const result = await callGeminiUnified(apiKey, [{ text: prompt }], {
     expectJson: true,
     temperature: 0.45,
     fast: true,
     thinkingBudget: 0,
     timeoutMs: isWeekScope ? 90000 : 55000
   });
+
+  if (result && Array.isArray(result.days) && expectedDays.length > 0) {
+    result.days = result.days.slice(0, expectedDays.length).map((d, idx) => ({
+      ...d,
+      dateStr: expectedDays[idx].dateStr,
+      day: expectedDays[idx].day
+    }));
+  }
+  return result;
 }
 
 export async function callGeminiReceipt(state, apiKey, dataUrls) {

@@ -5474,16 +5474,32 @@ body {
   gap: 6px;
 }
 
-#menu-gen-progress.ai-progress-wrap {
+.ai-loading .ai-progress-wrap,
+.decide-ai-loading .ai-progress-wrap {
   max-width: none;
+  margin-top: 10px;
+}
+
+.menu-gen-collapsed-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  margin-bottom: 10px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 0.84rem;
 }
 
 .ai-progress-track {
   width: 100%;
-  height: 7px;
+  height: 8px;
   border-radius: 999px;
-  background: rgba(82, 183, 136, 0.16);
-  border: 1px solid rgba(82, 183, 136, 0.28);
+  background: rgba(82, 183, 136, 0.18);
+  border: 1px solid rgba(82, 183, 136, 0.34);
   overflow: hidden;
   position: relative;
 }

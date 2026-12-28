@@ -1320,10 +1320,17 @@
                 </div>
               </div>
               <div class="ai-builder-row">
+                <span class="ai-builder-label">Składniki:</span>
+                <div class="filter-chips" id="ai-filter-source">
+                  <button type="button" class="chip" data-ai-source="home">🏠 Głównie z domu</button>
+                  <button type="button" class="chip active" data-ai-source="mixed">🛒 Zapasy + zakupy</button>
+                  <button type="button" class="chip" data-ai-source="free">✨ Pełna swoboda</button>
+                </div>
+              </div>
+              <div class="ai-builder-row">
                 <span class="ai-builder-label">Styl / sprzęt:</span>
                 <div class="filter-chips" id="ai-filter-style">
                   <button type="button" class="chip active" data-ai-style="">Dowolny</button>
-                  <button type="button" class="chip" data-ai-style="only_have">📦 Tylko z tego co mam</button>
                   <button type="button" class="chip" data-ai-style="Danie z woka">🥡 Wok</button>
                   <button type="button" class="chip" data-ai-style="Danie z patelni grillowej">🥩 Patelnia grillowa</button>
                   <button type="button" class="chip" data-ai-style="Danie z piekarnika">🥘 Piekarnik</button>
@@ -1609,13 +1616,25 @@
         <button class="icon-btn modal-close" aria-label="Zamknij">✕</button>
       </div>
       <div class="modal-body">
-        <div class="menu-gen-controls">
+        <div id="menu-gen-collapsed-bar" class="menu-gen-collapsed-bar hidden">
+          <span id="menu-gen-collapsed-summary" class="muted"></span>
+          <button type="button" class="btn btn-sm btn-secondary" id="btn-menu-show-settings">⚙️ Zmień ustawienia</button>
+        </div>
+        <div class="menu-gen-controls" id="menu-gen-controls">
           <div class="filter-drawer-row">
             <span class="filter-drawer-label">Zakres</span>
             <div class="filter-chips" id="menu-scope-chips">
               <button type="button" class="chip active" data-menu-scope="missing_dinners">🧩 Brakujące obiady w tygodniu</button>
               <button type="button" class="chip" data-menu-scope="day">📅 Cały 1 dzień</button>
               <button type="button" class="chip" data-menu-scope="week">🗓️ Pełny tydzień (7 dni)</button>
+            </div>
+          </div>
+          <div class="filter-drawer-row" style="margin-top:8px;">
+            <span class="filter-drawer-label">Skąd składniki?</span>
+            <div class="filter-chips" id="menu-source-chips">
+              <button type="button" class="chip" data-menu-source="home">🏠 Głównie z domu</button>
+              <button type="button" class="chip active" data-menu-source="mixed">🛒 Zapasy + zakupy</button>
+              <button type="button" class="chip" data-menu-source="free">✨ Pełna swoboda</button>
             </div>
           </div>
           <div class="field-row" style="margin-top:8px;">
@@ -1638,11 +1657,16 @@
             <input type="text" id="menu-custom-hint" placeholder="np. szybkie śniadania, zużyj kurczaka i cukinię..." />
           </label>
           <button type="button" class="btn btn-primary" id="btn-generate-full-menu" style="width:100%; margin-top:10px;">✨ Wygeneruj gotowy jadłospis</button>
-          <div id="menu-gen-progress" class="ai-progress-wrap hidden" role="progressbar" aria-label="Generowanie jadłospisu" aria-busy="true" style="margin-top:10px;">
+        </div>
+        <div id="menu-gen-loading-box" class="rec-loading-box hidden">
+          <div class="rec-loading-spinner">🗓️</div>
+          <h4 id="menu-gen-loading-title">AI układa gotowy jadłospis...</h4>
+          <p class="muted" id="menu-gen-loading-sub">Dobieram różnorodne posiłki i listę ewentualnych zakupów. Możesz zamknąć okno — AI dokończy w tle.</p>
+          <div class="ai-progress-wrap" role="progressbar" aria-label="Generowanie jadłospisu" aria-busy="true">
             <div class="ai-progress-track">
               <div class="ai-progress-bar"></div>
             </div>
-            <span class="ai-progress-caption">AI układa jadłospis…</span>
+            <span class="ai-progress-caption">AI pracuje…</span>
           </div>
         </div>
         <div id="menu-gen-result" class="menu-gen-result hidden"></div>
