@@ -218,6 +218,7 @@ export async function callGeminiUnified(
 
       const candidateParts = data?.candidates?.[0]?.content?.parts || [];
       const text = candidateParts
+        .filter((p) => !p?.thought)
         .map((p) => p?.text || "")
         .join("")
         .trim();
@@ -256,12 +257,17 @@ export async function testGeminiConnectionAndModels(apiKey) {
     const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
     const timeoutId = controller ? setTimeout(() => controller.abort(), 15000) : null;
     try {
+      const isGemini25 = /^gemini-2\.5-/i.test(model);
       const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-goog-api-key": key },
         body: JSON.stringify({
           contents: [{ parts: [{ text: "Odpowiedz jednym słowem: OK" }] }],
-          generationConfig: { temperature: 0, maxOutputTokens: 16 }
+          generationConfig: {
+            temperature: 0,
+            maxOutputTokens: 16,
+            ...(isGemini25 ? { thinkingConfig: { thinkingBudget: 0 } } : {})
+          }
         }),
         ...(controller ? { signal: controller.signal } : {})
       });
@@ -346,38 +352,42 @@ Zasady jakości przepisu:
 - Jeśli składnik pasuje do istniejącego produktu ze spiżarni użytkownika, użyj dokładnie jego nazwy z tej listy: [${existingNames}].`;
 }
 
-export function buildMealIdeasSchemaInstructions(state) {
+function buildMealIdeasArraySchemaInstructions(state) {
   const allowedRecCats = getAllRecipeCategories(state)
     .map((c) => `"${c.key}"`)
     .join(", ");
 
-  return `Zwróć WYŁĄCZNIE poprawny JSON w języku polskim o strukturze:
-{
-  "intro": "Krótkie 1 zdanie wprowadzenia (opcjonalnie)",
-  "ideas": [
-    {
-      "title": "Konkretna, apetyczna nazwa dania",
-      "styleTag": "np. 🥡 Szybkie z woka / 🥘 Z piekarnika / 🍲 Domowy klasyk / 🌍 Aromatyczne",
-      "pitch": "1–2 apetyczne zdania: co w tym daniu jest pyszne, jaka tekstura/sos i dlaczego pasuje do zapasów",
-      "prepTime": 20,
-      "portions": 2,
-      "mealCategory": "Obiady",
-      "isKeto": true,
-      "estimatedCarbs": 6,
-      "kidsSideNote": "np. makaron 150 g lub chleb dla dzieci (albo pusty string gdy nie dotyczy)",
-      "keyIngredients": ["Dokładna nazwa produktu z zapasów 1", "Produkt 2", "Produkt 3"],
-      "usesPriority": ["Nazwa otwartego lub z krótkim terminem produktu, który to danie zużywa"],
-      "missingIngredients": ["Nazwa brakującego składnika — pusta tablica [] jeśli wszystko jest w domu"]
-    }
-  ]
-}
+  return `[
+  {
+    "title": "Konkretna, apetyczna nazwa dania",
+    "styleTag": "np. 🥡 Szybkie z woka / 🥘 Z piekarnika / 🍲 Domowy klasyk / 🌍 Aromatyczne",
+    "pitch": "1–2 apetyczne zdania: co w tym daniu jest pyszne, jaka tekstura/sos i dlaczego pasuje do zapasów",
+    "prepTime": 20,
+    "portions": 2,
+    "mealCategory": "Obiady",
+    "isKeto": true,
+    "estimatedCarbs": 6,
+    "kidsSideNote": "np. makaron 150 g lub chleb dla dzieci (albo pusty string gdy nie dotyczy)",
+    "keyIngredients": ["Dokładna nazwa produktu z zapasów 1", "Produkt 2", "Produkt 3"],
+    "usesPriority": ["Nazwa otwartego lub z krótkim terminem produktu, który to danie zużywa"],
+    "missingIngredients": ["Nazwa brakującego składnika — pusta tablica [] jeśli wszystko jest w domu"]
+  }
+]
 Zasady dla tablicy "ideas":
 - ZAWSZE zwróć DOKŁADNIE 4 wyraźnie różne pomysły (różne techniki, klimaty smakowe lub główne składniki — nigdy 4 wariacje tego samego dania!).
-- UNIKAJ KLSZ I NUDY: nie proponuj w kółko banalnego „omletu z warzywami” ani „kurczaka z warzywami na patelni”, chyba że mają konkretny, pyszny charakter (np. sos śmietanowo-musztardowy z estragonem, pikantna szakszuka z fetą, chrupiący kurczak w stylu azjatyckim z sezamem).
+- UNIKAJ KLISZ I NUDY: nie proponuj w kółko banalnego „omletu z warzywami” ani „kurczaka z warzywami na patelni”, chyba że mają konkretny, pyszny charakter (np. sos śmietanowo-musztardowy z estragonem, pikantna szakszuka z fetą, chrupiący kurczak w stylu azjatyckim z sezamem).
 - NIE POWTARZAJ dań z sekcji ZAPLANOWANE W KALENDARZU ani OSTATNIO GOTOWANE PRZEPISY.
 - "mealCategory": wybierz jedną z: [${allowedRecCats}].
 - W "keyIngredients" używaj dokładnych nazw produktów ze Spiżarni użytkowniczki (bez soli/pieprzu/wody/oleju z Bazy kuchennej).
 - W "missingIngredients" wpisuj TYLKO to, czego naprawdę nie ma w domu (i NIE jest w Bazie kuchennej ani w Dostępnych przyprawach).`;
+}
+
+export function buildMealIdeasSchemaInstructions(state) {
+  return `Zwróć WYŁĄCZNIE poprawny JSON w języku polskim o strukturze:
+{
+  "intro": "Krótkie 1 zdanie wprowadzenia (opcjonalnie)",
+  "ideas": ${buildMealIdeasArraySchemaInstructions(state)}
+}`;
 }
 
 export function buildAiContextSummary(state, audienceInstruction, { compact = false } = {}) {
@@ -1036,9 +1046,8 @@ KIEDY WYPEŁNIAĆ DODATKOWE POLA JSON (BARDZO WAŻNE!):
    - użytkowniczka pyta otwarcie o pomysły / inspiracje (np. "co mogę zrobić z kurczaka?", "jakieś fajne pomysły na szybki obiad?", "mam otwartą śmietankę, podpowiedz coś", "chcę coś kremowego na kolację", "daj inne pomysły", "coś bardziej pikantnego"),
    - użytkowniczka szuka kierunku i jeszcze NIE wybrała jednego konkretnego dania.
    Wtedy zostaw "recipe": null, żeby użytkowniczka mogła spokojnie wybrać jeden z 4 pomysłów albo dopytać!
-   Struktura każdego elementu w "ideas" (DOKŁADNIE 4 elementy w tablicy "ideas"):
-   ${buildMealIdeasSchemaInstructions(state)}
-   (Uwaga: tutaj wstaw samą tablicę obiektów bezpośrednio do pola "ideas": [ ...4 obiekty... ], nie zagnieżdżaj kolejnego obiektu.)
+   Struktura tablicy "ideas" (wstaw tablicę 4 obiektów bezpośrednio do pola "ideas"):
+   ${buildMealIdeasArraySchemaInstructions(state)}
 
 2. "recipe" (PEŁNY PRZEPIS): Wypełnij pełnym, dopracowanym obiektem przepisu (i zostaw "ideas": null) TYLKO wtedy, gdy:
    - użytkowniczka prosi o konkretne danie po nazwie (np. "daj przepis na szakszukę", "zrób przepis na pad thai z kurczakiem"),

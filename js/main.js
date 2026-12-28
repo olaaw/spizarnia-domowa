@@ -6519,7 +6519,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     if (parsed.kidsSideNote !== undefined && document.getElementById("rec-kids-side")) {
       document.getElementById("rec-kids-side").value = parsed.kidsSideNote || "";
     }
-    const inferredCat = parsed.mealCategory || guessRecipeMealCategory({ name: parsed.name, tags: parsed.tags });
+    const inferredCat = resolveValidRecipeCategory(parsed.mealCategory, { name: parsed.name, tags: parsed.tags });
     if (inferredCat) {
       const catSel = document.getElementById("rec-category");
       if (catSel && Array.from(catSel.options).some((o) => o.value === inferredCat)) {
@@ -6533,7 +6533,15 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
 
     const inferredTags = new Set(Array.isArray(parsed.tags) ? parsed.tags : []);
     if (Number(parsed.prepTime) > 0 && Number(parsed.prepTime) <= 30) inferredTags.add("szybkie");
-    if (Number(parsed.macrosPerPortion?.netCarbs) > 0 && Number(parsed.macrosPerPortion.netCarbs) <= 12) {
+    const rawNetCarbs = parsed.macrosPerPortion?.netCarbs;
+    if (
+      rawNetCarbs !== null &&
+      rawNetCarbs !== undefined &&
+      rawNetCarbs !== "" &&
+      !Number.isNaN(Number(rawNetCarbs)) &&
+      Number(rawNetCarbs) >= 0 &&
+      Number(rawNetCarbs) <= 12
+    ) {
       inferredTags.add("keto");
     }
     document.querySelectorAll("#rec-tags input[type='checkbox']").forEach((cb) => {
@@ -7004,20 +7012,24 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     const orig = btn.textContent;
     btn.disabled = true;
     btn.textContent = "⏳ AI rozpisuje składniki i kroki...";
+    startBgAiJob("modal-recipe", "Rozpisuję pomysł na przepis...", "✨ Przepis rozpisany — kliknij aby zapisać");
+    let ok = false;
+    let switchedSession = false;
     try {
       const parsed = await callGeminiGenerateFilteredRecipe(apiKey, {
         audienceInstruction: getAiAudienceInstruction(),
         mealCategory: document.getElementById("rec-category")?.value || "Obiady",
         customCraving: `Rozpisz dokładny przepis na danie: „${title}”`
       });
+      ok = true;
       if (recipeModalSessionId !== sessionAtStart) {
+        switchedSession = true;
         pendingBgRecipeResult = {
           parsed,
           toastMsg: "✨ Rozpisano pomysł na kompletny przepis!",
           targetStep: "preview",
           recId: recIdAtStart
         };
-        showToast("✨ Rozpisano przepis w tle!", () => focusBgTarget("modal-recipe"), "Otwórz");
       } else {
         applyParsedRecipeToForm(parsed, "✨ Rozpisano pomysł na kompletny przepis!");
         setRecipeModalStep("preview");
@@ -7027,6 +7039,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     } finally {
       btn.disabled = false;
       btn.textContent = orig;
+      finishBgAiJob("modal-recipe", ok, { forcePill: switchedSession });
     }
   });
 
@@ -7047,16 +7060,20 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       btn.textContent = "⏳ Modyfikuję...";
     }
     document.querySelectorAll("[data-rec-mod]").forEach((b) => (b.disabled = true));
+    startBgAiJob("modal-recipe", "Modyfikuję przepis z AI...", "✨ Zmodyfikowany przepis gotowy — otwórz");
+    let ok = false;
+    let switchedSession = false;
     try {
       const parsed = await callGeminiModifyRecipe(apiKey, current, instruction);
+      ok = true;
       if (recipeModalSessionId !== sessionAtStart) {
+        switchedSession = true;
         pendingBgRecipeResult = {
           parsed,
           toastMsg: "✨ Przepis zmodyfikowany przez AI!",
           targetStep: "form",
           recId: recIdAtStart
         };
-        showToast("✨ Przepis zmodyfikowany w tle!", () => focusBgTarget("modal-recipe"), "Otwórz");
       } else {
         applyParsedRecipeToForm(parsed, "✨ Przepis zmodyfikowany przez AI!");
       }
@@ -7068,6 +7085,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
         btn.textContent = origText;
       }
       document.querySelectorAll("[data-rec-mod]").forEach((b) => (b.disabled = false));
+      finishBgAiJob("modal-recipe", ok, { forcePill: switchedSession });
     }
   }
 
@@ -7198,6 +7216,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
   }
 
   async function runDecideAiGeneration() {
+    if (decideAiLoading) return;
     const apiKey = requireGeminiKeyOrOpenSettings();
     if (!apiKey) return;
     const inp = document.getElementById("decide-craving-input");
@@ -7241,6 +7260,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
   }
 
   async function runDecideExpandIdea(idx) {
+    if (decideAiLoading) return;
     const idea = decideAiIdeas[idx];
     if (!idea) return;
     const apiKey = requireGeminiKeyOrOpenSettings();
@@ -7822,9 +7842,8 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
 
     recipeSaveInFlight = true;
     const saveBtns = [
-      document.querySelector("#form-recipe button[type='submit']"),
-      document.getElementById("btn-save-recipe-variant"),
-      document.getElementById("btn-preview-save-recipe")
+      ...document.querySelectorAll("#form-recipe button[type='submit']"),
+      document.getElementById("btn-save-recipe-variant")
     ].filter(Boolean);
     saveBtns.forEach((b) => (b.disabled = true));
     try {
@@ -7920,6 +7939,35 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     showToast("Usunięto przepis");
   });
 
+  function resolveValidRecipeCategory(rawCat, fallbackRecipeObj = null) {
+    const allCats = getAllRecipeCategories();
+    const raw = String(rawCat || "").trim();
+    if (raw) {
+      const exact = allCats.find((c) => c.key === raw);
+      if (exact) return exact.key;
+      const n = normSimple(raw);
+      const normMatch = allCats.find((c) => normSimple(c.key) === n);
+      if (normMatch) return normMatch.key;
+      const aliasMap = [
+        { rx: /^sniad/, key: "Śniadania" },
+        { rx: /^obiad/, key: "Obiady" },
+        { rx: /^zup/, key: "Zupy" },
+        { rx: /^kolac/, key: "Kolacje" },
+        { rx: /^przekas/, key: "Przekąski" },
+        { rx: /lunch|pracy|szkol/, key: "Lunchbox / Do pracy i szkoły" },
+        { rx: /^deser|wypiek|ciast/, key: "Desery i wypieki" },
+        { rx: /^sos|dodat/, key: "Sosy i dodatki" }
+      ];
+      for (const a of aliasMap) {
+        if (a.rx.test(n)) {
+          const matched = allCats.find((c) => c.key === a.key);
+          if (matched) return matched.key;
+        }
+      }
+    }
+    return guessRecipeMealCategory(fallbackRecipeObj || {});
+  }
+
   function buildStoredRecipeFromAiObject(r, { existingRecipe = null, asVariant = false } = {}) {
     const validTags = new Set(["szybkie", "czasochlonne", "keto", "slodkie"]);
     const ingredients = normalizeAiIngredientsForRecipe(r?.ingredients);
@@ -7930,7 +7978,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     return {
       id: !asVariant && existingRecipe ? existingRecipe.id : uid("r"),
       name: cleanName,
-      mealCategory: r?.mealCategory || existingRecipe?.mealCategory || guessRecipeMealCategory(r),
+      mealCategory: resolveValidRecipeCategory(r?.mealCategory || existingRecipe?.mealCategory, r || existingRecipe),
       sourceUrl: !asVariant && existingRecipe?.sourceUrl ? existingRecipe.sourceUrl : "",
       portions: Math.max(1, Number(r?.portions) || existingRecipe?.portions || 2),
       prepTime: r?.prepTime ? Math.max(1, Number(r.prepTime)) : existingRecipe?.prepTime || null,
@@ -8001,6 +8049,15 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     });
     return added;
   }
+
+  document.getElementById("recipe-detail").addEventListener("keydown", (e) => {
+    if (e.target.id === "inline-rec-ai-input" && e.key === "Enter") {
+      e.preventDefault();
+      document.querySelector("#recipe-detail [data-action='inline-ai-mod-custom']")?.click();
+    }
+  });
+
+  let inlineAiModInFlight = false;
 
   document.getElementById("recipe-detail").addEventListener("click", async (e) => {
     const btn = e.target.closest("[data-action]");
@@ -8113,6 +8170,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     }
 
     if (action === "inline-ai-mod" || action === "inline-ai-mod-custom") {
+      if (inlineAiModInFlight) return;
       const instruction =
         action === "inline-ai-mod"
           ? btn.dataset.mod
@@ -8123,8 +8181,12 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       }
       const apiKey = requireGeminiKeyOrOpenSettings();
       if (!apiKey) return;
+      inlineAiModInFlight = true;
       const origText = btn.textContent;
-      btn.disabled = true;
+      const siblingBtns = Array.from(
+        document.querySelectorAll("#recipe-detail [data-action='inline-ai-mod'], #recipe-detail [data-action='inline-ai-mod-custom']")
+      );
+      siblingBtns.forEach((b) => (b.disabled = true));
       btn.textContent = "⏳ Przerabiam...";
       try {
         const currentObj = {
@@ -8150,7 +8212,8 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       } catch (err) {
         showToast(`Błąd AI: ${err.message}`);
       } finally {
-        btn.disabled = false;
+        inlineAiModInFlight = false;
+        siblingBtns.forEach((b) => (b.disabled = false));
         btn.textContent = origText;
       }
       return;
@@ -10543,10 +10606,12 @@ ${ctx}`;
     document.getElementById("btn-ai-toggle-tools")?.classList.toggle("hidden", !hasMsgs);
   }
 
+  let aiChatInFlight = false;
+
   function setAiControlsDisabled(disabled) {
     document
       .querySelectorAll(
-        "#modal-ai-analyst .ai-action-card, #btn-ai-generate-filtered, #btn-ai-chat-send"
+        "#modal-ai-analyst .ai-action-card, #btn-ai-generate-filtered, #btn-ai-chat-send, #ai-chat-stream [data-ai-act='expand-idea'], #ai-chat-stream [data-ai-act='more-ideas'], #ai-chat-stream [data-ai-act='quick-followup'], #ai-chat-stream [data-ai-act='expand-plan-day'], #ai-chat-stream [data-ai-act='reject-rec'], #ai-chat-stream [data-ai-act='retry-turn']"
       )
       .forEach((b) => {
         b.disabled = disabled;
@@ -11060,6 +11125,7 @@ ${ctx}`;
   }
 
   async function sendAiUserTurn(displayUserText, runnerFn) {
+    if (aiChatInFlight) return;
     const apiKey = (localStorage.getItem(GEMINI_KEY_STORAGE) || "").trim();
     if (!apiKey) {
       updateAiModalKeyBanner();
@@ -11067,6 +11133,7 @@ ${ctx}`;
       return;
     }
 
+    aiChatInFlight = true;
     const historySnapshot = aiChatHistory.filter((m) => !m.loading);
     const userMsg = { id: uid("aim"), role: "user", text: displayUserText };
     const botMsg = { id: uid("aim"), role: "assistant", text: "Asystent AI analizuje dane domu...", loading: true };
@@ -11084,7 +11151,14 @@ ${ctx}`;
       const payload = await runnerFn(apiKey, historySnapshot);
       botMsg.loading = false;
       botMsg.text = payload.reply || "";
-      botMsg.ideas = Array.isArray(payload.ideas) && payload.ideas.length > 0 ? payload.ideas : null;
+      const rawIdeas = Array.isArray(payload?.ideas)
+        ? payload.ideas
+        : Array.isArray(payload?.ideas?.ideas)
+          ? payload.ideas.ideas
+          : [];
+      const cleanIdeas = rawIdeas.filter((it) => it && typeof it === "object" && it.title);
+      botMsg.ideas = cleanIdeas.length > 0 ? cleanIdeas : null;
+      botMsg.fromBuilder = Boolean(payload?.fromBuilder);
       if (botMsg.ideas) {
         botMsg.ideas.forEach((it) => {
           if (it?.title) rejectedAiRecipeNames.push(it.title);
@@ -11105,6 +11179,7 @@ ${ctx}`;
       };
       botMsg.text = `⚠️ ${err.message || "Nie udało się uzyskać odpowiedzi od Gemini AI."}`;
     } finally {
+      aiChatInFlight = false;
       setAiControlsDisabled(false);
       renderAiChatStream();
       scrollAiChatToBottom();
@@ -11139,7 +11214,8 @@ ${ctx}`;
       const ideas = Array.isArray(res?.ideas) ? res.ideas.filter((it) => it && it.title) : [];
       return {
         reply: res?.intro || "Oto 4 różnorodne pomysły dopasowane do Twoich zapasów — kliknij „📖 Rozpisz przepis” na tym, który najbardziej Ci smakuje, albo napisz, w którą stronę pójść:",
-        ideas
+        ideas,
+        fromBuilder: true
       };
     });
   }
@@ -11801,8 +11877,12 @@ ${ctx}`;
     }
 
     if (act === "more-ideas") {
-      const prompt = "Zaproponuj 4 zupełnie inne, świeże pomysły (nie powtarzaj wcześniejszych)";
-      sendAiUserTurn("🔄 Inne 4 pomysły", async (apiKey, prevHistory) => callGeminiAssistantChat(apiKey, prevHistory, prompt));
+      if (msgObj?.fromBuilder) {
+        triggerAiFilteredRecipeGeneration();
+      } else {
+        const prompt = "Zaproponuj 4 zupełnie inne, świeże pomysły (nie powtarzaj wcześniejszych)";
+        sendAiUserTurn("🔄 Inne 4 pomysły", async (apiKey, prevHistory) => callGeminiAssistantChat(apiKey, prevHistory, prompt));
+      }
       return;
     }
 
