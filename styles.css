@@ -4165,6 +4165,47 @@ body {
   border: 1px solid var(--border);
 }
 
+.ai-error-retry-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 12px;
+  background: rgba(248, 113, 113, 0.08);
+  border: 1px solid rgba(248, 113, 113, 0.32);
+}
+.ai-error-retry-box p {
+  margin: 0;
+  font-size: 0.88rem;
+  line-height: 1.45;
+  word-break: break-word;
+}
+.ai-error-retry-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.gemini-test-result {
+  margin-top: 8px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 0.83rem;
+  line-height: 1.45;
+  word-break: break-word;
+}
+.gemini-test-result.is-ok {
+  border-color: rgba(82, 183, 136, 0.45);
+  background: rgba(82, 183, 136, 0.1);
+}
+.gemini-test-result.is-err {
+  border-color: rgba(248, 113, 113, 0.4);
+  background: rgba(248, 113, 113, 0.08);
+}
+
 .ai-ing-list-live {
   display: flex;
   flex-direction: column;

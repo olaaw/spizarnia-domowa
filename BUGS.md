@@ -272,3 +272,8 @@ Po naprawieniu i przetestowaniu danego punktu zmień `[ ]` na `[x]`.
     - Przyciski szybkich akcji w czacie AI tracą stan „gotowe” po kolejnej wiadomości; `#btn-save-full-menu-cal` pomija `normalizeMealSlot`, a `#btn-save-full-menu-shop` pomija tryb `status`; `executeProposedAiAction` ma brak strażnika `prod.stock` i koercję `"" → 0`.
     - Brak strażnika `!prod.stock` w restocku oraz walidacji `item.targetLocation` w pojedynczym modalu restocku.
     - Martwy 62-liniowy blok w `rerollBtn` (linie 7006–7067) oraz nieistniejący `#btn-add-shelf` (linia 1373).
+
+- [x] **45. Niezawodność AI (503 / timeout 55 s przy jadłospisach, pomysłach i OCR ze screenów) oraz etykiety `+ Dodaj tu`**
+  - **Pliki:** `js/constants.js`, `js/gemini.js`, `js/main.js`, `index.html`, `styles.css`, `sw.js` (`spizarnia-shell-v52`).
+  - **Objaw:** Wycofany `gemini-2.0-flash` w łańcuchu, włączony `thinkingBudget: 1024` w pomysłach i jadłospisach (powodujący timeout `55 s` i `503`), utrata ekranu wgranych screenów po błędzie OCR oraz niejasne przyciski `+ Dodaj tu` w dziale Przepisów i szufladzie Spiżarni.
+  - **Rozwiązanie:** Auto-wykrywanie aktualnych modeli Flash z Gemini API (cache 12 h), usunięcie `gemini-2.0-flash`, `thinkingBudget: 0` dla OCR, 4 pomysłów i jadłospisów, timeout `90 s` i odchudzony kontekst dla 7 dni, backoff `1.5 s` przy `503`, przyciski `🔄 Spróbuj ponownie` (OCR bez gubienia zdjęć, Gotowy jadłospis, czat AI), przycisk `🔍 Testuj połączenie i modele` w Ustawieniach oraz zmiana `+ Dodaj tu` na `+ Dodaj przepis` / `+ Dodaj produkt`.

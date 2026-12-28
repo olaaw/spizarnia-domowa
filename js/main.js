@@ -2282,7 +2282,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
                 : `<div class="${pantryCompactView ? "compact-pantry-list" : "cards-grid"}">
                     ${sortMixedItemsWithSpiceOrder(dr.items).map(renderDrawerItem).join("")}
                   </div>`
-              : `<div class="muted" style="font-size:0.88rem; padding:10px 2px;">Ta szuflada jest jeszcze pusta — kliknij „+ Dodaj tu”, aby włożyć pierwszy produkt.</div>`;
+              : `<div class="muted" style="font-size:0.88rem; padding:10px 2px;">Ta szuflada jest jeszcze pusta — kliknij „+ Dodaj produkt”, aby włożyć pierwszy produkt.</div>`;
           openTrayHtml = `
             <div class="shelf-open-tray" id="shelf-open-tray">
               <div class="shelf-tray-header">
@@ -2295,7 +2295,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
                 <div class="drawer-header-actions">
                   ${
                     dr.isCustom
-                      ? `<button type="button" class="btn btn-sm btn-primary" data-action="add-prod-to-shelf" data-shelf-id="${escapeHtml(dr.id)}">+ Dodaj tu</button>
+                      ? `<button type="button" class="btn btn-sm btn-primary" data-action="add-prod-to-shelf" data-shelf-id="${escapeHtml(dr.id)}">+ Dodaj produkt</button>
                          <button type="button" class="btn btn-sm btn-secondary" data-action="edit-shelf" data-shelf-id="${escapeHtml(dr.id)}" title="Edytuj półkę">✏️</button>`
                       : ""
                   }
@@ -3179,7 +3179,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
           ${
             effectiveCatFilter !== "all"
               ? `<button type="button" class="btn btn-sm btn-ghost" data-action="edit-rec-chapter" data-cat="${escapeHtml(effectiveCatFilter)}" title="Edytuj nazwę lub ikonę działu">✏️</button>
-                 <button type="button" class="btn btn-sm btn-primary" data-action="add-rec-in-cat" data-cat="${escapeHtml(effectiveCatFilter)}">+ Dodaj tu</button>`
+                 <button type="button" class="btn btn-sm btn-primary" data-action="add-rec-in-cat" data-cat="${escapeHtml(effectiveCatFilter)}">+ Dodaj przepis</button>`
               : ""
           }
           <button type="button" class="btn btn-sm btn-secondary" data-action="toggle-compact-list">${recipeCompactView ? "🗂️ Karty" : "📋 Spis"}</button>
@@ -4195,10 +4195,15 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
   }
 
   function setRecipeModalStep(step) {
+    const prevStep = recipeModalStep;
     if (recipeModalStep && recipeModalStep !== "loading" && step !== recipeModalStep) {
       recipeModalPrevStep = recipeModalStep;
     }
     recipeModalStep = step;
+    if (step === "loading" && prevStep !== "loading") {
+      document.getElementById("rec-loading-spinner-box")?.classList.remove("hidden");
+      document.getElementById("rec-loading-error-box")?.classList.add("hidden");
+    }
     const views = ["choose", "voice", "paste", "loading", "preview", "form"];
     views.forEach((v) => {
       document.getElementById(`rec-step-${v}`)?.classList.toggle("hidden", v !== step);
@@ -6262,6 +6267,8 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
           ? `Czytam przepis z ${dataImgs.length} zdjęć...`
           : "Czytam przepis ze zdjęcia...";
     }
+    document.getElementById("rec-loading-spinner-box")?.classList.remove("hidden");
+    document.getElementById("rec-loading-error-box")?.classList.add("hidden");
     setRecipeModalStep("loading");
     startBgAiJob("modal-recipe", "Odczytuję przepis ze zdjęcia...", "✨ Przepis odczytany — kliknij aby zapisać");
 
@@ -6282,13 +6289,33 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     } catch (err) {
       showToast(`Błąd odczytu AI: ${err.message}`);
       if (recipeModalSessionId === sessionAtStart) {
-        setRecipeModalStep("form");
-        setRecipeModalAdvanced(true);
+        document.getElementById("rec-loading-spinner-box")?.classList.add("hidden");
+        const errBox = document.getElementById("rec-loading-error-box");
+        const errMsg = document.getElementById("rec-loading-error-msg");
+        if (errMsg) errMsg.textContent = err?.message || "Nie udało się odczytać przepisu ze zdjęcia.";
+        if (errBox) {
+          errBox.classList.remove("hidden");
+          setRecipeModalStep("loading");
+        } else {
+          setRecipeModalStep("form");
+          setRecipeModalAdvanced(true);
+        }
       }
     } finally {
       finishBgAiJob("modal-recipe", ocrOk, { forcePill: switchedSession });
     }
   }
+
+  document.getElementById("btn-rec-retry-ocr")?.addEventListener("click", () => {
+    runAutoPhotoRecipeOcr();
+  });
+
+  document.getElementById("btn-rec-error-manual")?.addEventListener("click", () => {
+    document.getElementById("rec-loading-spinner-box")?.classList.remove("hidden");
+    document.getElementById("rec-loading-error-box")?.classList.add("hidden");
+    setRecipeModalStep("form");
+    setRecipeModalAdvanced(true);
+  });
 
   document.getElementById("rec-image-input").addEventListener("change", async (e) => {
     const files = Array.from(e.target.files || []);
@@ -9539,11 +9566,29 @@ ${ctx}`;
     const status = document.getElementById("gemini-key-status");
     const modelSel = document.getElementById("select-gemini-model");
     if (input) input.value = key;
-    if (modelSel) modelSel.value = localStorage.getItem(GEMINI_MODEL_STORAGE) || "auto";
+    if (modelSel) {
+      let savedModel = (localStorage.getItem(GEMINI_MODEL_STORAGE) || "auto").trim();
+      if (savedModel === "gemini-2.0-flash" || savedModel === "gemini-2.0-flash-lite") {
+        savedModel = "auto";
+        localStorage.setItem(GEMINI_MODEL_STORAGE, "auto");
+      }
+      const chain = Gemini.getGeminiModelChain();
+      const existingValues = new Set(Array.from(modelSel.options).map((o) => o.value));
+      chain.forEach((m) => {
+        if (!existingValues.has(m)) {
+          const opt = document.createElement("option");
+          opt.value = m;
+          opt.textContent = `${m} (wykryty z API)`;
+          modelSel.appendChild(opt);
+          existingValues.add(m);
+        }
+      });
+      modelSel.value = existingValues.has(savedModel) ? savedModel : "auto";
+    }
     if (status) {
       status.textContent = key
-        ? "✅ Klucz zapisany — działa odczyt ze zdjęć, z linków i Analityk AI (z auto-fallbackiem przy 503)."
-        : "Brak klucza (wymagany do AI: zdjęć, linków i Analityka AI).";
+        ? "✅ Klucz zapisany — działa odczyt ze zdjęć, z linków, jadłospis i Asystent AI (z automatycznym wykrywaniem modeli)."
+        : "Brak klucza (wymagany do AI: zdjęć, linków, jadłospisu i Asystenta AI).";
     }
   }
 
@@ -9791,6 +9836,45 @@ ${ctx}`;
   document.getElementById("select-gemini-model")?.addEventListener("change", (e) => {
     localStorage.setItem(GEMINI_MODEL_STORAGE, e.target.value || "auto");
     showToast("Zapisano preferowany model AI");
+  });
+
+  document.getElementById("btn-test-gemini-models")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    const resBox = document.getElementById("gemini-test-result");
+    const keyInput = document.getElementById("input-gemini-key");
+    const apiKey = ((keyInput?.value || "").trim() || (localStorage.getItem(GEMINI_KEY_STORAGE) || "").trim());
+    if (!apiKey) {
+      showToast("Wpisz najpierw klucz Gemini API powyżej");
+      return;
+    }
+    const origText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "⏳ Sprawdzam modele...";
+    if (resBox) {
+      resBox.classList.remove("hidden", "is-ok", "is-err");
+      resBox.textContent = "⏳ Łączę się z Google Gemini API i sprawdzam dostępne modele Flash...";
+    }
+    try {
+      const result = await Gemini.testGeminiConnectionAndModels(apiKey);
+      renderGeminiKeyStatus();
+      if (resBox) {
+        resBox.classList.remove("hidden", "is-ok", "is-err");
+        resBox.classList.add(result.ok ? "is-ok" : "is-err");
+        const modelsStr = result.availableModels.length ? result.availableModels.join(", ") : "brak wykrytych";
+        resBox.innerHTML = result.ok
+          ? `<strong>✅ Połączenie działa!</strong><br>Aktywny model: <code>${escapeHtml(result.workingModel)}</code><br><span class="muted">Dostępne modele Flash na Twoim kluczu: ${escapeHtml(modelsStr)}</span>`
+          : `<strong>⚠️ Problem z połączeniem AI</strong><br>${escapeHtml(result.error)}<br><span class="muted">Wykryte modele na kluczu: ${escapeHtml(modelsStr)}</span>`;
+      }
+    } catch (err) {
+      if (resBox) {
+        resBox.classList.remove("hidden", "is-ok");
+        resBox.classList.add("is-err");
+        resBox.textContent = `⚠️ Błąd testu: ${err?.message || "nieznany błąd"}`;
+      }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = origText;
+    }
   });
 
   document.getElementById("settings-categories-list")?.addEventListener("change", (e) => {
@@ -10891,6 +10975,10 @@ ${ctx}`;
           return `<div class="ai-msg-bot"><div class="ai-loading">⏳ ${escapeHtml(msg.text || "Asystent AI analizuje Twoją spiżarnię...")}</div></div>`;
         }
         const textHtml = msg.text ? `<div class="ai-answer-text">${escapeHtml(msg.text)}</div>` : "";
+        const retryHtml =
+          msg.error && typeof msg.retryFn === "function"
+            ? `<div class="ai-error-retry-actions"><button type="button" class="btn btn-sm btn-primary" data-ai-act="retry-turn" data-msg-id="${msg.id}">🔄 Spróbuj ponownie</button></div>`
+            : "";
         const ideasHtml = Array.isArray(msg.ideas) && msg.ideas.length > 0 ? renderAiEmbeddedIdeasCard(msg.id, msg.ideas) : "";
         const recHtml = msg.recipe ? renderAiEmbeddedRecipeCard(msg.id, msg.recipe, msg.targetExistingRecipeId) : "";
         const planHtml = msg.plan ? renderAiEmbeddedPlanCard(msg.id, msg.plan) : "";
@@ -10899,6 +10987,7 @@ ${ctx}`;
         return `
           <div class="ai-msg-bot" data-msg-id="${msg.id}">
             ${textHtml}
+            ${retryHtml}
             ${ideasHtml}
             ${recHtml}
             ${planHtml}
@@ -10949,6 +11038,11 @@ ${ctx}`;
       aiOk = true;
     } catch (err) {
       botMsg.loading = false;
+      botMsg.error = true;
+      botMsg.retryFn = () => {
+        aiChatHistory = aiChatHistory.filter((m) => m.id !== userMsg.id && m.id !== botMsg.id);
+        sendAiUserTurn(displayUserText, runnerFn);
+      };
       botMsg.text = `⚠️ ${err.message || "Nie udało się uzyskać odpowiedzi od Gemini AI."}`;
     } finally {
       setAiControlsDisabled(false);
@@ -11306,7 +11400,21 @@ ${ctx}`;
       renderGeneratedMenuResult(res);
       ok = true;
     } catch (err) {
-      showToast(`⚠️ ${err.message || "Nie udało się wygenerować jadłospisu"}`);
+      const msg = err?.message || "Nie udało się wygenerować jadłospisu";
+      showToast(`⚠️ ${msg}`);
+      const resBox = document.getElementById("menu-gen-result");
+      if (resBox) {
+        resBox.classList.remove("hidden");
+        resBox.innerHTML = `
+          <div class="ai-error-retry-box">
+            <strong>⚠️ Nie udało się wygenerować jadłospisu</strong>
+            <p class="muted">${escapeHtml(msg)}</p>
+            <div class="ai-error-retry-actions">
+              <button type="button" class="btn btn-primary" id="btn-retry-full-menu">🔄 Spróbuj ponownie</button>
+            </div>
+          </div>
+        `;
+      }
     } finally {
       btn.disabled = false;
       btn.textContent = orig;
@@ -11315,6 +11423,10 @@ ${ctx}`;
   });
 
   document.getElementById("menu-gen-result")?.addEventListener("click", (e) => {
+    if (e.target.id === "btn-retry-full-menu") {
+      document.getElementById("btn-generate-full-menu")?.click();
+      return;
+    }
     if (e.target.id === "btn-save-full-menu-cal" && lastGeneratedMenu?.days) {
       let added = 0;
       const audVal = document.getElementById("menu-audience-select")?.value || "all";
@@ -11498,6 +11610,11 @@ ${ctx}`;
     if (!btn) return;
     const act = btn.dataset.aiAct;
     const msgObj = aiChatHistory.find((m) => m.id === btn.dataset.msgId);
+
+    if (act === "retry-turn" && typeof msgObj?.retryFn === "function") {
+      msgObj.retryFn();
+      return;
+    }
 
     if (act === "quick-followup") {
       const prompt = (btn.dataset.prompt || "").trim();

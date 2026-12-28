@@ -1,4 +1,9 @@
-import { GEMINI_FALLBACK_MODELS, GEMINI_MODEL_STORAGE, STATUS_META } from "./constants.js";
+import {
+  GEMINI_DISCOVERED_MODELS_STORAGE,
+  GEMINI_FALLBACK_MODELS,
+  GEMINI_MODEL_STORAGE,
+  STATUS_META
+} from "./constants.js";
 import {
   findEmptyZeroStockProducts,
   findMatchingProduct,
@@ -25,21 +30,104 @@ import {
   sleepMs
 } from "./utils.js";
 
-export function getGeminiModelChain() {
-  const pref = (localStorage.getItem(GEMINI_MODEL_STORAGE) || "auto").trim();
-  if (pref && pref !== "auto") {
-    return [pref, ...GEMINI_FALLBACK_MODELS.filter((m) => m !== pref)];
+const DISCOVERY_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
+const RETIRED_MODELS = new Set(["gemini-2.0-flash", "gemini-2.0-flash-lite", "gemini-1.5-flash", "gemini-1.5-pro"]);
+
+function isUsableFlashModelName(name) {
+  const n = String(name || "").toLowerCase();
+  if (!n || !n.includes("flash")) return false;
+  if (RETIRED_MODELS.has(n) || /^gemini-(1\.|2\.0-)/.test(n)) return false;
+  if (/(image|tts|audio|embedding|robotics|computer-use|live|native-audio|thinking-exp|lite-preview-02|001$|002$|customtools|omni)/.test(n)) {
+    return false;
   }
-  return [...GEMINI_FALLBACK_MODELS];
+  return true;
+}
+
+function rankDiscoveredFlashModel(name) {
+  const n = String(name || "").toLowerCase();
+  const verMatch = n.match(/gemini-(\d+)(?:\.(\d+))?-/);
+  const major = verMatch ? Number(verMatch[1]) : 0;
+  const minor = verMatch && verMatch[2] ? Number(verMatch[2]) : 0;
+  const isLite = n.includes("lite") ? 1 : 0;
+  const isPreview = n.includes("preview") || n.includes("exp") ? 1 : 0;
+  const isLatestAlias = n.endsWith("-latest") ? 1 : 0;
+  // Prefer newer stable versions first, non-preview over preview, concrete over -latest alias
+  return major * 1000 + minor * 50 - isPreview * 40 - isLatestAlias * 20 - isLite * 5;
+}
+
+function getCachedDiscoveredModels() {
+  try {
+    const raw = localStorage.getItem(GEMINI_DISCOVERED_MODELS_STORAGE);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !Array.isArray(parsed.models) || typeof parsed.ts !== "number") return null;
+    if (Date.now() - parsed.ts > DISCOVERY_CACHE_TTL_MS) return null;
+    return parsed.models.filter((m) => typeof m === "string" && isUsableFlashModelName(m));
+  } catch {
+    return null;
+  }
+}
+
+export async function discoverGeminiFlashModels(apiKey, { forceRefresh = false } = {}) {
+  const key = String(apiKey || "").trim();
+  if (!key) return [];
+  if (!forceRefresh) {
+    const cached = getCachedDiscoveredModels();
+    if (cached && cached.length > 0) return cached;
+  }
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), 8000) : null;
+  try {
+    const resp = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=100", {
+      method: "GET",
+      headers: { "x-goog-api-key": key },
+      ...(controller ? { signal: controller.signal } : {})
+    });
+    if (!resp.ok) return getCachedDiscoveredModels() || [];
+    const data = await resp.json().catch(() => ({}));
+    const list = Array.isArray(data?.models) ? data.models : [];
+    const found = list
+      .filter((m) => Array.isArray(m?.supportedGenerationMethods) && m.supportedGenerationMethods.includes("generateContent"))
+      .map((m) => String(m?.name || "").replace(/^models\//, "").trim())
+      .filter((name) => isUsableFlashModelName(name));
+    const uniqueSorted = [...new Set(found)].sort((a, b) => rankDiscoveredFlashModel(b) - rankDiscoveredFlashModel(a)).slice(0, 6);
+    if (uniqueSorted.length > 0) {
+      try {
+        localStorage.setItem(GEMINI_DISCOVERED_MODELS_STORAGE, JSON.stringify({ ts: Date.now(), models: uniqueSorted }));
+      } catch {
+        // ignore storage quota errors
+      }
+    }
+    return uniqueSorted;
+  } catch {
+    return getCachedDiscoveredModels() || [];
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
+}
+
+export function getGeminiModelChain(discoveredModels = null) {
+  let pref = (localStorage.getItem(GEMINI_MODEL_STORAGE) || "auto").trim();
+  if (RETIRED_MODELS.has(pref)) pref = "auto";
+  const discovered = Array.isArray(discoveredModels) ? discoveredModels : getCachedDiscoveredModels() || [];
+  const merged = [...new Set([...discovered, ...GEMINI_FALLBACK_MODELS])].filter((m) => !RETIRED_MODELS.has(m));
+  if (pref && pref !== "auto") {
+    return [pref, ...merged.filter((m) => m !== pref)].slice(0, 5);
+  }
+  return merged.slice(0, 5);
 }
 
 export async function callGeminiUnified(
   apiKey,
   parts,
-  { expectJson = true, temperature = 0.25, fast = true, thinkingBudget = null } = {}
+  { expectJson = true, temperature = 0.25, fast = true, thinkingBudget = null, timeoutMs = 45000 } = {}
 ) {
-  const models = getGeminiModelChain();
+  const discovered = await discoverGeminiFlashModels(apiKey);
+  const models = getGeminiModelChain(discovered);
+  const effectiveTimeoutMs = Math.max(15000, Number(timeoutMs) || 45000);
+  const timeoutSec = Math.round(effectiveTimeoutMs / 1000);
   let lastError = "Nie udało się połączyć z Gemini API";
+  const failedSummary = [];
 
   for (let idx = 0; idx < models.length; idx++) {
     const model = models[idx];
@@ -64,7 +152,7 @@ export async function callGeminiUnified(
       };
       let resp;
       const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-      const timeoutId = controller ? setTimeout(() => controller.abort(), 55000) : null;
+      const timeoutId = controller ? setTimeout(() => controller.abort(), effectiveTimeoutMs) : null;
       try {
         resp = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
@@ -79,10 +167,14 @@ export async function callGeminiUnified(
           }
         );
       } catch (fetchErr) {
-        lastError =
-          fetchErr?.name === "AbortError"
-            ? "Przekroczono czas oczekiwania na odpowiedź AI (55 s)"
-            : "Brak połączenia z internetem lub zablokowane żądanie";
+        const isTimeout = fetchErr?.name === "AbortError";
+        lastError = isTimeout
+          ? `Przekroczono czas oczekiwania na odpowiedź AI (${timeoutSec} s)`
+          : "Brak połączenia z internetem lub zablokowane żądanie";
+        failedSummary.push(`${model}: ${isTimeout ? `timeout ${timeoutSec}s` : "sieć"}`);
+        if (!isTimeout) {
+          throw new Error(`${lastError}. Sprawdź zasięg internetu i spróbuj ponownie.`);
+        }
         break;
       } finally {
         if (timeoutId) clearTimeout(timeoutId);
@@ -90,6 +182,7 @@ export async function callGeminiUnified(
 
       if (resp.status === 404) {
         lastError = `Model ${model} niedostępny`;
+        failedSummary.push(`${model}: 404`);
         break;
       }
 
@@ -102,11 +195,15 @@ export async function callGeminiUnified(
       }
 
       if (resp.status === 503 || resp.status === 429 || resp.status >= 500) {
-        lastError = `Model ${model} chwilowo przeciążony (${resp.status})`;
+        lastError =
+          resp.status === 429
+            ? `Przekroczony limit zapytań API (429) dla ${model}`
+            : `Serwery Gemini chwilowo przeciążone (${resp.status})`;
         if (attempt === 0) {
-          await sleepMs(750);
+          await sleepMs(1500);
           continue;
         }
+        failedSummary.push(`${model}: ${resp.status}`);
         break;
       }
 
@@ -115,6 +212,7 @@ export async function callGeminiUnified(
           throw new Error(`Nieprawidłowy klucz Gemini API: ${apiMsg}`);
         }
         lastError = apiMsg;
+        failedSummary.push(`${model}: ${resp.status}`);
         break;
       }
 
@@ -125,6 +223,7 @@ export async function callGeminiUnified(
         .trim();
       if (!text) {
         lastError = `Model ${model} zwrócił pustą odpowiedź`;
+        failedSummary.push(`${model}: pusta odpowiedź`);
         break;
       }
       if (!expectJson) return text;
@@ -133,14 +232,60 @@ export async function callGeminiUnified(
       } catch {
         lastError = `Nie udało się odczytać JSON z odpowiedzi (${model})`;
         if (attempt === 0) continue;
+        failedSummary.push(`${model}: błędny JSON`);
         break;
       }
     }
   }
 
+  const triedNote = failedSummary.length > 0 ? ` [Sprawdzone: ${failedSummary.join(", ")}]` : "";
   throw new Error(
-    `${lastError}. Spróbuj ponownie za chwilę lub zmień model na „Flash Lite” w ⚙️ Ustawieniach.`
+    `${lastError}.${triedNote} Spróbuj ponownie za chwilę lub sprawdź modele w ⚙️ Ustawieniach.`
   );
+}
+
+export async function testGeminiConnectionAndModels(apiKey) {
+  const key = String(apiKey || "").trim();
+  if (!key) {
+    return { ok: false, workingModel: "", availableModels: [], error: "Brak wpisanego klucza Gemini API." };
+  }
+  const availableModels = await discoverGeminiFlashModels(key, { forceRefresh: true });
+  const chain = getGeminiModelChain(availableModels);
+  const errors = [];
+  for (const model of chain) {
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), 15000) : null;
+    try {
+      const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: "Odpowiedz jednym słowem: OK" }] }],
+          generationConfig: { temperature: 0, maxOutputTokens: 16 }
+        }),
+        ...(controller ? { signal: controller.signal } : {})
+      });
+      if (resp.ok) {
+        return { ok: true, workingModel: model, availableModels: availableModels.length ? availableModels : chain, error: "" };
+      }
+      const data = await resp.json().catch(() => ({}));
+      const msg = data?.error?.message || `HTTP ${resp.status}`;
+      if (resp.status === 401 || resp.status === 403 || /api key/i.test(msg)) {
+        return { ok: false, workingModel: "", availableModels, error: `Nieprawidłowy klucz API: ${msg}` };
+      }
+      errors.push(`${model}: ${resp.status}`);
+    } catch (err) {
+      errors.push(`${model}: ${err?.name === "AbortError" ? "timeout" : "błąd sieci"}`);
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
+    }
+  }
+  return {
+    ok: false,
+    workingModel: "",
+    availableModels: availableModels.length ? availableModels : chain,
+    error: `Żaden model nie odpowiedział (${errors.join(", ")})`
+  };
 }
 
 export async function callGeminiTextOrJson(apiKey, prompt, expectJson = true, temperature = 0.35) {
@@ -235,7 +380,7 @@ Zasady dla tablicy "ideas":
 - W "missingIngredients" wpisuj TYLKO to, czego naprawdę nie ma w domu (i NIE jest w Bazie kuchennej ani w Dostępnych przyprawach).`;
 }
 
-export function buildAiContextSummary(state, audienceInstruction) {
+export function buildAiContextSummary(state, audienceInstruction, { compact = false } = {}) {
   const todayStr = getDateStrWithOffset(0);
   const culinaryProducts = (state?.products || []).filter((p) => isCategoryIncludedInRecipes(state, p.category));
 
@@ -251,8 +396,15 @@ export function buildAiContextSummary(state, audienceInstruction) {
     (p) => !p.isPreparedMeal && !(p.mode === "status" || p.category === "Przyprawy")
   );
 
-  const inStock = mainFoodProducts
-    .filter((p) => getTotalStock(p) > 0)
+  const inStockRaw = mainFoodProducts.filter((p) => getTotalStock(p) > 0);
+  const inStockSorted = compact
+    ? [...inStockRaw].sort((a, b) => {
+        const scoreA = (a.isOpened ? 2 : 0) + (getExpiryStatus(a)?.urgent ? 3 : 0);
+        const scoreB = (b.isOpened ? 2 : 0) + (getExpiryStatus(b)?.urgent ? 3 : 0);
+        return scoreB - scoreA;
+      })
+    : inStockRaw;
+  const inStock = inStockSorted
     .map((p) => {
       const exp = getExpiryStatus(p);
       const expStr = exp ? `, termin: ${exp.entries.map((e) => e.date).join("/")}` : "";
@@ -267,7 +419,7 @@ export function buildAiContextSummary(state, audienceInstruction) {
         : "";
       return `- ${p.name} (${p.category}): ${formatLocationBreakdown(p)}${openStr}${expStr}`;
     })
-    .slice(0, 160);
+    .slice(0, compact ? 95 : 160);
 
   const openedList = mainFoodProducts
     .filter((p) => p.isOpened && getTotalStock(p) > 0)
@@ -340,11 +492,22 @@ export function buildAiContextSummary(state, audienceInstruction) {
     .slice(0, 10)
     .map((r) => `- ${r.name} (gotowane: ${String(r.lastCookedAt).slice(0, 10)})`);
 
-  const recipeSummaries = (state?.recipes || []).slice(0, 40).map((r) => {
+  const recipeSummaries = (state?.recipes || []).slice(0, compact ? 25 : 40).map((r) => {
     const fav = r.favorite ? " ⭐" : "";
     const keto = (r.tags || []).includes("keto") ? " [Keto]" : "";
     return `- ${r.name} (id: ${r.id}, kat: ${r.mealCategory || "Obiady"}, ${r.portions || 2} porcji)${keto}${fav}`;
   });
+
+  const shoppingBlock = compact
+    ? ""
+    : `
+KOŃCZY SIĘ / BRAK W DOMU (poniżej progu alertu):
+${lowOrOut.length ? lowOrOut.join("\n") : "- brak"}
+
+LISTY ZAKUPOWE (SKLEPY): ${shoppingListsSummary || "Ogólna"}
+AKTUALNA LISTA ZAKUPÓW (do kupienia):
+${openShop.length ? openShop.join("\n") : "- pusta"}
+`;
 
   return `Dzisiejsza data: ${todayStr} (${getPolishDayName(todayStr)})
 ${audienceInstruction}
@@ -375,14 +538,7 @@ ${plannedMeals.length ? plannedMeals.join("\n") : "- brak"}
 
 OSTATNIO GOTOWANE PRZEPISY (dla różnorodności unikaj powtarzania dokładnie tego samego):
 ${recentlyCooked.length ? recentlyCooked.join("\n") : "- brak"}
-
-KOŃCZY SIĘ / BRAK W DOMU (poniżej progu alertu):
-${lowOrOut.length ? lowOrOut.join("\n") : "- brak"}
-
-LISTY ZAKUPOWE (SKLEPY): ${shoppingListsSummary || "Ogólna"}
-AKTUALNA LISTA ZAKUPÓW (do kupienia):
-${openShop.length ? openShop.join("\n") : "- pusta"}
-
+${shoppingBlock}
 ZAPISANE PRZEPISY UŻYTKOWNICZKI:
 ${recipeSummaries.length ? recipeSummaries.join("\n") : "- brak"}
 
@@ -416,7 +572,13 @@ WAŻNE: Zawsze samodzielnie wywnioskuj i uzupełnij WSZYSTKIE pola (nawet jeśli
     }
   }
   if (parts.length < 2) throw new Error("Brak poprawnych zdjęć do odczytu");
-  return callGeminiUnified(apiKey, parts, { expectJson: true, temperature: 0.2 });
+  return callGeminiUnified(apiKey, parts, {
+    expectJson: true,
+    temperature: 0.2,
+    fast: true,
+    thinkingBudget: 0,
+    timeoutMs: 60000
+  });
 }
 
 export async function callGeminiFromUrl(state, apiKey, fetchedPage) {
@@ -460,7 +622,8 @@ ${buildRecipeExtractInstructions(state)}`;
     expectJson: true,
     temperature: 0.35,
     fast: false,
-    thinkingBudget: 1024
+    thinkingBudget: 512,
+    timeoutMs: 55000
   });
 }
 
@@ -597,8 +760,9 @@ ${ctx}`;
   return callGeminiUnified(apiKey, [{ text: prompt }], {
     expectJson: true,
     temperature: 0.65,
-    fast: false,
-    thinkingBudget: 1024
+    fast: true,
+    thinkingBudget: 0,
+    timeoutMs: 50000
   });
 }
 
@@ -635,7 +799,8 @@ ${ctx}`;
     expectJson: true,
     temperature: 0.4,
     fast: false,
-    thinkingBudget: 1024
+    thinkingBudget: 512,
+    timeoutMs: 55000
   });
 }
 
@@ -685,7 +850,8 @@ ${ctx}`;
     expectJson: true,
     temperature: 0.5,
     fast: false,
-    thinkingBudget: 1024
+    thinkingBudget: 512,
+    timeoutMs: 55000
   });
 }
 
@@ -737,8 +903,9 @@ ${ctx}`;
   return callGeminiUnified(apiKey, [{ text: prompt }], {
     expectJson: true,
     temperature: 0.45,
-    fast: false,
-    thinkingBudget: 1024
+    fast: true,
+    thinkingBudget: 0,
+    timeoutMs: 60000
   });
 }
 
@@ -889,7 +1056,8 @@ ${userMessage}`;
     expectJson: true,
     temperature: 0.55,
     fast: false,
-    thinkingBudget: 1024
+    thinkingBudget: 512,
+    timeoutMs: 55000
   });
 }
 
@@ -930,7 +1098,8 @@ export async function callGeminiGenerateFullMenu(
   apiKey,
   { audienceInstruction = "", scope = "day", startDateStr = "", targetDates = [], includeSnacks = false, customHint = "" } = {}
 ) {
-  const ctx = buildAiContextSummary(state, audienceInstruction);
+  const isWeekScope = scope === "week";
+  const ctx = buildAiContextSummary(state, audienceInstruction, { compact: isWeekScope });
   const isMissingDinners = scope === "missing_dinners" && Array.isArray(targetDates) && targetDates.length > 0;
   const count = isMissingDinners ? targetDates.length : scope === "week" ? 7 : 1;
   const baseDate = startDateStr ? new Date(`${startDateStr}T12:00:00`) : new Date();
@@ -1035,8 +1204,9 @@ ${ctx}`;
   return callGeminiUnified(apiKey, [{ text: prompt }], {
     expectJson: true,
     temperature: 0.45,
-    fast: false,
-    thinkingBudget: 1024
+    fast: true,
+    thinkingBudget: 0,
+    timeoutMs: isWeekScope ? 90000 : 55000
   });
 }
 

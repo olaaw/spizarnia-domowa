@@ -1,10 +1,11 @@
 export const STORAGE_KEY = "spizarnia_domowa_v1";
 export const GEMINI_KEY_STORAGE = "spizarnia_gemini_key";
 export const GEMINI_MODEL_STORAGE = "spizarnia_gemini_model";
+export const GEMINI_DISCOVERED_MODELS_STORAGE = "spizarnia_gemini_discovered_models_v1";
 export const GEMINI_FALLBACK_MODELS = [
   "gemini-2.5-flash",
   "gemini-2.5-flash-lite",
-  "gemini-2.0-flash",
+  "gemini-flash-lite-latest",
   "gemini-flash-latest"
 ];
 
