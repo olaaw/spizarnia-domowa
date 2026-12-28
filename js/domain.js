@@ -23,6 +23,7 @@ import {
   getDefaultCarbsBasis,
   getDefaultLocationForCategory,
   getWeekDays,
+  guessDefaultPackageSize,
   isFruitName,
   normalizeText,
   normSimple,
@@ -1177,6 +1178,13 @@ export function normalizeState(raw) {
       p.pantrySpareCount = Math.max(0, Math.round(Number(p.pantrySpareCount) || 0));
     }
     if (p.mode === "quantity") {
+      if (p.unit === "szt." && !(Number(p.packageAmount) > 0) && !p.isPreparedMeal) {
+        const guessedPkg = guessDefaultPackageSize(p.name, p.category);
+        if (guessedPkg) {
+          p.packageAmount = guessedPkg.amount;
+          p.packageUnit = guessedPkg.unit;
+        }
+      }
       if (!Array.isArray(p.expiryEntries)) {
         p.expiryEntries = p.expiryDate ? [{ date: p.expiryDate, note: "", location: "" }] : [];
       } else {

@@ -51,16 +51,105 @@ export function convertAmount(amount, fromUnit, toUnit) {
   return null;
 }
 
+export function extractPackageFromName(name) {
+  const raw = String(name || "");
+  if (!raw) return null;
+  const re = /(?:^|[\s(,/-])(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l)(?=$|[\s),/-])/gi;
+  let lastMatch = null;
+  let m;
+  while ((m = re.exec(raw)) !== null) {
+    const val = Number(String(m[1]).replace(",", "."));
+    const unitRaw = String(m[2]).toLowerCase();
+    if (!(val > 0)) continue;
+    if (unitRaw === "kg") lastMatch = { amount: Number((val * 1000).toFixed(1)), unit: "g" };
+    else if (unitRaw === "l") lastMatch = { amount: Number((val * 1000).toFixed(1)), unit: "ml" };
+    else lastMatch = { amount: Number(val.toFixed(1)), unit: unitRaw };
+  }
+  return lastMatch;
+}
+
+const DEFAULT_PACKAGE_RULES = [
+  { re: /\bmaslo\s+klarowane\b|\bghee\b/, amount: 500, unit: "g" },
+  { re: /\bmaslo\s+orzechowe\b/, amount: 350, unit: "g" },
+  { re: /\bmaslo\b/, amount: 200, unit: "g" },
+  { re: /\bsmietank/, amount: 250, unit: "ml" },
+  { re: /\bsmietan/, amount: 200, unit: "g" },
+  { re: /\bmlek[oa]\s+kokos|\bmleczko\s+kokos/, amount: 400, unit: "ml" },
+  { re: /\bmleko\b/, amount: 1000, unit: "ml" },
+  { re: /\bmaka\s+(migdalow|kokosow|orzechow)/, amount: 500, unit: "g" },
+  { re: /\bmaka\b/, amount: 1000, unit: "g" },
+  { re: /\bmozzarell/, amount: 125, unit: "g" },
+  { re: /\bmascarpone\b|\bricott/, amount: 250, unit: "g" },
+  { re: /\bhalloumi\b/, amount: 225, unit: "g" },
+  { re: /\bfeta\b|\bser\s+sałatkow|\bser\s+salatkow/, amount: 200, unit: "g" },
+  { re: /\btwarog|\bser\s+bialy\b/, amount: 250, unit: "g" },
+  { re: /\bserek\s+wiejski\b/, amount: 200, unit: "g" },
+  { re: /\bserek\b|\bphiladelphi|\balmette\b/, amount: 150, unit: "g" },
+  { re: /\bcheddar\b|\bparmezan|\bgrana\s+padano|\bgouda\b|\bedamski\b|\bser\s+zolty|\bser\s+tarty|\bser\s+starty|\bser\s+plastry/, amount: 150, unit: "g" },
+  { re: /\bskyr\b/, amount: 150, unit: "g" },
+  { re: /\bjogurt\b/, amount: 400, unit: "g" },
+  { re: /\bkefir\b|\bmaslank/, amount: 400, unit: "ml" },
+  { re: /\bpassat/, amount: 700, unit: "g" },
+  { re: /\bkoncentrat\s+pomidor/, amount: 200, unit: "g" },
+  { re: /\bpomidory\s+(w\s+puszce|krojon|pelati)/, amount: 400, unit: "g" },
+  { re: /\bpesto\b/, amount: 190, unit: "g" },
+  { re: /\boliwa\b|\bolej\b|\bocet\b/, amount: 500, unit: "ml" },
+  { re: /\bsos\s+sojowy\b/, amount: 150, unit: "ml" },
+  { re: /\bmajonez\b/, amount: 400, unit: "g" },
+  { re: /\bketchup\b/, amount: 450, unit: "g" },
+  { re: /\bmusztard/, amount: 180, unit: "g" },
+  { re: /\bmakaron\b/, amount: 500, unit: "g" },
+  { re: /\bryz\b|\bkasza\b/, amount: 400, unit: "g" },
+  { re: /\bplatki\s+owsian/, amount: 500, unit: "g" },
+  { re: /\berytrytol\b|\bksylitol\b/, amount: 500, unit: "g" },
+  { re: /\bcukier\b/, amount: 1000, unit: "g" },
+  { re: /\bkakao\b/, amount: 100, unit: "g" },
+  { re: /\bwiorki\s+kokos|\bmigdal|\borzech/, amount: 200, unit: "g" },
+  { re: /\bboczek\b|\bszynk|\bwedlin|\bsalami\b/, amount: 150, unit: "g" },
+  { re: /\bkielbas/, amount: 300, unit: "g" },
+  { re: /\bparowk/, amount: 250, unit: "g" },
+  { re: /\btunczyk\b/, amount: 170, unit: "g" },
+  { re: /\blosos\s+wedzon/, amount: 100, unit: "g" },
+  { re: /\btofu\b/, amount: 180, unit: "g" },
+  { re: /\bciecierzyc|\bfasol|\bkukurydz|\bgroszek\b|\bsoczewic/, amount: 400, unit: "g" },
+  { re: /\bchleb\b/, amount: 500, unit: "g" },
+  { re: /\btortill/, amount: 240, unit: "g" }
+];
+
+export function guessDefaultPackageSize(name, category = "") {
+  const fromName = extractPackageFromName(name);
+  if (fromName) return fromName;
+  const n = normSimple(name);
+  if (!n) return null;
+  for (const rule of DEFAULT_PACKAGE_RULES) {
+    if (rule.re.test(n)) {
+      return { amount: rule.amount, unit: rule.unit };
+    }
+  }
+  return null;
+}
+
 export function convertForProduct(amount, fromUnit, toUnit, product) {
   const direct = convertAmount(amount, fromUnit, toUnit);
   if (direct !== null) return direct;
-  if (product?.unit === "szt." && product?.packageAmount > 0 && product?.packageUnit) {
-    if (fromUnit === "szt.") {
-      return convertAmount(amount * product.packageAmount, product.packageUnit, toUnit);
+  if (product?.unit === "szt.") {
+    let pkgAmt = product?.packageAmount > 0 ? Number(product.packageAmount) : 0;
+    let pkgUnit = product?.packageUnit || "";
+    if (!(pkgAmt > 0 && pkgUnit)) {
+      const guessed = guessDefaultPackageSize(product?.name, product?.category);
+      if (guessed) {
+        pkgAmt = guessed.amount;
+        pkgUnit = guessed.unit;
+      }
     }
-    if (toUnit === "szt.") {
-      const inPkg = convertAmount(amount, fromUnit, product.packageUnit);
-      return inPkg !== null ? inPkg / product.packageAmount : null;
+    if (pkgAmt > 0 && pkgUnit) {
+      if (fromUnit === "szt.") {
+        return convertAmount(amount * pkgAmt, pkgUnit, toUnit);
+      }
+      if (toUnit === "szt.") {
+        const inPkg = convertAmount(amount, fromUnit, pkgUnit);
+        return inPkg !== null ? inPkg / pkgAmt : null;
+      }
     }
   }
   return null;

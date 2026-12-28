@@ -36,6 +36,7 @@ import {
   getPolishDayName,
   getStepForUnit,
   getWeekDays,
+  guessDefaultPackageSize,
   moveItemInArray,
   normalizeText,
   normSimple,
@@ -5043,9 +5044,17 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       base.unit = document.getElementById("prod-unit").value;
       base.minThreshold = Math.max(0, Number(document.getElementById("prod-min").value) || 0);
       const pkgAmt = Number(document.getElementById("prod-pkg-amt").value);
-      if (base.unit === "szt." && pkgAmt > 0) {
-        base.packageAmount = pkgAmt;
-        base.packageUnit = document.getElementById("prod-pkg-unit").value;
+      if (base.unit === "szt.") {
+        if (pkgAmt > 0) {
+          base.packageAmount = pkgAmt;
+          base.packageUnit = document.getElementById("prod-pkg-unit").value;
+        } else {
+          const guessedPkg = guessDefaultPackageSize(base.name, base.category);
+          if (guessedPkg) {
+            base.packageAmount = guessedPkg.amount;
+            base.packageUnit = guessedPkg.unit;
+          }
+        }
       }
       const expiryEntries = Array.from(document.querySelectorAll("#prod-expiry-rows .expiry-row"))
         .map((row) => ({
@@ -13841,6 +13850,12 @@ ${ctx}`;
           };
         } else {
           const unit = ["szt.", "g", "kg", "ml", "l"].includes(row.unit) ? row.unit : "szt.";
+          const effectivePkg =
+            unit === "szt."
+              ? row.packageAmount > 0 && row.packageUnit
+                ? { amount: row.packageAmount, unit: row.packageUnit }
+                : guessDefaultPackageSize(cleanName, cat)
+              : null;
           prod = {
             id: uid("p"),
             name: cleanName,
@@ -13848,13 +13863,13 @@ ${ctx}`;
             mode: "quantity",
             unit,
             minThreshold: 0,
-            packageAmount: unit === "szt." && row.packageAmount > 0 ? row.packageAmount : null,
-            packageUnit: unit === "szt." && row.packageAmount > 0 && row.packageUnit ? row.packageUnit : null,
+            packageAmount: effectivePkg ? effectivePkg.amount : null,
+            packageUnit: effectivePkg ? effectivePkg.unit : null,
             carbsPerBase: row.carbsPerBase !== null && row.carbsPerBase !== undefined ? row.carbsPerBase : null,
             carbsBasis:
               row.carbsPerBase !== null && row.carbsPerBase !== undefined
-                ? row.carbsBasis || getDefaultCarbsBasis(unit, row.packageAmount, row.packageUnit)
-                : getDefaultCarbsBasis(unit, row.packageAmount, row.packageUnit),
+                ? row.carbsBasis || getDefaultCarbsBasis(unit, effectivePkg?.amount || null, effectivePkg?.unit || null)
+                : getDefaultCarbsBasis(unit, effectivePkg?.amount || null, effectivePkg?.unit || null),
             stock: { lodowka: 0, kuchnia: 0, spizarnia: 0, zamrazarka: 0 }
           };
         }
