@@ -86,7 +86,7 @@ export const DEFAULT_RECIPE_CATEGORIES = [
   { key: "Śniadania", icon: "🍳" },
   { key: "Obiady", icon: "🍲" },
   { key: "Zupy", icon: "🥣" },
-  { key: "Kolacje", icon: "🥗" },
+  { key: "Kolacje", icon: "🌙" },
   { key: "Przekąski", icon: "🥪" },
   { key: "Lunchbox / Do pracy i szkoły", icon: "🍱" },
   { key: "Desery i wypieki", icon: "🍰" },
@@ -142,7 +142,7 @@ export const DEFAULT_ZONE_SECTIONS = {
 export const MEAL_SLOTS = [
   { id: "sniadanie", label: "Śniadanie", icon: "🍳" },
   { id: "obiad", label: "Obiad", icon: "🍲" },
-  { id: "kolacja", label: "Kolacja", icon: "🥗" },
+  { id: "kolacja", label: "Kolacja", icon: "🌙" },
   { id: "przekaska", label: "Przekąska", icon: "🥪" }
 ];
 

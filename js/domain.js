@@ -1108,6 +1108,13 @@ export function normalizeState(raw) {
     if (s.categoryRecipeFlags.Chemia === undefined) s.categoryRecipeFlags.Chemia = false;
   }
   if (!Array.isArray(s.customRecipeCategories)) s.customRecipeCategories = [];
+  s.customRecipeCategories.forEach((c) => {
+    if (!c || !c.key) return;
+    const n = normSimple(c.label || c.key);
+    if (n.includes("salatk") && (!c.icon || c.icon === "🍽️")) {
+      c.icon = "🥗";
+    }
+  });
   if (!Array.isArray(s.pantryStaples)) s.pantryStaples = [...DEFAULT_PANTRY_STAPLES];
   if (!Array.isArray(s.shelves)) s.shelves = [];
   if (!Array.isArray(s.kitchenCabinets)) s.kitchenCabinets = [];

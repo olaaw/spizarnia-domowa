@@ -4906,7 +4906,8 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     if (!name || !name.trim()) return;
     const clean = name.trim();
     if (!state.customRecipeCategories.some((c) => normSimple(c.key) === normSimple(clean))) {
-      state.customRecipeCategories.push({ key: clean, icon: "🍽️" });
+      const defIcon = normSimple(clean).includes("salatk") ? "🥗" : "🍽️";
+      state.customRecipeCategories.push({ key: clean, icon: defIcon });
       saveState();
     }
     populateCategorySelects();
@@ -12582,7 +12583,8 @@ ${ctx}`;
         showToast(`Dział „${name}” już istnieje`);
         return;
       }
-      state.customRecipeCategories.push({ key: name, icon: icon || "🍽️" });
+      const defIcon = normSimple(name).includes("salatk") ? "🥗" : "🍽️";
+      state.customRecipeCategories.push({ key: name, icon: icon || defIcon });
       saveState();
       populateCategorySelects();
       closeModal("modal-entity-edit");
