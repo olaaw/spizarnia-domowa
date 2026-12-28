@@ -24,6 +24,12 @@ Po wdrożeniu danego pomysłu zmień `[ ]` na `[x]`.
 - [ ] **4. 🛍️ Tryb „W sklepie jedną ręką” na telefonie**
   - Przełącznik `🛍️ W sklepie` w zakładce `🛒 Zakupy`: blokada wygaszania ekranu telefonu (`Wake Lock` — bez ciągłego odblokowywania ekranu między alejkami), powiększone wiersze do wygodnego odhaczania kciukiem (ukryte zbędne przyciski edycji), pasek postępu koszyka (`Kupiono X z Y`) oraz automatyczne podsunięcie przycisku rozłożenia zakupów lub skanu paragonu po odhaczeniu ostatniej pozycji.
 
+- [ ] **17. 📲 Jedno kliknięcie „Wyślij listę na WhatsApp / SMS”**
+  - Przycisk eksportujący aktywną listę zakupów jako czysty, czytelny tekst pogrupowany działami (z dokładnymi miarami i opcjonalnymi dopiskami typu *„śmietana 18% — nie 30%”*), gotowy do wklejenia na WhatsApp/Signal/SMS dla osoby, która akurat jedzie obok sklepu — bez wymagania konta po drugiej stronie.
+
+- [ ] **18. 📉 Cichy rytm zużycia (bez zapisywania cen i bez ręcznego wpisywania)**
+  - Na podstawie samej Historii zakupów i historii gotowania aplikacja uczy się rytmu znikania regularnych produktów (np. *„jajka kupujesz średnio co 6 dni, ostatnie były 5 dni temu”*) i delikatnie podpowiada je przed wyjściem do sklepu — krok dalej niż statyczne szablony koszyka z pomysłu #3.
+
 ---
 
 ## 🍳 2. Gotowanie, przepisy, planowanie i „zero marnowania”
@@ -43,6 +49,18 @@ Po wdrożeniu danego pomysłu zmień `[ ]` na `[x]`.
 - [ ] **9. 🔄 Podmiana pojedynczego braku w przepisie na to, co masz w domu (`Zamień na dziś`)**
   - Przy brakującym składniku w przepisie (np. *Śmietana 18%*) szybki przycisk `🔄 Zamień na dziś`, który podpowiada pasujący zamiennik leżący aktualnie w Lodówce lub Spiżarni (np. *Jogurt grecki — 🔓 Otwarte* albo *Śmietanka 30%*) bez trwałego nadpisywania przepisu — a po kliknięciu `🍳 Ugotowane` odejmuje ze stanu faktycznie użyty zamiennik.
 
+- [ ] **19. 👍 Ocena po gotowaniu i „pamięć smaku” domu (`Hit / OK / Nie róbmy więcej`)**
+  - Po kliknięciu `🍳 Ugotowane` jedno opcjonalne tapnięcie oceny oraz krótka notatka (np. *„dodać mniej czosnku”*, *„dzieci zjadły bez sosu”*). AI nie proponuje ponownie niewypałów, faworyzuje sprawdzone hity, a notatka wyświetla się przy kolejnym gotowaniu po miesiącach.
+
+- [ ] **20. 🧳 Tryb „Wyjazd / czyszczenie lodówki”**
+  - Wybór daty wyjazdu (np. *„wyjeżdżamy w piątek”*), po którym aplikacja układa mini-plan na najbliższe dni z produktów `🔓 Otwartych` i tych, których termin minie przed powrotem — a dla reszty podpowiada zamrożenie gotowych porcji (na bazie Etapu 22A).
+
+- [ ] **21. 🌿 Polska sezonowość w `✨ Co dziś zjeść?` i u Analityka AI**
+  - Lekka statyczna tabela polskich sezonów w `js/constants.js` (bez zewnętrznych API: np. czerwiec → truskawki/bób/szparagi, jesień → dynia/grzyby/brukselka, zima → kiszonki/korzeniowe), która subtelnie kieruje propozycje AI w stronę tego, co aktualnie najsmaczniejsze i najtańsze.
+
+- [ ] **22. 🎉 Tryb „Goście / większa impreza”**
+  - Tymczasowe przeliczenie wybranego dania lub menu na większą liczbę osób (z zachowaniem podziału: baza `🥑 Keto` + dodatki dla reszty) oraz wygenerowanie oddzielnej, jednorazowej listy zakupów, która nie zaśmieca stałych nawyków w Spiżarni.
+
 ---
 
 ## 📦 3. Spiżarnia 3D, szybka aktualizacja i dom (Apteczka / Chemia)
@@ -58,6 +76,9 @@ Po wdrożeniu danego pomysłu zmień `[ ]` na `[x]`.
 
 - [ ] **13. 💊 Lekki tryb dla `Apteczki` i `Chemii` (notatka dawkowania + dłuższy alert ważności)**
   - Dla kategorii niekulinarnych (`Apteczka`, `Chemia`): dłuższe wyprzedzenie ostrzeżenia `⏰ Krótki termin` dla leków (np. 30 dni zamiast kilku dni jak dla żywności) z sekcją przeterminowanych leków do oddania do apteki oraz widoczna na karcie krótka notatka użytkowa (np. *„po otwarciu ważne 6 mies.”*, *„dawkowanie / zastosowanie”*).
+
+- [ ] **23. 🧹 Łączenie duplikatów w `Porządku w Spiżarni`**
+  - Mały detektor podobnych nazw (np. *„Śmietanka 30%”* vs *„Śmietana kremówka 30%”*), które naturalnie pojawiają się po miesiącach skanowania paragonów, kodów EAN i dyktowania — pozwala scalić dwie karty w jedną z zsumowaniem zapasów, zachowaniem kodu EAN, zdjęcia, partii dat ważności oraz przepięciem referencji w przepisach.
 
 ---
 

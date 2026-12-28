@@ -44,7 +44,7 @@ i wejdź na `http://localhost:8090`.
 - **Wygląd:** elegancki tryb ciemny (`#0f1311`, akcent `#52b788`), widok kart oraz szybka lista/spis.
 
 ## Kolejne planowane kroki i pomysły (pełna lista w `IDEAS.md`)
-1. **Zakupy i sklep:** Wspólny dom i bezkolizyjne zakupy na 2 telefony (`merge` w `cloud.js`), Stała baza zakupowa / szablony koszyka oraz `🛍️ Tryb „W sklepie jedną ręką”` (`Wake Lock`, duże wiersze i pasek postępu).
-2. **Gotowanie i planowanie:** systemowe `Udostępnij do Spiżarni` (`Web Share Target`), `🍲 Gotowanie na 2 dni (Meal Prep)` oraz szybka podmiana braku w przepisie `🔄 Zamień na dziś`.
-3. **Spiżarnia 3D i dom:** `🎤 Głosowa aktualizacja zapasów` w kuchni („zjedzone / otwarte”), szybka inwentaryzacja ze zdjęcia otwartej lodówki/półki (AI Vision) oraz `💊 Lekki tryb Apteczki i Chemii` (notatka dawkowania + 30-dniowy alert ważności leków).
+1. **Zakupy i sklep:** Wspólny dom i bezkolizyjne zakupy na 2 telefony (`merge` w `cloud.js`), Stała baza zakupowa / szablony koszyka, `🛍️ Tryb „W sklepie jedną ręką”` (`Wake Lock`, duże wiersze i pasek postępu), eksport listy na WhatsApp/SMS oraz `📉 Cichy rytm zużycia`.
+2. **Gotowanie i planowanie:** systemowe `Udostępnij do Spiżarni` (`Web Share Target`), `🍲 Gotowanie na 2 dni (Meal Prep)`, szybka podmiana braku `🔄 Zamień na dziś`, `👍 Ocena po gotowaniu („pamięć smaku”)`, `🧳 Tryb „Wyjazd / czyszczenie lodówki”`, `🌿 Polska sezonowość` dla AI oraz `🎉 Tryb „Goście / większa impreza”`.
+3. **Spiżarnia 3D i dom:** `🎤 Głosowa aktualizacja zapasów` w kuchni („zjedzone / otwarte”), szybka inwentaryzacja ze zdjęcia otwartej lodówki/półki (AI Vision), `💊 Lekki tryb Apteczki i Chemii` (notatka dawkowania + 30-dniowy alert ważności leków) oraz `🧹 Łączenie duplikatów` w Porządku w Spiżarni.
 4. **Wygoda na telefonie i pod maską:** `📲 PWA App Shortcuts` po przytrzymaniu ikonki aplikacji na Androidzie, klucz Gemini powiązany z kontem w chmurze oraz podział `js/main.js` na moduły widoków z lekkimi testami automatycznymi.
