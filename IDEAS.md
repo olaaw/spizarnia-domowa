@@ -28,15 +28,14 @@ Po wdrożeniu danego pomysłu zmień `[ ]` na `[x]`.
 
 ## 🍳 2. Gotowanie, przepisy, planowanie i „zero marnowania”
 
-- [ ] **5. „Zostały porcje” → prosto do Lodówki lub Zamrażarki (`🍲 Gotowe dania / obiady`)**
-  - Po kliknięciu `🍳 Ugotowane` w przepisie opcjonalny przycisk: *„Odłóż resztę jako gotowe danie (np. 2 porcje → Lodówka na 3 dni lub Zamrażarka)”* z zachowaniem makro i węglowodanów netto Keto na porcję.
-  - W zakładce `✨ Co dziś zjeść?` aplikacja w pierwszej kolejności przypomina o gotowych porcjach czekających w lodówce lub zamrażarce.
+- [x] **5. „Zostały porcje” → prosto do Lodówki lub Zamrażarki (`🍲 Gotowe dania / obiady`)** *(zrealizowane w Etapie 22A)*
+  - Po kliknięciu `🍳 Ugotowane` w przepisie opcjonalne okienko odkładania reszty jako gotowego dania (`−`/`+` porcji → `❄️ Lodówka` na 3 dni w dziale `🍲 Gotowe dania` lub `🧊 Zamrażarka` na 60 dni w dziale `🥟 Gotowe i mrożonki`, z zachowaniem makro i węglowodanów netto Keto na porcję oraz przyciskiem `↩ Cofnij ugotowanie`), priorytetowa sekcja `🍲 Masz już ugotowane porcje w domu!` na górze `✨ Co dziś zjeść?` oraz automatyczne usuwanie pustej karty po zjedzeniu ostatniej porcji (z opcją `Cofnij`).
 
 - [ ] **6. Systemowe „Udostępnij do Spiżarni” na telefonie (`Web Share Target` w PWA)**
   - Konfiguracja `share_target` w `manifest.webmanifest` i obsługa w `sw.js`, dzięki czemu przeglądając przepis na Instagramie, Facebooku czy blogu w telefonie, klikasz systemowe **Udostępnij → Spiżarnia Domowa**, a przepis od razu wpada do importera bez kopiowania linków.
 
-- [ ] **7. 🧊 Asystent rozmrażania „na jutro” (Plan posiłków ↔ Zamrażarka)**
-  - Gdy w `📅 Planie posiłków` na jutro jest zaplanowane danie, którego składnik (np. mięso lub zamrożony bulion/porcja) leży aktualnie **wyłącznie w Zamrażarce**, aplikacja pokazuje wieczorem czytelne przypomnienie: *„❄️ Wyjmij na jutro z Zamrażarki: Pierś z kurczaka (500 g)”* z przyciskiem `🔁 Przenieś do Lodówki` aktualizującym stan między strefami 3D jednym kliknięciem.
+- [x] **7. 🧊 Asystent rozmrażania „na jutro” (Plan posiłków ↔ Zamrażarka)** *(zrealizowane w Etapie 22A)*
+  - Gdy w `📅 Planie posiłków` na jutro (lub jeszcze na dziś) jest zaplanowane danie, którego składnik lub gotowa porcja leży aktualnie w Zamrażarce, aplikacja pokazuje u góry `📦 Spiżarni 3D` oraz nad `📅 Planem posiłków` czytelne przypomnienie `❄️ Wyjmij z Zamrażarki: ...` z przyciskiem 1-klik `🔁 Do Lodówki` oraz `✓ Pomiń` (z pełnym `Cofnij`).
 
 - [ ] **8. 🍲 Gotowanie na 2 dni („Meal Prep”) w Planie posiłków**
   - Przy planowaniu posiłku przełącznik *„Ugotuj od razu na 2 dni (np. Wt + Śr)”*: lista zakupów liczy składniki raz na podwójną porcję na pierwszy dzień, a w drugim dniu w kalendarzu widnieje *„🍲 Odgrzewamy z wczoraj”* (bez dublowania zakupów i bez ponownego gotowania).
@@ -51,8 +50,8 @@ Po wdrożeniu danego pomysłu zmień `[ ]` na `[x]`.
 - [ ] **10. 🎤 Głosowa aktualizacja zapasów w kuchni („Zjedzone / Otwarte” jednym zdaniem)**
   - Przycisk `🎤 Szybka zmiana` na ekranie Spiżarni 3D do aktualizowania stanu głosem po posiłku lub sprzątaniu, np. *„zjedliśmy 4 jajka, mleko w lodówce otwarte połowa, skończył się ręcznik papierowy”* — czytelna karta podsumowania zmian do zatwierdzenia 1 kliknięciem (+ szybka opcja dopisania braków na zakupy).
 
-- [ ] **11. 🫙 Szybkie przenoszenie „1 szt. ze Spiżarni → otwarta do Lodówki”**
-  - Na kartach produktów trzymanych w zapasie w `📦 Spiżarni` (przetwory, słoiki, mleko UHT, sosy) przycisk 1-klik `🔓 Otwórz 1 szt. do Lodówki`, który automatycznie odejmuje `1 szt.` ze Spiżarni i przenosi ją do `❄️ Lodówki` od razu ze znacznikiem `🔓 Otwarte`.
+- [x] **11. 🫙 Szybkie przenoszenie „1 szt. ze Spiżarni → otwarta do Lodówki”** *(zrealizowane w Etapie 22A)*
+  - Na kartach produktów kulinarnych trzymanych w zapasie w `📦 Spiżarni` (słoiki, przetwory, mleko UHT, sosy — także w widoku zwartym i w lupce `🔍`) przycisk 1-klik `🫙 Otwórz 1 szt. do Lodówki`, który automatycznie odejmuje `1 szt.` (lub `1 op.`) ze Spiżarni i przenosi ją do `❄️ Lodówki` od razu ze znacznikiem `🔓 Otwarte` (z opcją `Cofnij`).
 
 - [ ] **12. Szybka inwentaryzacja ze zdjęcia półki lub otwartej lodówki (AI Vision)**
   - Zdjęcie otwartej lodówki lub szuflady porównywane przez Gemini Vision z aktualnym stanem danej strefy w aplikacji — czytelna lista różnic do zatwierdzenia jednym kliknięciem (*„Widzę otwartą śmietanę i brokuła, a nie widzę rukoli — zaktualizować?”*).

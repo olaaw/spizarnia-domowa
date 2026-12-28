@@ -1901,6 +1901,65 @@
     </div>
   </div>
 
+  <!-- MODAL: Leftover Portions after Cooking (#5) -->
+  <div id="modal-leftover-portions" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-leftover-title">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h3 id="modal-leftover-title">🍲 Ugotowano! Zostały porcje?</h3>
+        <button type="button" class="icon-btn modal-close" aria-label="Zamknij">✕</button>
+      </div>
+      <form id="form-leftover-portions" class="modal-body">
+        <input type="hidden" id="leftover-recipe-id" />
+        <div style="display:flex; align-items:baseline; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
+          <p id="leftover-recipe-summary" class="strong-text" style="margin:0;"></p>
+          <button type="button" class="link-mini-btn" id="btn-leftover-undo-cook">↩ Cofnij ugotowanie</button>
+        </div>
+        <div id="leftover-macro-info" class="leftover-macro-pill hidden"></div>
+        <p class="field-hint" style="margin:6px 0 10px;">
+          Jeśli zostało gotowe jedzenie na kolejne dni, odłóż porcje prosto na półkę <strong>🍲 Gotowe dania</strong>:
+        </p>
+
+        <div class="leftover-stepper-row">
+          <span class="leftover-stepper-label">Ile porcji zostało?</span>
+          <div class="leftover-stepper-ctrl">
+            <button type="button" class="qty-btn" id="btn-leftover-minus" aria-label="Mniej porcji">−</button>
+            <input type="number" id="leftover-portions-input" min="0.5" max="30" step="0.5" value="2" />
+            <span class="muted" style="font-size:0.85rem;">por.</span>
+            <button type="button" class="qty-btn" id="btn-leftover-plus" aria-label="Więcej porcji">+</button>
+          </div>
+        </div>
+
+        <div class="leftover-dest-grid" id="leftover-dest-group" role="radiogroup" aria-label="Gdzie odłożyć gotowe porcje">
+          <button type="button" class="leftover-dest-btn is-active" data-leftover-loc="lodowka">
+            <span class="leftover-dest-icon">❄️</span>
+            <span class="leftover-dest-text">
+              <strong>Do Lodówki</strong>
+              <small>🍲 Gotowe dania · +3 dni</small>
+            </span>
+          </button>
+          <button type="button" class="leftover-dest-btn" data-leftover-loc="zamrazarka">
+            <span class="leftover-dest-icon">🧊</span>
+            <span class="leftover-dest-text">
+              <strong>Do Zamrażarki</strong>
+              <small>🥟 Gotowe i mrożonki · +60 dni</small>
+            </span>
+          </button>
+        </div>
+
+        <label class="field" style="margin-top:10px;">
+          <span>Termin ważności gotowego dania</span>
+          <input type="date" id="leftover-expiry-input" />
+        </label>
+
+        <div class="modal-footer" style="margin-top:12px;">
+          <button type="button" class="btn btn-secondary modal-close">Wszystko zjedzone</button>
+          <button type="submit" class="btn btn-primary" id="btn-leftover-submit">🍲 Odłóż porcje</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Floating Background AI Status Pill -->
   <button type="button" id="ai-bg-pill" class="ai-bg-pill hidden" aria-live="polite">
     <span id="ai-bg-pill-icon">⏳</span>

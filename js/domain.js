@@ -27,7 +27,8 @@ import {
   normalizeText,
   normSimple,
   polishWordsMatch,
-  tokenizeMeaningful
+  tokenizeMeaningful,
+  uid
 } from "./utils.js";
 
 export function getAllCategories(state) {
@@ -542,6 +543,15 @@ export function guessZoneSectionId(locId, category, itemName = "") {
     if (category === "Wędliny" || category === "Mięso i ryby") return "sec_lod_wedliny";
     if (category === "Przetwory" || category === "Przyprawy") return "sec_lod_sloiki";
     if (category === "Napoje") return "sec_lod_napoje";
+    if (category === "Mrożonki") {
+      if (/kurczak|indyk|wolow|wieprz|schab|mielon|ryb|losos|dorsz|krewetk|mieso|wedlin|boczek|kielbas/.test(n)) {
+        return "sec_lod_wedliny";
+      }
+      if (/truskawk|malin|borowk|jagod|owoc|warzyw|szpinak|brokul|kalafior|groszek|fasolk|boczniak|grzyb/.test(n)) {
+        return "sec_lod_warzywa";
+      }
+      return "sec_lod_gotowe";
+    }
     return "sec_lod_inne";
   }
   if (locId === "spizarnia") {
@@ -581,6 +591,11 @@ export function resolveProductZoneSectionId(state, product, locId) {
 
   const perZone = product.zoneShelves && typeof product.zoneShelves === "object" ? product.zoneShelves[locId] : "";
   if (perZone && validIds.has(perZone)) return perZone;
+
+  if (product.isPreparedMeal) {
+    if (locId === "lodowka" && validIds.has("sec_lod_gotowe")) return "sec_lod_gotowe";
+    if (locId === "zamrazarka" && validIds.has("sec_zam_gotowe")) return "sec_zam_gotowe";
+  }
 
   if (locId === "kuchnia") {
     if (product.kitchenCabinetId && validIds.has(product.kitchenCabinetId)) {
@@ -1110,6 +1125,24 @@ export function normalizeState(raw) {
           .sort((a, b) => a.date.localeCompare(b.date));
         p.expiryDate = p.expiryEntries[0]?.date || "";
       }
+      if (p.isPreparedMeal) {
+        p.isPreparedMeal = true;
+        p.sourceRecipeId = p.sourceRecipeId || null;
+        p.isKetoMeal = Boolean(p.isKetoMeal);
+        p.mealCategory = p.mealCategory || "Obiady";
+        if (p.macrosPerPortion && typeof p.macrosPerPortion === "object") {
+          const toNumOrNull = (v) =>
+            v !== null && v !== undefined && v !== "" && !Number.isNaN(Number(v)) ? Number(Number(v).toFixed(1)) : null;
+          p.macrosPerPortion = {
+            kcal: toNumOrNull(p.macrosPerPortion.kcal),
+            protein: toNumOrNull(p.macrosPerPortion.protein),
+            fat: toNumOrNull(p.macrosPerPortion.fat),
+            netCarbs: toNumOrNull(p.macrosPerPortion.netCarbs)
+          };
+        } else {
+          p.macrosPerPortion = null;
+        }
+      }
     }
   });
 
@@ -1420,8 +1453,22 @@ export function deductProductStockForCooking(prod, neededAmount, neededUnit) {
   }
 }
 
+export function formatPreparedPortionWord(n) {
+  const num = Number(n) || 0;
+  if (!Number.isInteger(num)) return "porcji";
+  const abs = Math.abs(num);
+  if (abs === 1) return "porcja";
+  const mod10 = abs % 10;
+  const mod100 = abs % 100;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return "porcje";
+  return "porcji";
+}
+
 export function formatStockValue(val, prod) {
   const base = `${formatNum(val)} ${prod.unit}`;
+  if (prod?.isPreparedMeal && prod?.unit === "szt.") {
+    return `${base} (${formatNum(val)} ${formatPreparedPortionWord(val)})`;
+  }
   if (prod?.unit === "szt." && prod?.packageAmount > 0 && prod?.packageUnit && !Number.isInteger(val) && val > 0) {
     const approx = Math.round(val * prod.packageAmount);
     return `${base} (~${approx} ${prod.packageUnit})`;
@@ -1826,4 +1873,369 @@ export function getRecipeRulesSummaryText(state) {
   return lines.length > 0
     ? lines.join("\n")
     : "- brak dodatkowych reguł (stosuj standard: konkretne miary g/ml/szt., krótkie numerowane kroki)";
+}
+
+// ============================================================================
+// Pakiet 1: #5 Gotowe porcje po ugotowaniu, #11 Otwórz 1 szt. do Lodówki, #7 Rozmrażanie
+// ============================================================================
+
+export function storePreparedMealPortions(
+  state,
+  recipe,
+  { portions = 2, location = "lodowka", expiryDate = "" } = {}
+) {
+  const destLoc = location === "zamrazarka" ? "zamrazarka" : "lodowka";
+  const count = Math.max(0.5, Number(Number(portions).toFixed(2)) || 1);
+  const defaultOffset = destLoc === "zamrazarka" ? 60 : 3;
+  const effExpiry =
+    expiryDate && /^\d{4}-\d{2}-\d{2}$/.test(expiryDate) ? expiryDate : getDateStrWithOffset(defaultOffset);
+
+  const carbsInfo = calculateRecipeCarbs(state, recipe);
+  const perPortionCarbs = carbsInfo.hasAny
+    ? carbsInfo.perPortion
+    : recipe.macrosPerPortion?.netCarbs !== null && recipe.macrosPerPortion?.netCarbs !== undefined
+    ? Number(recipe.macrosPerPortion.netCarbs)
+    : null;
+
+  const isKetoMeal = Boolean(Array.isArray(recipe.tags) && recipe.tags.includes("keto"));
+  const mealCategory = recipe.mealCategory || guessRecipeMealCategory(recipe);
+  const macrosPerPortion = recipe.macrosPerPortion
+    ? {
+        kcal: recipe.macrosPerPortion.kcal ?? null,
+        protein: recipe.macrosPerPortion.protein ?? null,
+        fat: recipe.macrosPerPortion.fat ?? null,
+        netCarbs:
+          recipe.macrosPerPortion.netCarbs !== null && recipe.macrosPerPortion.netCarbs !== undefined
+            ? recipe.macrosPerPortion.netCarbs
+            : perPortionCarbs
+      }
+    : perPortionCarbs !== null
+    ? { kcal: null, protein: null, fat: null, netCarbs: perPortionCarbs }
+    : null;
+
+  const recNorm = normSimple(recipe.name);
+  let prod = (state.products || []).find(
+    (p) =>
+      p &&
+      p.isPreparedMeal &&
+      p.mode === "quantity" &&
+      ((recipe.id && p.sourceRecipeId === recipe.id) || normSimple(p.name) === recNorm)
+  );
+
+  const noteLabel =
+    destLoc === "zamrazarka"
+      ? `Zamrożone (${getDateStrWithOffset(0)})`
+      : `Ugotowane (${getDateStrWithOffset(0)})`;
+
+  let isNew = false;
+  if (!prod) {
+    isNew = true;
+    prod = {
+      id: uid("p_meal"),
+      name: recipe.name,
+      category: destLoc === "zamrazarka" ? "Mrożonki" : "Inne",
+      mode: "quantity",
+      unit: "szt.",
+      minThreshold: 0,
+      stock: { lodowka: 0, kuchnia: 0, spizarnia: 0, zamrazarka: 0 },
+      zoneShelves: {
+        lodowka: "sec_lod_gotowe",
+        zamrazarka: "sec_zam_gotowe"
+      },
+      shelfId: destLoc === "zamrazarka" ? "sec_zam_gotowe" : "sec_lod_gotowe",
+      isPreparedMeal: true,
+      sourceRecipeId: recipe.id || null,
+      mealCategory,
+      isKetoMeal,
+      macrosPerPortion,
+      carbsPerBase: perPortionCarbs !== null ? Number(Number(perPortionCarbs).toFixed(1)) : null,
+      carbsBasis: "1szt",
+      expiryEntries: [{ date: effExpiry, note: noteLabel, location: destLoc }],
+      expiryDate: effExpiry
+    };
+    prod.stock[destLoc] = count;
+    state.products.unshift(prod);
+  } else {
+    if (!prod.stock || typeof prod.stock !== "object") {
+      prod.stock = { lodowka: 0, kuchnia: 0, spizarnia: 0, zamrazarka: 0 };
+    }
+    prod.stock[destLoc] = Number(((Number(prod.stock[destLoc]) || 0) + count).toFixed(2));
+    prod.isPreparedMeal = true;
+    if (recipe.id) prod.sourceRecipeId = recipe.id;
+    prod.mealCategory = mealCategory;
+    prod.isKetoMeal = isKetoMeal;
+    if (macrosPerPortion) prod.macrosPerPortion = macrosPerPortion;
+    if (perPortionCarbs !== null) {
+      prod.carbsPerBase = Number(Number(perPortionCarbs).toFixed(1));
+      prod.carbsBasis = "1szt";
+    }
+    if (!prod.zoneShelves || typeof prod.zoneShelves !== "object") prod.zoneShelves = {};
+    prod.zoneShelves.lodowka = prod.zoneShelves.lodowka || "sec_lod_gotowe";
+    prod.zoneShelves.zamrazarka = prod.zoneShelves.zamrazarka || "sec_zam_gotowe";
+    if (!Array.isArray(prod.expiryEntries)) prod.expiryEntries = [];
+    const existingEntry = prod.expiryEntries.find((e) => e.date === effExpiry && e.location === destLoc);
+    if (!existingEntry) {
+      prod.expiryEntries.push({ date: effExpiry, note: noteLabel, location: destLoc });
+    }
+    prod.expiryEntries = prod.expiryEntries
+      .filter((e) => e && e.date)
+      .sort((a, b) => a.date.localeCompare(b.date));
+    prod.expiryDate = prod.expiryEntries[0]?.date || "";
+  }
+
+  return { product: prod, isNew, destLoc, portions: count, expiryDate: effExpiry };
+}
+
+export function doesPreparedMealFitSlot(prod, slotId) {
+  const cat = prod?.mealCategory || "Obiady";
+  if (cat === "Sosy i dodatki") return false;
+  if (slotId === "sniadanie") return cat === "Śniadania";
+  if (slotId === "obiad") return cat === "Obiady" || cat === "Zupy" || cat === "Inne" || cat.startsWith("Lunchbox");
+  if (slotId === "kolacja") return cat === "Kolacje" || cat === "Zupy" || cat === "Śniadania" || cat.startsWith("Lunchbox");
+  if (slotId === "przekaska") return cat === "Przekąski" || cat === "Desery i wypieki" || cat.startsWith("Lunchbox");
+  return true;
+}
+
+export function doesPreparedMealMatchAudience(state, prod, audienceKey) {
+  if (!audienceKey || audienceKey === "all" || audienceKey === "diet_standard") return true;
+  const isKeto = Boolean(prod?.isKetoMeal);
+  if (audienceKey === "diet_keto" || audienceKey === "diet_shared") return isKeto;
+  const member = (state?.familyMembers || []).find((m) => m.id === audienceKey);
+  if (!member) return true;
+  if (!isChildMember(member) && member.diet === "keto") return isKeto;
+  return true;
+}
+
+export function getAvailablePreparedMealsForDecide(state, slotId, audienceKey) {
+  const all = (state?.products || []).filter(
+    (p) => p && p.isPreparedMeal && p.mode === "quantity" && getTotalStock(p) > 0
+  );
+  const matching = all.filter(
+    (p) => doesPreparedMealFitSlot(p, slotId) && doesPreparedMealMatchAudience(state, p, audienceKey)
+  );
+  return matching.sort((a, b) => {
+    const aFridge = (Number(a.stock?.lodowka) || 0) > 0 ? 1 : 0;
+    const bFridge = (Number(b.stock?.lodowka) || 0) > 0 ? 1 : 0;
+    if (bFridge !== aFridge) return bFridge - aFridge;
+    const aExp = a.expiryDate || "9999-12-31";
+    const bExp = b.expiryDate || "9999-12-31";
+    return aExp.localeCompare(bExp);
+  });
+}
+
+export function getOnePackageInProductUnit(prod) {
+  if (!prod || prod.mode !== "quantity") return null;
+  if (prod.unit === "szt.") return 1;
+  if (prod.packageAmount > 0 && prod.packageUnit) {
+    const converted = convertAmount(Number(prod.packageAmount), prod.packageUnit, prod.unit);
+    if (converted !== null && converted > 0) return Number(converted.toFixed(3));
+  }
+  return null;
+}
+
+export function canOpenOneFromPantryToFridge(state, prod) {
+  if (!prod || prod.mode !== "quantity" || prod.isPreparedMeal) return false;
+  if (!isCategoryIncludedInRecipes(state, prod.category)) return false;
+  const spizStock = Number(prod.stock?.spizarnia) || 0;
+  if (spizStock <= 0) return false;
+  const onePkg = getOnePackageInProductUnit(prod);
+  if (onePkg === null || onePkg <= 0) return false;
+  return spizStock >= onePkg - 0.0001;
+}
+
+export function openOneFromPantryToFridge(prod) {
+  const onePkg = getOnePackageInProductUnit(prod);
+  if (!onePkg || !prod || prod.mode !== "quantity") return null;
+  const spizStock = Number(prod.stock?.spizarnia) || 0;
+  if (spizStock < onePkg - 0.0001) return null;
+
+  if (!prod.stock || typeof prod.stock !== "object") {
+    prod.stock = { lodowka: 0, kuchnia: 0, spizarnia: 0, zamrazarka: 0 };
+  }
+  prod.stock.spizarnia = Math.max(0, Number((spizStock - onePkg).toFixed(3)));
+  prod.stock.lodowka = Number(((Number(prod.stock.lodowka) || 0) + onePkg).toFixed(3));
+
+  prod.isOpened = true;
+  prod.openedDate = getDateStrWithOffset(0);
+  prod.openedFraction = 1;
+  if (prod.packageAmount > 0 && prod.packageUnit) {
+    prod.openedRemaining = Number(prod.packageAmount);
+    prod.openedUnit = prod.packageUnit;
+  } else {
+    prod.openedRemaining = onePkg;
+    prod.openedUnit = prod.unit;
+  }
+
+  if (Array.isArray(prod.expiryEntries) && prod.expiryEntries.length > 0) {
+    if (prod.stock.spizarnia <= 0) {
+      prod.expiryEntries.forEach((e) => {
+        if (e && e.location === "spizarnia") e.location = "lodowka";
+      });
+    } else {
+      const spizEntry = prod.expiryEntries.find((e) => e && e.location === "spizarnia");
+      if (spizEntry) spizEntry.location = "lodowka";
+    }
+  }
+
+  return { movedAmount: onePkg, unit: prod.unit };
+}
+
+export function transferFrozenToFridge(prod, amount) {
+  if (!prod || prod.mode !== "quantity") return 0;
+  const frozenAvail = Number(prod.stock?.zamrazarka) || 0;
+  if (frozenAvail <= 0) return 0;
+  const want = Number(amount) > 0 ? Number(amount) : frozenAvail;
+  const actual = Math.min(frozenAvail, Number(want.toFixed(3)));
+  if (actual <= 0) return 0;
+
+  prod.stock.zamrazarka = Math.max(0, Number((frozenAvail - actual).toFixed(3)));
+  prod.stock.lodowka = Number(((Number(prod.stock?.lodowka) || 0) + actual).toFixed(3));
+
+  if (Array.isArray(prod.expiryEntries) && prod.expiryEntries.length > 0) {
+    if (prod.stock.zamrazarka <= 0) {
+      prod.expiryEntries.forEach((e) => {
+        if (e && e.location === "zamrazarka") e.location = "lodowka";
+      });
+    }
+  }
+  return actual;
+}
+
+export function getDefrostReminders(state) {
+  const plan = Array.isArray(state?.mealPlan) ? state.mealPlan : [];
+  if (plan.length === 0) return [];
+
+  const todayStr = getDateStrWithOffset(0);
+  const tomorrowStr = getDateStrWithOffset(1);
+  const slotOrder = { sniadanie: 0, obiad: 1, przekaska: 2, kolacja: 3 };
+
+  const targetItems = plan
+    .map((item) => ({ item, dateStr: getMealPlanItemDateStr(item) }))
+    .filter(({ dateStr }) => dateStr === todayStr || dateStr === tomorrowStr)
+    .sort((a, b) => {
+      if (a.dateStr !== b.dateStr) return a.dateStr.localeCompare(b.dateStr);
+      return (slotOrder[a.item.slot || "obiad"] ?? 1) - (slotOrder[b.item.slot || "obiad"] ?? 1);
+    });
+
+  if (targetItems.length === 0) return [];
+
+  const nonFrozenPool = new Map();
+  const frozenPool = new Map();
+  (state?.products || []).forEach((p) => {
+    if (!p || p.mode !== "quantity") return;
+    const nonFrozen =
+      (Number(p.stock?.lodowka) || 0) + (Number(p.stock?.kuchnia) || 0) + (Number(p.stock?.spizarnia) || 0);
+    const frozen = Number(p.stock?.zamrazarka) || 0;
+    nonFrozenPool.set(p.id, nonFrozen);
+    frozenPool.set(p.id, frozen);
+  });
+
+  const preparedMeals = (state?.products || []).filter(
+    (p) => p && p.isPreparedMeal && p.mode === "quantity" && getTotalStock(p) > 0
+  );
+
+  const byProd = new Map();
+
+  const shouldSkipDefrost = (prod, planItem) => {
+    if (!prod || prod.mode !== "quantity") return true;
+    if (prod.category === "Słodycze") return true;
+    if (/\blody\b|\bsorbet\b/.test(normSimple(prod.name))) return true;
+    if (Array.isArray(planItem.defrostDismissedIds) && planItem.defrostDismissedIds.includes(prod.id)) return true;
+    return false;
+  };
+
+  const addThawRequirement = (prod, needInProdUnit, planItem, dateStr, mealTitle) => {
+    if (shouldSkipDefrost(prod, planItem)) return;
+    const availOutside = nonFrozenPool.get(prod.id) || 0;
+    const useOutside = Math.min(availOutside, needInProdUnit);
+    nonFrozenPool.set(prod.id, Math.max(0, Number((availOutside - useOutside).toFixed(3))));
+    const remainingNeed = Number((needInProdUnit - useOutside).toFixed(3));
+    if (remainingNeed <= 0.0001) return;
+
+    const availFrozen = frozenPool.get(prod.id) || 0;
+    if (availFrozen <= 0.0001) return;
+    const takeFrozen = Math.min(availFrozen, remainingNeed);
+    frozenPool.set(prod.id, Math.max(0, Number((availFrozen - takeFrozen).toFixed(3))));
+
+    const isToday = dateStr === todayStr;
+    const recEntry = byProd.get(prod.id) || {
+      prod,
+      productId: prod.id,
+      rawAmount: 0,
+      unit: prod.unit,
+      hasToday: false,
+      hasTomorrow: false,
+      planIds: [],
+      meals: []
+    };
+    recEntry.rawAmount = Number((recEntry.rawAmount + takeFrozen).toFixed(3));
+    if (isToday) recEntry.hasToday = true;
+    else recEntry.hasTomorrow = true;
+    if (!recEntry.planIds.includes(planItem.id)) recEntry.planIds.push(planItem.id);
+    recEntry.meals.push({
+      planId: planItem.id,
+      title: mealTitle,
+      isToday,
+      dayLabel: isToday ? "dziś" : "jutro",
+      slot: planItem.slot || "obiad"
+    });
+    byProd.set(prod.id, recEntry);
+  };
+
+  targetItems.forEach(({ item, dateStr }) => {
+    const rec = item.recipeId ? (state?.recipes || []).find((r) => r.id === item.recipeId) : null;
+    const mealTitle = rec ? rec.name : item.customTitle || "Posiłek";
+
+    // Check if an already-prepared frozen meal covers this planned item
+    const matchingPrepared = preparedMeals.find((pm) => {
+      if (rec && pm.sourceRecipeId === rec.id) return true;
+      if (rec && normSimple(pm.name) === normSimple(rec.name)) return true;
+      if (!rec && item.customTitle && normSimple(pm.name) === normSimple(item.customTitle)) return true;
+      return false;
+    });
+
+    if (matchingPrepared) {
+      const outsideReady = nonFrozenPool.get(matchingPrepared.id) || 0;
+      const frozenReady = frozenPool.get(matchingPrepared.id) || 0;
+      if (outsideReady >= 1) {
+        nonFrozenPool.set(matchingPrepared.id, outsideReady - 1);
+        return;
+      }
+      if (frozenReady > 0) {
+        addThawRequirement(matchingPrepared, 1, item, dateStr, mealTitle);
+        return;
+      }
+    }
+
+    if (!rec) return;
+    (rec.ingredients || []).forEach((ing) => {
+      if (ing.mode === "status" || ing.unit === "status") return;
+      const prod = resolveRecipeIngredientProduct(state, ing);
+      if (!prod || prod.mode !== "quantity") return;
+      const amtInProd = convertForProduct(ing.amount || 1, ing.unit, prod.unit, prod);
+      if (amtInProd === null || amtInProd <= 0) return;
+      addThawRequirement(prod, amtInProd, item, dateStr, mealTitle);
+    });
+  });
+
+  return Array.from(byProd.values()).map((entry) => {
+    const totalFrozen = Number(entry.prod.stock?.zamrazarka) || 0;
+    const amountToThaw =
+      entry.unit === "szt." && !entry.prod.isPreparedMeal
+        ? Math.min(totalFrozen, Math.ceil(entry.rawAmount))
+        : Math.min(totalFrozen, Number(entry.rawAmount.toFixed(2)));
+    const whenLabel =
+      entry.hasToday && entry.hasTomorrow ? "na dziś i jutro" : entry.hasToday ? "na dziś" : "na jutro";
+    return {
+      prod: entry.prod,
+      productId: entry.productId,
+      amountToThaw,
+      unit: entry.unit,
+      hasToday: entry.hasToday,
+      hasTomorrow: entry.hasTomorrow,
+      whenLabel,
+      planIds: entry.planIds,
+      meals: entry.meals
+    };
+  });
 }

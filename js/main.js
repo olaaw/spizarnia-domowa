@@ -64,6 +64,7 @@ window.__SPIZARNIA_BOOTED__ = true;
     isStatusJarLow,
     isProductLow,
     isProductOut,
+    formatPreparedPortionWord,
     formatStockValue,
     getProductExpiryEntries,
     getExpiryStatus,
@@ -71,6 +72,9 @@ window.__SPIZARNIA_BOOTED__ = true;
     calculateIngredientCarbs,
     deductProductStockForCooking,
     getMealPlanItemDateStr,
+    getOnePackageInProductUnit,
+    openOneFromPantryToFridge,
+    transferFrozenToFridge,
     classifySpiceForRack,
     guessSpiceGroupIcon,
     guessZoneSectionIcon,
@@ -112,6 +116,11 @@ window.__SPIZARNIA_BOOTED__ = true;
   const resolveIngredientProd = (ing) => Domain.resolveRecipeIngredientProduct(state, ing);
   const getIngredientName = (ing) => Domain.getRecipeIngredientName(state, ing);
   const findZeroProducts = () => Domain.findEmptyZeroStockProducts(state);
+  const storePreparedMealPortions = (recipe, opts) => Domain.storePreparedMealPortions(state, recipe, opts);
+  const getAvailablePreparedMealsForDecide = (slotId, audienceKey) =>
+    Domain.getAvailablePreparedMealsForDecide(state, slotId, audienceKey);
+  const canOpenOneFromPantryToFridge = (prod) => Domain.canOpenOneFromPantryToFridge(state, prod);
+  const getDefrostReminders = () => Domain.getDefrostReminders(state);
 
   const callGeminiTextOrJson = Gemini.callGeminiTextOrJson;
   const callGeminiEstimateCarbs = Gemini.callGeminiEstimateCarbs;
@@ -1282,10 +1291,15 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
           const amt = Number(p.stock?.[l.id]) || 0;
           const has = amt > 0;
           const sec = has ? getProductZoneSectionMeta(p, l.id) : null;
+          const quickOpenBtn =
+            l.id === "spizarnia" && canOpenOneFromPantryToFridge(p)
+              ? `<button type="button" class="btn btn-sm btn-open-to-fridge" data-action="open-pantry-to-fridge" title="Przenieś 1 op. ze Spiżarni do Lodówki jako otwarte">🔓→❄️ Do Lodówki</button>`
+              : "";
           return `
             <div class="search-loc-row ${has ? "" : "is-none"}">
               <span>${l.icon} ${l.label}${sec ? ` <span class="muted" style="font-size:0.78rem;">· ${escapeHtml(sec.name)}</span>` : ""}</span>
               <span class="search-loc-right">
+                ${quickOpenBtn}
                 ${has ? `<button type="button" class="qty-btn" data-action="adj-stock" data-loc="${l.id}" data-delta="${-step}" title="Odejmij">−</button>` : ""}
                 <strong>${has ? formatStockValue(amt, p) : "brak"}</strong>
                 <button type="button" class="qty-btn" data-action="adj-stock" data-loc="${l.id}" data-delta="${step}" title="Dodaj w tym miejscu">+</button>
@@ -1297,7 +1311,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
         return `
           <article class="product-card search-result-card" data-id="${p.id}">
             <div class="prod-top">
-              <h3 class="prod-title">${escapeHtml(p.name)}</h3>
+              <h3 class="prod-title">${escapeHtml(p.name)} ${p.isPreparedMeal ? `<span class="prepared-meal-badge">🍲 Gotowe danie</span>` : ""}</h3>
               <div style="display:flex; gap:4px;">
                 <button type="button" class="btn btn-sm btn-ghost" data-action="add-to-shop" title="Dodaj na listę zakupów">🛒</button>
                 <button type="button" class="btn btn-sm btn-ghost" data-action="edit-product" title="Edytuj">✏️</button>
@@ -1327,11 +1341,13 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     if (prepBar) {
       const planCount = (state.mealPlan || []).length;
       const notes = (state.mealPlan || []).filter((m) => m.prepNote && m.prepNote.trim() && !m.prepDone);
-      if (planCount === 0 && notes.length === 0) {
+      const defrostList = getDefrostReminders();
+      if (planCount === 0 && notes.length === 0 && defrostList.length === 0) {
         prepBar.classList.add("hidden");
         prepBar.innerHTML = "";
       } else {
         prepBar.classList.remove("hidden");
+        const defrostHtml = renderDefrostRemindersHtml(defrostList);
         const planSummaryBtn =
           planCount > 0
             ? `<button type="button" class="prep-plan-jump" id="btn-pantry-jump-plan">📅 Zaplanowane posiłki (${planCount}) — Zobacz plan →</button>`
@@ -1349,7 +1365,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
                  })
                  .join("")}`
             : "";
-        prepBar.innerHTML = `${planSummaryBtn}${notesHtml}`;
+        prepBar.innerHTML = `${defrostHtml}${planSummaryBtn}${notesHtml}`;
       }
     }
 
@@ -1483,15 +1499,63 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
         if (p.isOpened) {
           const openParts = [];
           if (p.openedRemaining > 0 && p.openedUnit) {
-            openParts.push(`zostało ${formatNum(p.openedRemaining)} ${p.openedUnit}`);
+            if (p.unit === "szt." && !(p.packageAmount > 0) && p.openedRemaining === 1 && p.openedUnit === "szt.") {
+              openParts.push("zaczęte");
+            } else {
+              openParts.push(`zostało ${formatNum(p.openedRemaining)} ${p.openedUnit}`);
+            }
           } else if (p.openedFraction) {
             const fracLabel =
-              p.openedFraction === 0.75 ? "¾" : p.openedFraction === 0.5 ? "½" : p.openedFraction === 0.25 ? "¼" : `${Math.round(p.openedFraction * 100)}%`;
-            openParts.push(`~${fracLabel}`);
+              p.openedFraction === 0.75
+                ? "¾"
+                : p.openedFraction === 0.5
+                ? "½"
+                : p.openedFraction === 0.25
+                ? "¼"
+                : p.openedFraction === 1
+                ? "zaczęte"
+                : `${Math.round(p.openedFraction * 100)}%`;
+            openParts.push(p.openedFraction === 1 ? fracLabel : `~${fracLabel}`);
           }
           if (p.openedDate) openParts.push(`od ${p.openedDate}`);
           openedBadge = `<span class="alert-pill opened">🔓 Otwarte${openParts.length ? ` (${escapeHtml(openParts.join(" · "))})` : ""}</span>`;
         }
+
+        const preparedBadgesHtml = p.isPreparedMeal
+          ? `<span class="prepared-meal-badge">🍲 Gotowe danie</span>${p.isKetoMeal ? ` <span class="tag-pill tag-keto">🥑 Keto</span>` : ""}`
+          : "";
+        const preparedMacrosLine = p.isPreparedMeal ? formatPreparedMacrosLine(p) : "";
+        const preparedMacrosHtml = preparedMacrosLine
+          ? `<div class="prepared-meal-macros-line">${escapeHtml(preparedMacrosLine)}</div>`
+          : "";
+
+        const canOpenToFridge = canOpenOneFromPantryToFridge(p);
+        const openToFridgeBtnHtml = canOpenToFridge
+          ? `<button class="btn btn-sm btn-open-to-fridge" data-action="open-pantry-to-fridge" title="Odejmij 1 op. ze Spiżarni i przenieś do Lodówki ze znacznikiem 🔓 Otwarte">🫙 Otwórz ${p.unit === "szt." ? "1 szt." : "1 op."} do Lodówki</button>`
+          : "";
+
+        const hasFridgeMeal = p.isPreparedMeal && (Number(p.stock?.lodowka) || 0) > 0;
+        const hasFrozenMeal = p.isPreparedMeal && (Number(p.stock?.zamrazarka) || 0) > 0;
+        const hasSourceRec =
+          p.isPreparedMeal && p.sourceRecipeId && state.recipes.some((r) => r.id === p.sourceRecipeId);
+        const preparedActionsHtml = p.isPreparedMeal
+          ? [
+              hasFridgeMeal
+                ? `<button class="btn btn-sm btn-primary" data-action="eat-prepared-portion" data-loc="lodowka">🍽️ Zjedz 1 porcję</button>`
+                : "",
+              hasFrozenMeal
+                ? `<button class="btn btn-sm btn-open-to-fridge" data-action="thaw-prepared-portion" title="Przenieś 1 porcję z Zamrażarki do Lodówki">❄️ Rozmroź 1 porcję</button>`
+                : "",
+              !hasFridgeMeal && hasFrozenMeal
+                ? `<button class="btn btn-sm btn-secondary" data-action="eat-prepared-portion" data-loc="zamrazarka">🍽️ Zjedz 1 porcję</button>`
+                : "",
+              hasSourceRec
+                ? `<button class="btn btn-sm btn-ghost" data-action="open-source-recipe">📖 Przepis</button>`
+                : ""
+            ]
+              .filter(Boolean)
+              .join("")
+          : "";
 
         const nonEmptyLocs = LOCATIONS.filter((l) => (Number(p.stock?.[l.id]) || 0) > 0);
         const locRowsHtml =
@@ -1543,15 +1607,18 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
               <button class="btn btn-sm btn-ghost" data-action="edit-product" title="Edytuj">✏️</button>
             </div>
             <div class="prod-total-line">
-              Łącznie: <strong>${formatStockValue(total, p)}</strong> ${effectiveZone ? renderShelfPill(effectiveZone, true) : ""} ${statusBadge} ${expBadge} ${openedBadge}
+              Łącznie: <strong>${formatStockValue(total, p)}</strong> ${effectiveZone ? renderShelfPill(effectiveZone, true) : ""} ${preparedBadgesHtml} ${statusBadge} ${expBadge} ${openedBadge}
             </div>
+            ${preparedMacrosHtml}
             ${expDetailsHtml}
             <div class="loc-breakdown">${locRowsHtml}</div>
             <div class="prod-actions">
-              <button class="btn btn-sm btn-ghost" data-action="open-package" title="Oznacz zaczęte opakowanie (¾, ½, ¼ lub g/ml)">${p.isOpened ? "🔓 Zaczęte" : "🔓 Otwórz"}</button>
+              ${preparedActionsHtml}
+              ${openToFridgeBtnHtml}
+              ${!p.isPreparedMeal ? `<button class="btn btn-sm btn-ghost" data-action="open-package" title="Oznacz zaczęte opakowanie (¾, ½, ¼ lub g/ml)">${p.isOpened ? "🔓 Zaczęte" : "🔓 Otwórz"}</button>` : ""}
               <button class="btn btn-sm btn-ghost" data-action="transfer">🔁 Przenieś</button>
               ${recBtnHtml}
-              <button class="btn btn-sm btn-ghost" data-action="add-to-shop">🛒 Zakupy</button>
+              ${!p.isPreparedMeal ? `<button class="btn btn-sm btn-ghost" data-action="add-to-shop">🛒 Zakupy</button>` : ""}
             </div>
           </article>
         `;
@@ -1765,12 +1832,19 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
               .join("")
           : `<button class="btn btn-sm btn-secondary" data-action="adj-stock" data-loc="${getPreferredLocation(p)}" data-delta="${step}">+ ${formatNum(step)} ${p.unit}</button>`;
 
+      const showCompactOpenToFridge =
+        canOpenOneFromPantryToFridge(p) && (!effectiveZone || effectiveZone === "spizarnia");
+      const compactOpenBtn = showCompactOpenToFridge
+        ? `<button type="button" class="btn btn-sm btn-open-to-fridge" data-action="open-pantry-to-fridge" title="Otwórz 1 op. ze Spiżarni do Lodówki">🔓→❄️ Do Lodówki</button>`
+        : "";
+
       return `
         <div class="compact-pantry-row product-card-ref ${rowCls}" data-id="${p.id}">
           <div class="compact-pantry-name">
-            ${escapeHtml(p.name)} <span class="muted">(${formatNum(getTotalStock(p))} ${p.unit})</span> ${shelfPillCompact} ${expBadge}
+            ${escapeHtml(p.name)} <span class="muted">(${formatStockValue(getTotalStock(p), p)})</span> ${p.isPreparedMeal ? `<span class="prepared-meal-badge">🍲</span>` : ""} ${shelfPillCompact} ${expBadge}
           </div>
           <div class="compact-pantry-controls">
+            ${compactOpenBtn}
             ${ctrlHtml}
             <button class="btn btn-sm btn-ghost" data-action="edit-product" title="Edytuj">✏️</button>
           </div>
@@ -2323,6 +2397,8 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       })
       .join("");
 
+    const defrostPlanHtml = renderDefrostRemindersHtml(getDefrostReminders());
+
     box.innerHTML = `
       <div class="plan-dedicated-shell">
         <div class="plan-top-bar">
@@ -2340,6 +2416,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
             ${shopBtnHtml}
           </div>
         </div>
+        ${defrostPlanHtml}
         <div class="calendar-grid plan-dedicated-grid">${daysHtml}</div>
       </div>
     `;
@@ -2405,6 +2482,69 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     ]
       .filter(Boolean)
       .join("");
+
+    const readyMeals = getAvailablePreparedMealsForDecide(decideMealSlot, decideAudience);
+    let readyMealsHtml = "";
+    if (readyMeals.length > 0) {
+      const itemsHtml = readyMeals
+        .map((pm) => {
+          const fridgeCnt = Number(pm.stock?.lodowka) || 0;
+          const frozenCnt = Number(pm.stock?.zamrazarka) || 0;
+          const expInfo = getExpiryStatus(pm);
+          const expBadge = expInfo ? `<span class="alert-pill ${expInfo.cls}">${expInfo.label}</span>` : "";
+          const ketoBadge = pm.isKetoMeal ? `<span class="tag-pill tag-keto">🥑 Keto</span>` : "";
+          const macroLine = formatPreparedMacrosLine(pm);
+          const stockParts = [];
+          if (fridgeCnt > 0) stockParts.push(`❄️ W Lodówce: <strong>${formatNum(fridgeCnt)} ${formatPreparedPortionWord(fridgeCnt)}</strong>`);
+          if (frozenCnt > 0) stockParts.push(`🧊 W Zamrażarce: <strong>${formatNum(frozenCnt)} ${formatPreparedPortionWord(frozenCnt)}</strong>`);
+          const hasRec = pm.sourceRecipeId && state.recipes.some((r) => r.id === pm.sourceRecipeId);
+          return `
+            <div class="decide-ready-item">
+              <div class="decide-ready-item-top">
+                <span class="decide-ready-item-title">🍲 ${escapeHtml(pm.name)}</span>
+                <div class="decide-pick-badges">${ketoBadge}${expBadge}</div>
+              </div>
+              <div class="decide-ready-item-meta">
+                <span>${stockParts.join(" · ")}</span>
+                ${macroLine ? `<span>· ${escapeHtml(macroLine)}</span>` : ""}
+              </div>
+              <div class="decide-ready-item-actions">
+                ${
+                  fridgeCnt > 0
+                    ? `<button type="button" class="btn btn-sm btn-primary" data-decide-eat-meal="${escapeHtml(pm.id)}" data-loc="lodowka">🍽️ Zjedz 1 porcję (z Lodówki)</button>`
+                    : ""
+                }
+                ${
+                  frozenCnt > 0
+                    ? `<button type="button" class="btn btn-sm btn-open-to-fridge" data-decide-thaw-meal="${escapeHtml(pm.id)}">❄️ Rozmroź 1 porcję do Lodówki</button>`
+                    : ""
+                }
+                ${
+                  fridgeCnt <= 0 && frozenCnt > 0
+                    ? `<button type="button" class="btn btn-sm btn-secondary" data-decide-eat-meal="${escapeHtml(pm.id)}" data-loc="zamrazarka">🍽️ Zjedz z Zamrażarki</button>`
+                    : ""
+                }
+                ${
+                  hasRec
+                    ? `<button type="button" class="btn btn-sm btn-ghost" data-decide-open="${escapeHtml(pm.sourceRecipeId)}">📖 Przepis</button>`
+                    : ""
+                }
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+
+      readyMealsHtml = `
+        <div class="decide-ready-meals-card">
+          <div class="decide-ready-eyebrow">
+            <span>🍲 Masz już ugotowane porcje w domu! (bez gotowania)</span>
+            <span>${readyMeals.length} ${pluralizePl(readyMeals.length, "danie", "dania", "dań")}</span>
+          </div>
+          <div class="decide-ready-list">${itemsHtml}</div>
+        </div>
+      `;
+    }
 
     const candidates = getDecideSavedCandidates();
     let savedPickHtml = "";
@@ -2541,6 +2681,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
           </div>
         </div>
 
+        ${readyMealsHtml}
         ${savedPickHtml}
 
         <div class="decide-ai-box">
@@ -5113,10 +5254,22 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     } else if (action === "adj-stock") {
       const loc = btn.dataset.loc;
       const delta = Number(btn.dataset.delta);
-      const curr = Number(prod.stock?.[loc]) || 0;
-      prod.stock[loc] = Math.max(0, Number((curr + delta).toFixed(2)));
-      saveState();
-      renderAll();
+      applyStockAdjustmentWithPreparedCleanup(prod, loc, delta);
+    } else if (action === "open-pantry-to-fridge") {
+      handleOpenOneFromPantryToFridge(prod);
+    } else if (action === "eat-prepared-portion") {
+      const loc = btn.dataset.loc || ((Number(prod.stock?.lodowka) || 0) > 0 ? "lodowka" : "zamrazarka");
+      applyStockAdjustmentWithPreparedCleanup(prod, loc, -1, { explicitEatToast: true });
+    } else if (action === "thaw-prepared-portion") {
+      handleThawPreparedPortion(prod);
+    } else if (action === "open-source-recipe") {
+      if (prod.sourceRecipeId && state.recipes.some((r) => r.id === prod.sourceRecipeId)) {
+        recipeReturnSubTab = null;
+        selectedRecipeId = prod.sourceRecipeId;
+        recipesSubTab = "cookbook";
+        switchTab("recipes");
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
     } else if (action === "set-status") {
       const nextStatus = btn.dataset.status;
       prod.status = nextStatus;
@@ -5706,10 +5859,11 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     if (action === "adj-stock") {
       const loc = btn.dataset.loc;
       const delta = Number(btn.dataset.delta);
-      prod.stock[loc] = Math.max(0, Number(((Number(prod.stock?.[loc]) || 0) + delta).toFixed(2)));
-      saveState();
-      renderAll();
-      renderGlobalSearchModalResults();
+      applyStockAdjustmentWithPreparedCleanup(prod, loc, delta, {
+        afterRender: () => renderGlobalSearchModalResults()
+      });
+    } else if (action === "open-pantry-to-fridge") {
+      handleOpenOneFromPantryToFridge(prod, () => renderGlobalSearchModalResults());
     } else if (action === "adj-spice-spare") {
       const delta = Number(btn.dataset.delta) || 0;
       const curr = Math.max(0, Math.round(Number(prod.pantrySpareCount) || 0));
@@ -6849,7 +7003,70 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     }
     const rerollBtn = e.target.closest("[data-decide-reroll]");
     if (rerollBtn) {
-      const candidates = getDecideSavedCandidates();
+      const readyMeals = getAvailablePreparedMealsForDecide(decideMealSlot, decideAudience);
+    let readyMealsHtml = "";
+    if (readyMeals.length > 0) {
+      const itemsHtml = readyMeals
+        .map((pm) => {
+          const fridgeCnt = Number(pm.stock?.lodowka) || 0;
+          const frozenCnt = Number(pm.stock?.zamrazarka) || 0;
+          const expInfo = getExpiryStatus(pm);
+          const expBadge = expInfo ? `<span class="alert-pill ${expInfo.cls}">${expInfo.label}</span>` : "";
+          const ketoBadge = pm.isKetoMeal ? `<span class="tag-pill tag-keto">🥑 Keto</span>` : "";
+          const macroLine = formatPreparedMacrosLine(pm);
+          const stockParts = [];
+          if (fridgeCnt > 0) stockParts.push(`❄️ W Lodówce: <strong>${formatNum(fridgeCnt)} ${formatPreparedPortionWord(fridgeCnt)}</strong>`);
+          if (frozenCnt > 0) stockParts.push(`🧊 W Zamrażarce: <strong>${formatNum(frozenCnt)} ${formatPreparedPortionWord(frozenCnt)}</strong>`);
+          const hasRec = pm.sourceRecipeId && state.recipes.some((r) => r.id === pm.sourceRecipeId);
+          return `
+            <div class="decide-ready-item">
+              <div class="decide-ready-item-top">
+                <span class="decide-ready-item-title">🍲 ${escapeHtml(pm.name)}</span>
+                <div class="decide-pick-badges">${ketoBadge}${expBadge}</div>
+              </div>
+              <div class="decide-ready-item-meta">
+                <span>${stockParts.join(" · ")}</span>
+                ${macroLine ? `<span>· ${escapeHtml(macroLine)}</span>` : ""}
+              </div>
+              <div class="decide-ready-item-actions">
+                ${
+                  fridgeCnt > 0
+                    ? `<button type="button" class="btn btn-sm btn-primary" data-decide-eat-meal="${escapeHtml(pm.id)}" data-loc="lodowka">🍽️ Zjedz 1 porcję (z Lodówki)</button>`
+                    : ""
+                }
+                ${
+                  frozenCnt > 0
+                    ? `<button type="button" class="btn btn-sm btn-open-to-fridge" data-decide-thaw-meal="${escapeHtml(pm.id)}">❄️ Rozmroź 1 porcję do Lodówki</button>`
+                    : ""
+                }
+                ${
+                  fridgeCnt <= 0 && frozenCnt > 0
+                    ? `<button type="button" class="btn btn-sm btn-secondary" data-decide-eat-meal="${escapeHtml(pm.id)}" data-loc="zamrazarka">🍽️ Zjedz z Zamrażarki</button>`
+                    : ""
+                }
+                ${
+                  hasRec
+                    ? `<button type="button" class="btn btn-sm btn-ghost" data-decide-open="${escapeHtml(pm.sourceRecipeId)}">📖 Przepis</button>`
+                    : ""
+                }
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+
+      readyMealsHtml = `
+        <div class="decide-ready-meals-card">
+          <div class="decide-ready-eyebrow">
+            <span>🍲 Masz już ugotowane porcje w domu! (bez gotowania)</span>
+            <span>${readyMeals.length} ${pluralizePl(readyMeals.length, "danie", "dania", "dań")}</span>
+          </div>
+          <div class="decide-ready-list">${itemsHtml}</div>
+        </div>
+      `;
+    }
+
+    const candidates = getDecideSavedCandidates();
       const next = candidates.find((c) => !decideShownIds.includes(c.recipe.id));
       if (next) {
         decideShownIds.push(next.recipe.id);
@@ -6857,6 +7074,23 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
         decideShownIds = [candidates[0].recipe.id];
       }
       renderDecideMeal();
+      return;
+    }
+    const eatMealBtn = e.target.closest("[data-decide-eat-meal]");
+    if (eatMealBtn) {
+      const prod = getProductById(eatMealBtn.dataset.decideEatMeal);
+      if (prod) {
+        const loc = eatMealBtn.dataset.loc || ((Number(prod.stock?.lodowka) || 0) > 0 ? "lodowka" : "zamrazarka");
+        applyStockAdjustmentWithPreparedCleanup(prod, loc, -1, { explicitEatToast: true });
+      }
+      return;
+    }
+    const thawMealBtn = e.target.closest("[data-decide-thaw-meal]");
+    if (thawMealBtn) {
+      const prod = getProductById(thawMealBtn.dataset.decideThawMeal);
+      if (prod) {
+        handleThawPreparedPortion(prod);
+      }
       return;
     }
     const openBtn = e.target.closest("[data-decide-open]");
@@ -7801,18 +8035,22 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
 
       saveState();
       renderAll();
+      const portionsText = `${formatNum(targetPortions)} ${formatPreparedPortionWord(targetPortions)}`;
       const msg = removedFromPlan
-        ? `Ugotowano „${recipe.name}” (${targetPortions} porcji) — rozliczono otwarte i zdjęto z planu`
-        : `Ugotowano „${recipe.name}” (${targetPortions} porcji) — rozliczono zapasy i 🔓 otwarte`;
-      showToast(msg, () => {
+        ? `Ugotowano „${recipe.name}” (${portionsText}) — zdjęto z planu`
+        : `Ugotowano „${recipe.name}” (${portionsText}) — rozliczono zapasy`;
+      const undoCookFn = () => {
         state.products = snapshotProducts;
         state.mealPlan = snapshotMealPlan;
         recipe.lastCookedAt = prevLastCooked;
         recipe.cookedCount = prevCookedCount;
+        closeModal("modal-leftover-portions");
         saveState();
         renderAll();
         showToast("Cofnięto odjęcie składników");
-      });
+      };
+      openLeftoverPortionsModal(recipe, targetPortions, undoCookFn);
+      showToast(msg, undoCookFn);
     }
   });
 
@@ -8633,6 +8871,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
   });
 
   document.getElementById("pantry-prep-reminders")?.addEventListener("click", (e) => {
+    if (handleDefrostActionClick(e)) return;
     if (e.target.closest("#btn-pantry-jump-plan")) {
       focusMealPlanBox();
     }
@@ -8900,6 +9139,7 @@ ${ctx}`;
   });
 
   document.getElementById("meal-plan-box").addEventListener("click", (e) => {
+    if (handleDefrostActionClick(e)) return;
     const toggleCal = e.target.closest("[data-action='toggle-calendar']");
     if (toggleCal) {
       calendarExpanded = !calendarExpanded;
@@ -12965,6 +13205,366 @@ ${ctx}`;
   });
 
   document.getElementById("btn-receipt-commit")?.addEventListener("click", commitReceiptToHomeAndShopping);
+
+  // ============================================================================
+  // Pakiet 1: #5 Gotowe porcje, #11 Otwórz 1 szt. do Lodówki, #7 Rozmrażanie
+  // ============================================================================
+
+  function formatPreparedMacrosLine(prod) {
+    if (!prod) return "";
+    const m = prod.macrosPerPortion;
+    const parts = [];
+    if (m && m.kcal !== null && m.kcal !== undefined) parts.push(`🔥 ${formatNum(m.kcal)} kcal`);
+    if (m && m.protein !== null && m.protein !== undefined) parts.push(`B ${formatNum(m.protein)} g`);
+    if (m && m.fat !== null && m.fat !== undefined) parts.push(`T ${formatNum(m.fat)} g`);
+    const netCarbs =
+      m && m.netCarbs !== null && m.netCarbs !== undefined
+        ? m.netCarbs
+        : prod.carbsPerBase !== null && prod.carbsPerBase !== undefined && prod.carbsPerBase !== ""
+        ? Number(prod.carbsPerBase)
+        : null;
+    if (netCarbs !== null && !Number.isNaN(Number(netCarbs))) {
+      parts.push(`🥑 ${formatNum(netCarbs)} g W netto`);
+    }
+    return parts.length > 0 ? `1 porcja: ${parts.join(" · ")}` : "";
+  }
+
+  function renderDefrostRemindersHtml(defrostList) {
+    if (!Array.isArray(defrostList) || defrostList.length === 0) return "";
+    const rowsHtml = defrostList
+      .map((r) => {
+        const uniqTitles = [...new Set(r.meals.map((m) => `${m.dayLabel}: ${m.title}`))];
+        const mealsSummary = uniqTitles.join(", ");
+        const isMeal = Boolean(r.prod?.isPreparedMeal);
+        const itemLabel = isMeal ? `🍲 ${r.prod.name}` : r.prod.name;
+        return `
+          <div class="defrost-reminder-row">
+            <div class="defrost-reminder-text">
+              ❄️ Wyjmij <strong>${escapeHtml(r.whenLabel)}</strong> z Zamrażarki:
+              <strong>${escapeHtml(itemLabel)} (${escapeHtml(formatStockValue(r.amountToThaw, r.prod))})</strong>
+              ${mealsSummary ? `<span class="defrost-meals-hint">· do: ${escapeHtml(mealsSummary)}</span>` : ""}
+            </div>
+            <div class="defrost-reminder-actions">
+              <button
+                type="button"
+                class="btn btn-sm btn-primary defrost-move-btn"
+                data-defrost-move="${escapeHtml(r.productId)}"
+                data-defrost-amt="${r.amountToThaw}"
+              >
+                🔁 Do Lodówki
+              </button>
+              <button
+                type="button"
+                class="btn btn-sm btn-ghost defrost-skip-btn"
+                data-defrost-skip="${escapeHtml(r.productId)}"
+                data-defrost-plans="${escapeHtml(r.planIds.join(","))}"
+                title="Pomiń rozmrażanie dla tego posiłku (np. wrzucam zamrożone prosto na patelnię)"
+              >
+                ✓ Pomiń
+              </button>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    return `
+      <div class="defrost-assistant-box">
+        <div class="defrost-assistant-head">
+          <span>🧊 Asystent rozmrażania (${defrostList.length})</span>
+        </div>
+        ${rowsHtml}
+      </div>
+    `;
+  }
+
+  function handleDefrostActionClick(e) {
+    const moveBtn = e.target.closest("[data-defrost-move]");
+    if (moveBtn) {
+      const prod = getProductById(moveBtn.dataset.defrostMove);
+      if (!prod) return true;
+      const amt = Number(moveBtn.dataset.defrostAmt) || 0;
+      const snapshot = JSON.parse(JSON.stringify(prod));
+      const moved = transferFrozenToFridge(prod, amt);
+      if (moved > 0) {
+        const fridgeSecId = resolveProductZoneSectionId(prod, "lodowka");
+        if (fridgeSecId) expandedKitchenGroups.add(`kcab:lodowka:${fridgeSecId}`);
+        saveState();
+        renderAll();
+        showToast(
+          `❄️ Przeniesiono ${formatStockValue(moved, prod)} „${prod.name}” z Zamrażarki do Lodówki`,
+          () => {
+            const idx = state.products.findIndex((p) => p.id === snapshot.id);
+            if (idx !== -1) state.products[idx] = snapshot;
+            saveState();
+            renderAll();
+            showToast("Cofnięto przeniesienie z Zamrażarki");
+          }
+        );
+      }
+      return true;
+    }
+
+    const skipBtn = e.target.closest("[data-defrost-skip]");
+    if (skipBtn) {
+      const prodId = skipBtn.dataset.defrostSkip;
+      const planIds = String(skipBtn.dataset.defrostPlans || "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const snapshotPlan = JSON.parse(JSON.stringify(state.mealPlan));
+      let changed = false;
+      state.mealPlan.forEach((m) => {
+        if (!planIds.includes(m.id)) return;
+        if (!Array.isArray(m.defrostDismissedIds)) m.defrostDismissedIds = [];
+        if (!m.defrostDismissedIds.includes(prodId)) {
+          m.defrostDismissedIds.push(prodId);
+          changed = true;
+        }
+      });
+      if (changed) {
+        saveState();
+        renderAll();
+        const prodName = getProductById(prodId)?.name || "składnik";
+        showToast(`Pominięto rozmrażanie: „${prodName}”`, () => {
+          state.mealPlan = snapshotPlan;
+          saveState();
+          renderAll();
+        });
+      }
+      return true;
+    }
+
+    return false;
+  }
+
+  function applyStockAdjustmentWithPreparedCleanup(prod, loc, delta, opts = {}) {
+    if (!prod || !loc) return;
+    const { afterRender = null, explicitEatToast = false } = opts;
+    const snapshotProd = JSON.parse(JSON.stringify(prod));
+    const origIdx = state.products.findIndex((p) => p.id === prod.id);
+    const curr = Number(prod.stock?.[loc]) || 0;
+    prod.stock[loc] = Math.max(0, Number((curr + delta).toFixed(2)));
+
+    if (prod.isPreparedMeal && delta < 0 && getTotalStock(prod) <= 0) {
+      const removedImgPath = prod.imagePath || "";
+      state.products = state.products.filter((p) => p.id !== prod.id);
+      if (removedImgPath) deleteCloudImageIfUnreferenced(removedImgPath);
+      saveState();
+      renderAll();
+      if (typeof afterRender === "function") afterRender();
+      showToast(
+        `🍽️ Zjedzono ostatnią porcję „${snapshotProd.name}” — usunięto pustą kartę`,
+        () => {
+          const exists = state.products.some((p) => p.id === snapshotProd.id);
+          if (!exists) {
+            const insertAt = origIdx >= 0 && origIdx <= state.products.length ? origIdx : 0;
+            state.products.splice(insertAt, 0, snapshotProd);
+          }
+          saveState();
+          renderAll();
+          if (typeof afterRender === "function") afterRender();
+          showToast(`Przywrócono „${snapshotProd.name}”`);
+        }
+      );
+      return;
+    }
+
+    saveState();
+    renderAll();
+    if (typeof afterRender === "function") afterRender();
+    if (explicitEatToast && delta < 0) {
+      const remTotal = getTotalStock(prod);
+      showToast(
+        `🍽️ Odjęto 1 porcję „${prod.name}” (zostało: ${formatNum(remTotal)} ${formatPreparedPortionWord(remTotal)})`,
+        () => {
+          const target = getProductById(snapshotProd.id);
+          if (target) {
+            target.stock = snapshotProd.stock;
+          }
+          saveState();
+          renderAll();
+          if (typeof afterRender === "function") afterRender();
+        }
+      );
+    }
+  }
+
+  function handleOpenOneFromPantryToFridge(prod, afterRender = null) {
+    if (!prod) return;
+    const snapshot = JSON.parse(JSON.stringify(prod));
+    const res = openOneFromPantryToFridge(prod);
+    if (!res) {
+      showToast("Brak pełnego opakowania w Spiżarni");
+      return;
+    }
+    const fridgeSecId = resolveProductZoneSectionId(prod, "lodowka");
+    if (fridgeSecId) expandedKitchenGroups.add(`kcab:lodowka:${fridgeSecId}`);
+    saveState();
+    renderAll();
+    if (typeof afterRender === "function") afterRender();
+    const labelUnit = prod.unit === "szt." ? "1 szt." : `1 op. (${formatNum(res.movedAmount)} ${res.unit})`;
+    showToast(`🫙 Przeniesiono ${labelUnit} „${prod.name}” ze Spiżarni do Lodówki (🔓 Otwarte)`, () => {
+      const idx = state.products.findIndex((p) => p.id === snapshot.id);
+      if (idx !== -1) state.products[idx] = snapshot;
+      saveState();
+      renderAll();
+      if (typeof afterRender === "function") afterRender();
+      showToast("Cofnięto otwarcie do Lodówki");
+    });
+  }
+
+  function handleThawPreparedPortion(prod, afterRender = null) {
+    if (!prod) return;
+    const snapshot = JSON.parse(JSON.stringify(prod));
+    const moved = transferFrozenToFridge(prod, 1);
+    if (moved <= 0) {
+      showToast("Brak zamrożonych porcji w Zamrażarce");
+      return;
+    }
+    expandedKitchenGroups.add("kcab:lodowka:sec_lod_gotowe");
+    saveState();
+    renderAll();
+    if (typeof afterRender === "function") afterRender();
+    showToast(`❄️ Przeniesiono 1 porcję „${prod.name}” z Zamrażarki do Lodówki`, () => {
+      const idx = state.products.findIndex((p) => p.id === snapshot.id);
+      if (idx !== -1) state.products[idx] = snapshot;
+      saveState();
+      renderAll();
+      if (typeof afterRender === "function") afterRender();
+      showToast("Cofnięto przeniesienie porcji");
+    });
+  }
+
+  let leftoverDestLoc = "lodowka";
+  let leftoverExpiryTouched = false;
+  let lastLeftoverUndoCookFn = null;
+
+  function syncLeftoverDestUi(locId) {
+    leftoverDestLoc = locId === "zamrazarka" ? "zamrazarka" : "lodowka";
+    document.querySelectorAll("#leftover-dest-group [data-leftover-loc]").forEach((btn) => {
+      btn.classList.toggle("is-active", btn.dataset.leftoverLoc === leftoverDestLoc);
+    });
+    if (!leftoverExpiryTouched) {
+      const expInp = document.getElementById("leftover-expiry-input");
+      if (expInp) {
+        expInp.value = getDateStrWithOffset(leftoverDestLoc === "zamrazarka" ? 60 : 3);
+      }
+    }
+  }
+
+  function openLeftoverPortionsModal(recipe, cookedPortions, undoCookFn = null) {
+    if (!recipe) return;
+    lastLeftoverUndoCookFn = typeof undoCookFn === "function" ? undoCookFn : null;
+    const undoBtn = document.getElementById("btn-leftover-undo-cook");
+    if (undoBtn) undoBtn.classList.toggle("hidden", !lastLeftoverUndoCookFn);
+    const recIdInp = document.getElementById("leftover-recipe-id");
+    const sumEl = document.getElementById("leftover-recipe-summary");
+    const macroEl = document.getElementById("leftover-macro-info");
+    const cntInp = document.getElementById("leftover-portions-input");
+    if (!recIdInp || !cntInp) return;
+
+    recIdInp.value = recipe.id;
+    const totalCooked = Number(cookedPortions) || Number(recipe.portions) || 2;
+    const suggestedLeftover = totalCooked >= 3 ? Math.max(1, Math.round(totalCooked - 2)) : Math.max(1, Math.min(2, Math.round(totalCooked)));
+    cntInp.value = String(suggestedLeftover);
+
+    if (sumEl) {
+      sumEl.textContent = `Rozliczono składniki: „${recipe.name}” (${formatNum(totalCooked)} ${formatPreparedPortionWord(totalCooked)})`;
+    }
+    if (macroEl) {
+      const carbsInfo = calculateRecipeCarbs(recipe);
+      const isKeto = Array.isArray(recipe.tags) && recipe.tags.includes("keto");
+      const parts = [];
+      if (isKeto) parts.push("🥑 Keto");
+      if (recipe.macrosPerPortion?.kcal) parts.push(`🔥 ${formatNum(recipe.macrosPerPortion.kcal)} kcal`);
+      const netCarbs = carbsInfo.hasAny
+        ? carbsInfo.perPortion
+        : recipe.macrosPerPortion?.netCarbs ?? null;
+      if (netCarbs !== null && netCarbs !== undefined) {
+        parts.push(`${isKeto ? "" : "🥑 "}${formatNum(netCarbs)} g W netto / porcję`);
+      }
+      if (parts.length > 0) {
+        macroEl.textContent = parts.join(" · ");
+        macroEl.classList.remove("hidden");
+      } else {
+        macroEl.textContent = "";
+        macroEl.classList.add("hidden");
+      }
+    }
+
+    leftoverExpiryTouched = false;
+    syncLeftoverDestUi("lodowka");
+    openModal("modal-leftover-portions");
+  }
+
+  document.getElementById("btn-leftover-undo-cook")?.addEventListener("click", () => {
+    if (typeof lastLeftoverUndoCookFn === "function") {
+      const fn = lastLeftoverUndoCookFn;
+      lastLeftoverUndoCookFn = null;
+      fn();
+    }
+  });
+
+  document.getElementById("leftover-dest-group")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-leftover-loc]");
+    if (!btn) return;
+    syncLeftoverDestUi(btn.dataset.leftoverLoc);
+  });
+
+  document.getElementById("leftover-expiry-input")?.addEventListener("change", () => {
+    leftoverExpiryTouched = true;
+  });
+
+  document.getElementById("btn-leftover-minus")?.addEventListener("click", () => {
+    const inp = document.getElementById("leftover-portions-input");
+    if (!inp) return;
+    const cur = Number(inp.value) || 1;
+    inp.value = String(Math.max(0.5, cur > 1 ? Math.round((cur - 1) * 2) / 2 : 0.5));
+  });
+
+  document.getElementById("btn-leftover-plus")?.addEventListener("click", () => {
+    const inp = document.getElementById("leftover-portions-input");
+    if (!inp) return;
+    const cur = Number(inp.value) || 1;
+    inp.value = String(Math.min(30, Math.round((cur + 1) * 2) / 2));
+  });
+
+  document.getElementById("form-leftover-portions")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const recId = document.getElementById("leftover-recipe-id")?.value;
+    const recipe = state.recipes.find((r) => r.id === recId);
+    if (!recipe) {
+      closeModal("modal-leftover-portions");
+      return;
+    }
+    const portions = Math.max(0.5, Number(document.getElementById("leftover-portions-input")?.value) || 1);
+    const expiryDate = document.getElementById("leftover-expiry-input")?.value || "";
+    const snapshotProducts = JSON.parse(JSON.stringify(state.products));
+
+    const res = storePreparedMealPortions(recipe, {
+      portions,
+      location: leftoverDestLoc,
+      expiryDate
+    });
+
+    const secId = res.destLoc === "zamrazarka" ? "sec_zam_gotowe" : "sec_lod_gotowe";
+    expandedKitchenGroups.add(`kcab:${res.destLoc}:${secId}`);
+    saveState();
+    closeModal("modal-leftover-portions");
+    renderAll();
+
+    const locLabel = res.destLoc === "zamrazarka" ? "🧊 Zamrażarki (Gotowe i mrożonki)" : "❄️ Lodówki (Gotowe dania)";
+    showToast(
+      `🍲 Odłożono ${formatNum(res.portions)} ${formatPreparedPortionWord(res.portions)} „${recipe.name}” do ${locLabel}`,
+      () => {
+        state.products = snapshotProducts;
+        saveState();
+        renderAll();
+        showToast("Cofnięto odłożenie gotowych porcji");
+      }
+    );
+  });
 
   // Register Service Worker for PWA installability & offline shell
   if ("serviceWorker" in navigator) {
