@@ -7280,7 +7280,11 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
         ingredientSource: decideIngredientSource,
         customCraving: decideCravingText
       });
-      decideAiDraft = generated;
+      const expectedCat = mapSlotToMealCategoryName(decideMealSlot);
+      decideAiDraft = {
+        ...generated,
+        mealCategory: expectedCat
+      };
       ok = true;
     } catch (err) {
       showToast(`⚠️ ${err.message || "Nie udało się rozpisać przepisu"}`);
@@ -7314,6 +7318,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       decideShownIds = [];
       decideAiIdeas = [];
       decideAiDraft = null;
+      decideCravingText = "";
       renderDecideMeal();
       return;
     }
