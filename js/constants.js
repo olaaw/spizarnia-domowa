@@ -146,6 +146,117 @@ export const MEAL_SLOTS = [
   { id: "przekaska", label: "Przekąska", icon: "🥪" }
 ];
 
+export const MEAL_SLOT_VIBES = {
+  sniadanie: [
+    { id: "", label: "🎲 Dowolny (miks)" },
+    {
+      id: "sniad_slodko",
+      label: "🥞 Na słodko",
+      prompt:
+        "Śniadanie NA SŁODKO (np. placuszki, naleśniki, owsianka, jaglanka, twarożek lub jogurt z owocami, omlet na słodko — dopasowane do wybranego trybu diety)"
+    },
+    {
+      id: "sniad_jajka",
+      label: "🍳 Jajeczne / na ciepło",
+      prompt:
+        "Śniadanie WYTRAWNE NA CIEPŁO / JAJECZNE (np. szakszuka, jajecznica z dodatkami, omlet wytrawny, jajka sadzone lub zapiekane)"
+    },
+    {
+      id: "sniad_kanapki",
+      label: "🥪 Kanapki i tosty",
+      prompt:
+        "Śniadanie KANAPKOWE / TOSTY / WRAPY (np. chrupiące tosty na ciepło, grzanki, bogate kanapki, pasta kanapkowa, tortilla śniadaniowa; w wariancie Keto: chaffle, pieczywo keto lub roladki)"
+    },
+    {
+      id: "sniad_szybko",
+      label: "🥣 Bez gotowania",
+      prompt:
+        "Szybkie śniadanie NA ZIMNO / BEZ GOTOWANIA w 5 minut (np. twarożek ze szczypiorkiem i rzodkiewką, serek wiejski, miska jogurtu/skyru z dodatkami, talerz śniadaniowy)"
+    }
+  ],
+  obiad: [
+    { id: "", label: "🎲 Dowolny (miks)" },
+    {
+      id: "obiad_zupa",
+      label: "🥣 Zupa",
+      overrideCategory: "Zupy",
+      prompt: "Sycąca ZUPA obiadowa (klasyczna domowa zupa, gęsty krem warzywny albo aromatyczna zupa jednogarnkowa)"
+    },
+    {
+      id: "obiad_klasyk",
+      label: "🍖 Klasyczny domowy",
+      prompt:
+        "KLASYCZNY DOMOWY OBIAD (np. soczyste mięso, drób, ryba, kotlety, pulpety albo gulasz z sosem i dobrze dobranymi dodatkami)"
+    },
+    {
+      id: "obiad_makaron_ryz",
+      label: "🍝 Makaron / ryż / kasza",
+      prompt:
+        "Obiad z MAKARONEM, RYŻEM, KASZĄ lub KLUSKAMI (np. makaron w kremowym lub pomidorowym sosie, risotto, kaszotto, stir-fry; wyłącznie w trybie Tylko Keto użyj zamiennika typu makaron z cukinii/konjac lub ryż z kalafiora)"
+    },
+    {
+      id: "obiad_szybki",
+      label: "🥘 Szybki z patelni / piekarnika",
+      prompt: "SZYBKI OBIAD z jednej patelni lub jednej blachy z piekarnika (mało zmywania, konkretny wyrazisty smak)"
+    }
+  ],
+  kolacja: [
+    { id: "", label: "🎲 Dowolny (miks)" },
+    {
+      id: "kol_cieplo",
+      label: "🍲 Na ciepło",
+      prompt:
+        "Kolacja NA CIEPŁO, ale lżejsza niż duży dwudaniowy obiad (np. mała zapiekanka, lekka zupa krem, warzywa na ciepło z serem/jajkiem, szybkie danie z patelni)"
+    },
+    {
+      id: "kol_salatka",
+      label: "🥗 Sałatka / lekka",
+      prompt:
+        "LEKKA KOLACJA / SAŁATKA (świeża, chrupiąca sałatka z sycącym dodatkiem jak kurczak, ser feta/mozzarella/halloumi, jajko lub tuńczyk oraz dopracowanym sosem)"
+    },
+    {
+      id: "kol_tosty",
+      label: "🥪 Tosty / kanapki / wrapy",
+      prompt:
+        "Kolacja KANAPKOWA / TOSTY / WRAPY (np. ciepłe tosty, grzanki z piekarnika, quesadilla, wrap, domowa pasta na pieczywo; w wariancie Keto wrap w omlecie/sałacie lub keto grzanki)"
+    },
+    {
+      id: "kol_nabial",
+      label: "🧀 Nabiałowa / z jajek",
+      prompt:
+        "Kolacja NABIAŁOWA lub JAJECZNA (np. twarożek lub serek wiejski z dodatkami, caprese z mozzarellą, lekka frittata lub omlet kolacyjny)"
+    }
+  ],
+  przekaska: [
+    { id: "", label: "🎲 Dowolny (miks)" },
+    {
+      id: "przek_slodko",
+      label: "🍰 Na słodko / deser",
+      overrideCategory: "Desery i wypieki",
+      prompt:
+        "Przekąska NA SŁODKO / SZYBKI DESER (np. deser w pucharku, domowe ciasteczka/placuszki, owoce pod kruszonką lub z kremem)"
+    },
+    {
+      id: "przek_slono",
+      label: "🧀 Słona / chrupiąca",
+      prompt:
+        "SŁONA PRZEKĄSKA (np. kremowy dip lub hummus z warzywami, chrupiące kąski z piekarnika, roladki z szynki/sera, koreczki)"
+    },
+    {
+      id: "przek_lunchbox",
+      label: "🍱 Do pudełka (lunchbox)",
+      overrideCategory: "Lunchbox / Do pracy i szkoły",
+      prompt:
+        "Przekąska lub posiłek DO PUDEŁKA / LUNCHBOX do pracy albo szkoły (wygodny do zabrania, pyszny na zimno lub po szybkim odgrzaniu)"
+    },
+    {
+      id: "przek_koktajl",
+      label: "🥤 Koktajl / owocowa",
+      prompt: "KOKTAJL / SMOOTHIE lub lekka miseczka owocowo-jogurtowa"
+    }
+  ]
+};
+
 export const DEDUCT_ORDER = ["kuchnia", "lodowka", "spizarnia", "zamrazarka"];
 
 export const STATUS_META = {

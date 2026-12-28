@@ -1836,8 +1836,11 @@ export function evaluateRecipe(state, recipe, targetPortions = null) {
 }
 
 export function doesRecipeMatchAudience(state, r, audienceKey) {
-  if (!audienceKey || audienceKey === "all" || audienceKey === "diet_standard") return true;
+  if (!audienceKey || audienceKey === "all") return true;
   const isKetoRec = Array.isArray(r.tags) && r.tags.includes("keto");
+  if (audienceKey === "diet_standard") {
+    return !isKetoRec;
+  }
   if (audienceKey === "diet_keto" || audienceKey === "diet_shared") {
     return isKetoRec;
   }
@@ -2072,13 +2075,33 @@ export function doesPreparedMealFitSlot(prod, slotId) {
 }
 
 export function doesPreparedMealMatchAudience(state, prod, audienceKey) {
-  if (!audienceKey || audienceKey === "all" || audienceKey === "diet_standard") return true;
+  if (!audienceKey || audienceKey === "all") return true;
   const isKeto = Boolean(prod?.isKetoMeal);
+  if (audienceKey === "diet_standard") return !isKeto;
   if (audienceKey === "diet_keto" || audienceKey === "diet_shared") return isKeto;
   const member = (state?.familyMembers || []).find((m) => m.id === audienceKey);
   if (!member) return true;
   if (!isChildMember(member) && member.diet === "keto") return isKeto;
   return true;
+}
+
+export function isCookedFridgeProduct(prod) {
+  if (!prod || prod.mode !== "quantity") return false;
+  const fridgeStock = Number(prod.stock?.lodowka) || 0;
+  if (fridgeStock <= 0) return false;
+  if (prod.isPreparedMeal) return true;
+  const fridgeShelf = prod.zoneShelves?.lodowka || prod.shelfId || "";
+  return fridgeShelf === "sec_lod_gotowe";
+}
+
+export function getCookedFridgeItemsForDecide(state) {
+  return (state?.products || [])
+    .filter((p) => isCookedFridgeProduct(p))
+    .sort((a, b) => {
+      const aExp = a.expiryDate || "9999-12-31";
+      const bExp = b.expiryDate || "9999-12-31";
+      return aExp.localeCompare(bExp);
+    });
 }
 
 export function getAvailablePreparedMealsForDecide(state, slotId, audienceKey) {

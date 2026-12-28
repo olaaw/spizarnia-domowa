@@ -18,6 +18,7 @@ import {
   getTotalStock,
   isCategoryIncludedInRecipes,
   isChildMember,
+  isCookedFridgeProduct,
   isProductLow
 } from "./domain.js";
 import {
@@ -360,22 +361,27 @@ function buildMealIdeasArraySchemaInstructions(state) {
   return `[
   {
     "title": "Konkretna, apetyczna nazwa dania",
-    "styleTag": "np. 🥡 Szybkie z woka / 🥘 Z piekarnika / 🍲 Domowy klasyk / 🌍 Aromatyczne",
-    "pitch": "1–2 apetyczne zdania: co w tym daniu jest pyszne, jaka tekstura/sos i dlaczego pasuje do zapasów",
+    "styleTag": "np. 🥞 Na słodko / 🥪 Tosty na ciepło / 🍲 Domowy klasyk / 🥗 Lekka kolacja / 🥡 Szybkie z woka",
+    "pitch": "1–2 apetyczne zdania: co w tym daniu jest pyszne, jaka tekstura/sos i dlaczego pasuje do pory dnia oraz zapasów",
     "prepTime": 20,
     "portions": 2,
-    "mealCategory": "Obiady",
-    "isKeto": true,
-    "estimatedCarbs": 6,
-    "kidsSideNote": "np. makaron 150 g lub chleb dla dzieci (albo pusty string gdy nie dotyczy)",
+    "mealCategory": "Śniadania",
+    "isKeto": false,
+    "estimatedCarbs": 32,
+    "kidsSideNote": "wypełnij TYLKO w trybie Wspólny posiłek (baza Keto + dodatek), w przeciwnym razie pusty string",
     "keyIngredients": ["Dokładna nazwa produktu z zapasów 1", "Produkt 2", "Produkt 3"],
-    "usesPriority": ["Nazwa otwartego lub z krótkim terminem produktu, który to danie zużywa"],
+    "usesPriority": ["Nazwa otwartego, ugotowanego lub z krótkim terminem produktu, który to danie zużywa"],
     "missingIngredients": ["Nazwa brakującego składnika — pusta tablica [] jeśli wszystko jest w domu"]
   }
 ]
 Zasady dla tablicy "ideas":
-- ZAWSZE zwróć DOKŁADNIE 4 wyraźnie różne pomysły (różne techniki, klimaty smakowe lub główne składniki — nigdy 4 wariacje tego samego dania!).
-- UNIKAJ KLISZ I NUDY: nie proponuj w kółko banalnego „omletu z warzywami” ani „kurczaka z warzywami na patelni”, chyba że mają konkretny, pyszny charakter (np. sos śmietanowo-musztardowy z estragonem, pikantna szakszuka z fetą, chrupiący kurczak w stylu azjatyckim z sezamem).
+- ZAWSZE zwróć DOKŁADNIE 4 wyraźnie różne pomysły (różne techniki, klimaty smakowe i główne składniki — nigdy 4 wariacje tego samego dania!).
+- ŚCIŚLE PRZESTRZEGAJ sekcji OBOWIĄZUJĄCY TRYB DIETY:
+  * W trybie MIESZANE DO WYBORU zwróć 2 dania KLASYCZNE / ZWYKŁE (isKeto: false — z normalnymi składnikami jak pieczywo, makaron, ryż, owsianka, ziemniaki, owoce, BEZ keto-zamienników) oraz 2 dania KETO / niskowęglowodanowe (isKeto: true, <= 12 g węgli netto/porcję).
+  * W trybie ZWYKŁE / KLASYCZNE zwróć 4 normalne domowe dania (isKeto: false, bez narzucania Keto i bez keto-zamienników).
+  * W trybie TYLKO KETO lub WSPÓLNY POSIŁEK zwróć 4 dania z bazą 100% Keto (isKeto: true, <= 12 g węgli netto/porcję).
+- DOPASUJ DO PORY DNIA: Śniadanie ma brzmieć jak prawdziwe śniadanie, Kolacja jak kolacja, Przekąska jak przekąska/deser/lunchbox, a Obiad jak obiad — nie proponuj ciężkich dań obiadowych na śniadanie ani przekąskę!
+- UNIKAJ KLISZ I NUDY: nie proponuj w kółko banalnego „omletu z warzywami” ani „kurczaka z warzywami na patelni”, zadbaj o konkretny, pyszny charakter każdego pomysłu.
 - NIE POWTARZAJ dań z sekcji ZAPLANOWANE W KALENDARZU ani OSTATNIO GOTOWANE PRZEPISY.
 - "mealCategory": wybierz jedną z: [${allowedRecCats}].
 - W "keyIngredients" używaj dokładnych nazw produktów ze Spiżarni użytkowniczki (bez soli/pieprzu/wody/oleju z Bazy kuchennej).
@@ -390,20 +396,25 @@ export function buildMealIdeasSchemaInstructions(state) {
 }`;
 }
 
-export function buildAiContextSummary(state, audienceInstruction, { compact = false } = {}) {
+export function buildAiContextSummary(state, audienceInstruction, { compact = false, ignoreCookedFridge = false } = {}) {
   const todayStr = getDateStrWithOffset(0);
   const culinaryProducts = (state?.products || []).filter((p) => isCategoryIncludedInRecipes(state, p.category));
 
-  const preparedMeals = culinaryProducts
-    .filter((p) => p.isPreparedMeal && getTotalStock(p) > 0)
-    .map((p) => `- ${p.name}: ${formatLocationBreakdown(p)}${p.isKetoMeal ? " [Keto]" : ""}`);
+  const preparedMeals = ignoreCookedFridge
+    ? []
+    : culinaryProducts
+        .filter((p) => (p.isPreparedMeal || isCookedFridgeProduct(p)) && getTotalStock(p) > 0)
+        .map((p) => `- ${p.name}: ${formatLocationBreakdown(p)}${p.isKetoMeal ? " [Keto]" : ""}`);
 
   const availableSpices = culinaryProducts
     .filter((p) => (p.mode === "status" || p.category === "Przyprawy") && (p.status !== "out" || (Number(p.pantrySpareCount) || 0) > 0))
     .map((p) => p.name);
 
   const mainFoodProducts = culinaryProducts.filter(
-    (p) => !p.isPreparedMeal && !(p.mode === "status" || p.category === "Przyprawy")
+    (p) =>
+      !p.isPreparedMeal &&
+      !(ignoreCookedFridge && isCookedFridgeProduct(p)) &&
+      !(p.mode === "status" || p.category === "Przyprawy")
   );
 
   const inStockRaw = mainFoodProducts.filter((p) => getTotalStock(p) > 0);
@@ -520,9 +531,11 @@ ${openShop.length ? openShop.join("\n") : "- pusta"}
 `;
 
   return `Dzisiejsza data: ${todayStr} (${getPolishDayName(todayStr)})
+
+OBOWIĄZUJĄCY TRYB DIETY DLA TEGO ZAPYTANIA (MA NAJWYŻSZY PRIORYTET NAD POLAMI DIETY W SEKCJI RODZINA!):
 ${audienceInstruction}
 
-RODZINA:
+RODZINA (informacyjnie o domownikach — NIE narzucaj Keto z tej listy, jeśli OBOWIĄZUJĄCY TRYB DIETY powyżej mówi o trybie Mieszanym lub Zwykłym!):
 ${family.length ? family.join("\n") : "- brak dodanych domowników"}
 
 BAZA KUCHENNA (zakładaj, że użytkowniczka zawsze ma te produkty w domu, NIE traktuj ich jako brak):
@@ -731,27 +744,63 @@ function buildIngredientSourceInstruction(ingredientSource = "mixed") {
   return "ŹRÓDŁO SKŁADNIKÓW — ZAPASY + ZAKUPY (MIESZANE): Łącz naturalnie to, co jest w domu (szczególnie otwarte lub z krótkim terminem), ze świeżymi składnikami do dokupienia w sklepie, żeby dania były naprawdę smaczne i różnorodne! Nie ograniczaj się wyłącznie do tego, co jest teraz w lodówce — brakujące składniki wpisz w missingIngredients.";
 }
 
+function buildSlotDiversityInstruction(mealSlot = "", mealCategory = "", vibePrompt = "") {
+  if (vibePrompt && vibePrompt.trim()) {
+    return `- WYBRANY KLIMAT POSIŁKU (OBOWIĄZKOWO): ${vibePrompt.trim()}. Wszystkie 4 pomysły muszą pasować do tego klimatu, ale wyraźnie różnić się składnikami i pomysłem na podanie!`;
+  }
+  const slotNorm = normSimple(mealSlot || mealCategory || "");
+  if (slotNorm.includes("sniad")) {
+    return `- RÓŻNORODNOŚĆ ŚNIADANIOWA (4 INNE KLIMATY ŚNIADANIA): Niech każdy z 4 pomysłów reprezentuje inny styl prawdziwego śniadania: 1) śniadanie na słodko (np. placuszki, owsianka, twarożek/jogurt z owocami), 2) śniadanie wytrawne na ciepło / jajeczne (np. szakszuka, ciekawy omlet, jajecznica z dodatkami), 3) kanapki, chrupiące tosty lub wrap śniadaniowy, 4) szybkie lekkie śniadanie w 5 minut bez gotowania (np. pasta twarogowa, serek wiejski, talerz śniadaniowy). Nie proponuj ciężkich dań obiadowych!`;
+  }
+  if (slotNorm.includes("kolac")) {
+    return `- RÓŻNORODNOŚĆ KOLACYJNA (4 INNE KLIMATY KOLACJI): Kolacja ma być lżejsza i szybsza niż główny obiad. Zaproponuj 4 różne kierunki: 1) lekka kolacja na ciepło (np. mała zapiekanka, krem warzywny, danie z patelni), 2) sycąca świeża sałatka z białkowym dodatkiem i dobrym sosem, 3) ciepłe tosty, grzanki, quesadilla lub wrapy, 4) lekka kolacja serowo-nabiałowa lub jajeczna.`;
+  }
+  if (slotNorm.includes("przekas") || slotNorm.includes("deser") || slotNorm.includes("lunch")) {
+    return `- RÓŻNORODNOŚĆ PRZEKĄSEK (4 INNE KLIMATY PRZEKĄSKI): Zaproponuj mniejsze, proste formy (nie pełne obiady!): 1) przekąska na słodko / mały deser, 2) słona chrupiąca przekąska lub dip z dodatkami, 3) coś wygodnego do pudełka / do ręki, 4) koktajl / smoothie lub lekka miseczka owocowo-jogurtowa.`;
+  }
+  if (slotNorm.includes("zup")) {
+    return `- RÓŻNORODNOŚĆ ZUP: Zaproponuj 4 wyraźnie różne zupy (np. klasyczna polska zupa, aksamitny krem warzywny, sycąca zupa jednogarnkowa z mięsem/strączkami, aromatyczna rozgrzewająca zupa w stylu kuchni świata).`;
+  }
+  return `- RÓŻNORODNOŚĆ OBIADOWA (4 INNE KLIMATY OBIADU): Każdy z 4 pomysłów niech ma inny charakter: 1) klasyczny domowy obiad, 2) sycąca zupa albo danie jednogarnkowe, 3) szybkie danie z patelni / woka (lub z makaronem/ryżem/kaszą, jeśli tryb diety na to pozwala), 4) aromatyczne danie z piekarnika.`;
+}
+
 export async function callGeminiGenerateMealIdeas(state, apiKey, opts = {}) {
   const {
     audienceInstruction = "",
+    mealSlot = "",
     mealCategory = "",
+    vibePrompt = "",
     maxTime = "",
     styleHint = "",
     ingredientSource = "mixed",
     mustUseIngredients = [],
+    cookedItemsToUse = [],
+    ignoreCookedFridge = false,
     customCraving = "",
     rejectedNames = []
   } = opts;
 
   const effectiveSource = styleHint === "only_have" ? "home" : ingredientSource || "mixed";
-  const ctx = buildAiContextSummary(state, audienceInstruction);
+  const ctx = buildAiContextSummary(state, audienceInstruction, { ignoreCookedFridge });
   const filterLines = [buildIngredientSourceInstruction(effectiveSource)];
   if (mealCategory && mealCategory !== "any") filterLines.push(`- Pora posiłku / kategoria: WYŁĄCZNIE "${mealCategory}"`);
+  filterLines.push(buildSlotDiversityInstruction(mealSlot, mealCategory, vibePrompt));
   if (maxTime) filterLines.push(`- Maksymalny czas przygotowania: do ${maxTime} minut`);
   if (styleHint === "only_have") {
     filterLines.push("- Użyj WYŁĄCZNIE składników, które już są w ZAPASACH KULINARNYCH, PRZYPRAWACH lub BAZIE KUCHENNEJ (zero dokupowania, missingIngredients = []).");
   } else if (styleHint) {
     filterLines.push(`- Sprzęt / styl przygotowania: ${styleHint}`);
+  }
+  if (Array.isArray(cookedItemsToUse) && cookedItemsToUse.length > 0) {
+    filterLines.push(
+      `- WYKORZYSTAJ UGOTOWANE RZECZY Z LODÓWKI (PRIORYTET UŻYTKOWNICZKI!): Użytkowniczka ma już w Lodówce ugotowane: ${cookedItemsToUse.join(
+        ", "
+      )} i poprosiła, aby wziąć je pod uwagę! Zaproponuj smaczne pomysły na wybraną porę dnia, które twórczo wykorzystują te ugotowane rzeczy jako bazę lub składnik (np. nowe danie na ich bazie, zapiekanka, odsmażenie z dodatkami, sałatka, wrap, zupa albo świeży sos/dodatek tworzący z nimi pełny posiłek) — i wpisz je w "usesPriority" oraz "keyIngredients".`
+    );
+  } else if (ignoreCookedFridge) {
+    filterLines.push(
+      `- POMIŃ GOTOWE / UGOTOWANE WCZEŚNIEJ DANIA Z LODÓWKI: Użytkowniczka poprosiła o 4 zupełnie świeże pomysły robione od podstaw.`
+    );
   }
   if (Array.isArray(mustUseIngredients) && mustUseIngredients.length > 0) {
     filterLines.push(`- OBOWIĄZKOWO wykorzystaj w pomysłach: ${mustUseIngredients.join(", ")}`);
@@ -773,9 +822,7 @@ export async function callGeminiGenerateMealIdeas(state, apiKey, opts = {}) {
         : "Sprawdzaj realne ilości w ZAPASACH KULINARNYCH (nie proponuj dania wymagającego 500 g mięsa, jeśli w domu jest tylko 150 g).";
 
   const prompt = `Jesteś kreatywnym szefem kuchni i doradcą kulinarnym aplikacji „Spiżarnia Domowa”.
-Zaproponuj 4 ŚWIEŻE, RÓŻNORODNE i naprawdę APETYCZNE pomysły na posiłek zgodnie z wybranym trybem źródła składników.
-Każdy z 4 pomysłów powinien reprezentować INNY klimat / technikę (np. szybkie z patelni lub woka, danie z piekarnika lub jednogarnkowe, klasyk domowy w świetnym wydaniu, aromatyczna kuchnia świata / kreatywne połączenie) — dopasowane do wybranej pory posiłku i sprzętu.
-Jeśli gotujemy wspólnie dla dorosłych na KETO i dzieci/osób bez keto, zrób bazę 100% Keto (isKeto: true) i wpisz konkretny prosty dodatek węglowodanowy w "kidsSideNote".
+Zaproponuj 4 ŚWIEŻE, RÓŻNORODNE i naprawdę APETYCZNE pomysły na posiłek, idealnie trafiające w wybraną porę dnia oraz OBOWIĄZUJĄCY TRYB DIETY.
 ${stockRuleLine}
 
 WYMAGANIA:
@@ -796,16 +843,41 @@ ${ctx}`;
 }
 
 export async function callGeminiExpandIdeaToRecipe(state, apiKey, idea, opts = {}) {
-  const { audienceInstruction = "", styleHint = "", ingredientSource = "mixed", customCraving = "" } = opts;
+  const {
+    audienceInstruction = "",
+    styleHint = "",
+    vibePrompt = "",
+    ingredientSource = "mixed",
+    cookedItemsToUse = [],
+    ignoreCookedFridge = false,
+    customCraving = ""
+  } = opts;
   const effectiveSource = styleHint === "only_have" ? "home" : ingredientSource || "mixed";
-  const ctx = buildAiContextSummary(state, audienceInstruction);
+  const ctx = buildAiContextSummary(state, audienceInstruction, { ignoreCookedFridge });
   const ideaSummary = typeof idea === "string" ? idea : JSON.stringify(idea, null, 2);
 
   const extraLines = [buildIngredientSourceInstruction(effectiveSource)];
+  if (typeof idea === "object" && idea !== null && typeof idea.isKeto === "boolean") {
+    if (idea.isKeto) {
+      extraLines.push(
+        "- TEN WYBRANY POMYSŁ JEST W WERSJI KETO (isKeto: true): zachowaj niskowęglowodanowy charakter (tag \"keto\", <= 10–12 g węgli netto na porcję)."
+      );
+    } else {
+      extraLines.push(
+        "- TEN WYBRANY POMYSŁ JEST KLASYCZNY / NIE-KETO (isKeto: false): przygotuj normalny, pełnowartościowy domowy przepis z naturalnymi składnikami tego dania (NIE przerabiaj go na Keto i NIE używaj keto-zamienników!)."
+      );
+    }
+  }
+  if (vibePrompt && vibePrompt.trim()) {
+    extraLines.push(`- Klimat posiłku: ${vibePrompt.trim()}`);
+  }
   if (styleHint === "only_have") {
     extraLines.push("- Użyj WYŁĄCZNIE składników, które już są w ZAPASACH KULINARNYCH, PRZYPRAWACH lub BAZIE KUCHENNEJ.");
   } else if (styleHint) {
     extraLines.push(`- Uwzględnij sprzęt / styl: ${styleHint}`);
+  }
+  if (Array.isArray(cookedItemsToUse) && cookedItemsToUse.length > 0) {
+    extraLines.push(`- Uwzględnij dostępne w Lodówce już ugotowane rzeczy (jeśli pasują do wybranego pomysłu): ${cookedItemsToUse.join(", ")}`);
   }
   if (customCraving && customCraving.trim()) {
     extraLines.push(`- Dodatkowe życzenie użytkowniczki: ${customCraving.trim()}`);
@@ -813,8 +885,7 @@ export async function callGeminiExpandIdeaToRecipe(state, apiKey, idea, opts = {
 
   const prompt = `Jesteś domowym szefem kuchni i dietetykiem aplikacji „Spiżarnia Domowa”.
 Rozpisz poniższy WYBRANY POMYSŁ w kompletny, dopracowany, sprawdzony w praktyce przepis domowy.
-Zachowaj dokładnie charakter, smak i kluczowe składniki tego pomysłu, doprecyzuj dokładne gramatury (g/ml/szt.), konkretne przyprawy z DOSTĘPNYCH PRZYPRAW (nie ogólnikowe „dopraw do smaku”), jasne kroki 1. 2. 3. z temperaturami i czasami w minutach oraz praktyczną wskazówkę "chefTip".
-Jeśli gotujemy wspólnie dla dorosłych na KETO i dzieci/osób bez keto, zrób bazę 100% Keto (tag "keto", <= 10-12 g węgli netto/porcję) i wpisz konkretny dodatek węglowodanowy w "kidsSideNote".
+Zachowaj dokładnie charakter, styl diety (Klasyczny vs Keto), smak i kluczowe składniki tego pomysłu, doprecyzuj dokładne gramatury (g/ml/szt.), konkretne przyprawy z DOSTĘPNYCH PRZYPRAW (nie ogólnikowe „dopraw do smaku”), jasne kroki 1. 2. 3. z temperaturami i czasami w minutach oraz praktyczną wskazówkę "chefTip".
 
 WYBRANY POMYSŁ DO ROZPISANIA:
 ${ideaSummary}
@@ -865,8 +936,7 @@ export async function callGeminiGenerateFilteredRecipe(state, apiKey, opts = {})
   }
 
   const prompt = `Jesteś domowym szefem kuchni i dietetykiem aplikacji „Spiżarnia Domowa”.
-Wymyśl 1 konkretny, dopracowany przepis, który najlepiej wykorzystuje obecne zapasy (priorytetowo OTWARTE OPAKOWANIA i KRÓTKI TERMIN).
-Jeśli gotujemy wspólnie dla dorosłych na KETO i dzieci/osób bez keto, zrób bazę 100% Keto (tag "keto") i wpisz konkretny dodatek węglowodanowy w "kidsSideNote".
+Wymyśl 1 konkretny, dopracowany przepis dopasowany do pory posiłku oraz sekcji OBOWIĄZUJĄCY TRYB DIETY, który najlepiej wykorzystuje obecne zapasy (priorytetowo OTWARTE OPAKOWANIA i KRÓTKI TERMIN).
 
 WYMAGANIA DO TEGO PRZEPISU:
 ${filterLines.length ? filterLines.join("\n") : "- Wybierz najlepsze smaczne danie z obecnych zapasów."}
@@ -901,7 +971,7 @@ export async function callGeminiGenerateMealPlan(state, apiKey, { audienceInstru
     .join(", ");
 
   const prompt = `Jesteś domowym analitykiem kuchni „Spiżarnia Domowa”.
-Ułóż praktyczny plan obiadów na ${count} dni („zero marnowania”), priorytetowo zużywając OTWARTE OPAKOWANIA, KRÓTKIE TERMINY i obecne zapasy.
+Ułóż praktyczny, różnorodny plan obiadów na ${count} dni („zero marnowania”) zgodnie z sekcją OBOWIĄZUJĄCY TRYB DIETY, priorytetowo zużywając OTWARTE OPAKOWANIA, KRÓTKIE TERMINY i obecne zapasy.
 ${customHint ? `DODATKOWE WSKAZÓWKI UŻYTKOWNICZKI: ${customHint}\n` : ""}
 Dni do zaplanowania:
 ${upcomingDays.join("\n")}
@@ -915,15 +985,16 @@ Zwróć WYŁĄCZNIE poprawny JSON po polsku:
       "day": "Dziś (${getPolishDayName(getDateStrWithOffset(0))})",
       "slot": "obiad",
       "mealName": "Konkretna nazwa obiadu",
-      "isKeto": true,
-      "macrosSummary": "~460 kcal · B: 34g · W netto: 6g",
-      "kidsSide": "np. ugotować 150 g makaronu (lub pusty string gdy nie dotyczy)",
+      "isKeto": false,
+      "macrosSummary": "~520 kcal · B: 34g · W netto: 42g",
+      "kidsSide": "wypełnij tylko w trybie Wspólny posiłek (Keto + dodatek), w przeciwnym razie pusty string",
       "prepNote": "np. 🧊 Wyjąć mięso z zamrażarki wieczorem (lub pusty string)",
       "usesExpiring": ["Nazwa produktu z krótkim terminem lub otwartego"],
       "missingIngredients": [{ "name": "Brokuł", "amount": 1, "unit": "szt.", "category": "Warzywa" }]
     }
   ]
 }
+(Uwaga: ustaw "isKeto": true wyłącznie wtedy, gdy OBOWIĄZUJĄCY TRYB DIETY wymaga Keto/Wspólnego posiłku albo gdy danie naturalnie ma <= 12 g węgli netto na porcję.)
 Dozwolone kategorie w missingIngredients: ${allowedCats}.
 Dozwolone jednostki w missingIngredients: "g", "kg", "ml", "l", "szt.".
 
@@ -1184,6 +1255,12 @@ export async function callGeminiGenerateFullMenu(
 
   const prompt = `Jesteś dietetykiem i szefem kuchni aplikacji „Spiżarnia Domowa”.
 Ułóż gotowy, różnorodny i praktyczny jadłospis (${scopeTitle}) — ${slotsDesc}.
+ŚCIŚLE PRZESTRZEGAJ sekcji OBOWIĄZUJĄCY TRYB DIETY (nie narzucaj Keto, jeśli wybrano zróżnicowany domowy jadłospis lub tryb Zwykły!).
+DOPASUJ POSIŁKI DO PORY DNIA:
+- "sniadanie": zróżnicowane prawdziwe śniadania (na zmianę: na słodko np. owsianka/placuszki, kanapki/tosty, dania jajeczne, twarożki — stosownie do wybranej diety).
+- "obiad": pełnowartościowe, różnorodne obiady (klasyczne, zupy, makarony/kasze, piekarnik/patelnia — stosownie do wybranej diety).
+- "kolacja": lżejsze i przyjemne kolacje (sałatki, ciepłe tosty/wrapy, lekkie dania na ciepło, kolacje serowo-nabiałowe — bez ciężkich dwudaniowych obiadów).
+- "przekaska": lekkie przekąski (owoce z jogurtem, mały deser, słona przekąska, smoothie lub pozycja do lunchboxa).
 ${sourceInstr}
 Możesz też (ale nie musisz) wykorzystywać pasujące ZAPISANE PRZEPISY UŻYTKOWNICZKI (wpisując ich "recipeId" tylko jeśli używasz zapisanego przepisu).
 WAŻNE O DATACH: Zwróć DOKŁADNIE ${expectedDays.length} dni z poniższej listy i użyj DOKŁADNIE podanych wartości "dateStr" oraz "day" (NIE wstawiaj dzisiejszej daty, jeśli wybrano inny termin!).
@@ -1205,32 +1282,32 @@ Zwróć WYŁĄCZNIE poprawny JSON po polsku:
           "slot": "obiad",
           "title": "Nazwa obiadu",
           "recipeId": null,
-          "isKeto": true,
-          "macrosSummary": "~520 kcal · W: 7g",
+          "isKeto": false,
+          "macrosSummary": "~540 kcal · W: 45g",
           "prepNote": "np. 🧊 Wyjąć mięso rano"
         }`
             : `{
           "slot": "sniadanie",
           "title": "Nazwa śniadania",
           "recipeId": null,
-          "isKeto": true,
-          "macrosSummary": "~380 kcal · W: 5g",
+          "isKeto": false,
+          "macrosSummary": "~390 kcal · W: 38g",
           "prepNote": ""
         },
         {
           "slot": "obiad",
           "title": "Nazwa obiadu",
           "recipeId": null,
-          "isKeto": true,
-          "macrosSummary": "~520 kcal · W: 7g",
+          "isKeto": false,
+          "macrosSummary": "~540 kcal · W: 45g",
           "prepNote": "np. 🧊 Wyjąć mięso rano"
         },
         {
           "slot": "kolacja",
           "title": "Nazwa kolacji",
           "recipeId": null,
-          "isKeto": true,
-          "macrosSummary": "~340 kcal · W: 6g",
+          "isKeto": false,
+          "macrosSummary": "~350 kcal · W: 24g",
           "prepNote": ""
         }`
         }
@@ -1241,6 +1318,7 @@ Zwróć WYŁĄCZNIE poprawny JSON po polsku:
     { "name": "Brokuł", "amount": 1, "unit": "szt.", "category": "Warzywa" }
   ]
 }
+(Uwaga: pole "isKeto" ustawiaj na true wtedy, gdy wybrano tryb Tylko Keto / Wspólny albo gdy dany posiłek ma <= 12 g węglowodanów netto na porcję; dla dań tradycyjnych ustawiaj false.)
 Dozwolone wartości "slot": ${isMissingDinners ? '"obiad"' : `"sniadanie", "obiad", "kolacja"${includeSnacks ? ', "przekaska"' : ""}`}.
 Dozwolone kategorie w missingIngredients: ${allowedCats}.
 Dozwolone jednostki w missingIngredients: "g", "kg", "ml", "l", "szt.".
