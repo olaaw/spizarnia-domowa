@@ -129,6 +129,10 @@ window.__SPIZARNIA_BOOTED__ = true;
   const callGeminiFromPastedText = (apiKey, rawText) => Gemini.callGeminiFromPastedText(state, apiKey, rawText);
   const callGeminiEstimateRecipeMacros = (apiKey, recipe) =>
     Gemini.callGeminiEstimateRecipeMacros(state, apiKey, recipe);
+  const callGeminiGenerateMealIdeas = (apiKey, opts) =>
+    Gemini.callGeminiGenerateMealIdeas(state, apiKey, opts);
+  const callGeminiExpandIdeaToRecipe = (apiKey, idea, opts) =>
+    Gemini.callGeminiExpandIdeaToRecipe(state, apiKey, idea, opts);
   const callGeminiGenerateFilteredRecipe = (apiKey, opts) =>
     Gemini.callGeminiGenerateFilteredRecipe(state, apiKey, opts);
   const callGeminiGenerateMealPlan = (apiKey, opts) =>
@@ -244,8 +248,10 @@ window.__SPIZARNIA_BOOTED__ = true;
   let decideMealSlot = "obiad"; // sniadanie | obiad | kolacja | przekaska (no clock auto-guess)
   let decideAudience = "all";
   let decideShownIds = [];
+  let decideAiIdeas = [];
   let decideAiDraft = null;
   let decideAiLoading = false;
+  let decideAiExpandingIdx = -1;
   let decideCravingText = "";
   let decideEquipmentStyle = "";
   let decideRejectedNames = [];
@@ -2665,7 +2671,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     if (decideAiLoading) {
       aiResultHtml = `
         <div class="decide-ai-loading">
-          <span>⏳ Asystent AI zagląda do Twojej lodówki i spiżarni...</span>
+          <span>⏳ ${decideAiExpandingIdx >= 0 ? "Szef kuchni rozpisuje wybrany przepis z dokładną gramaturą..." : "Asystent AI zagląda do Twojej lodówki i wymyśla 4 różnorodne pomysły..."}</span>
         </div>
       `;
     } else if (decideAiDraft) {
@@ -2679,9 +2685,14 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       aiResultHtml = `
         <div class="decide-ai-result-card">
           <div class="decide-pick-eyebrow">
-            <span>✨ Świeży pomysł AI z Twoich zapasów</span>
+            <span>✨ Rozpisany przepis AI z Twoich zapasów</span>
             ${statusBadge}
           </div>
+          ${
+            decideAiIdeas.length > 0
+              ? `<div style="margin-bottom:4px;"><button type="button" class="btn btn-sm btn-ghost" data-decide-back-ideas="1">← Wróć do 4 pomysłów</button></div>`
+              : ""
+          }
           <h3>${escapeHtml(tempStored.name)}</h3>
           <div class="decide-pick-badges">
             ${tempStored.prepTime ? `<span class="tag-pill">⏱️ ${tempStored.prepTime} min</span>` : ""}
@@ -2689,6 +2700,8 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
             ${(tempStored.tags || []).includes("keto") ? `<span class="tag-pill tag-keto">🥑 Keto</span>` : ""}
           </div>
           ${decideAiDraft.whyItFits ? `<p class="muted" style="margin:2px 0; font-size:0.84rem;">💡 ${escapeHtml(decideAiDraft.whyItFits)}</p>` : ""}
+          ${decideAiDraft.chefTip ? `<div class="ai-chef-tip">👨‍🍳 <strong>Wskazówka:</strong> ${escapeHtml(decideAiDraft.chefTip)}</div>` : ""}
+          ${decideAiDraft.kidsSideNote ? `<div class="kids-side-saved">👶 <strong>Dla dzieci:</strong> ${escapeHtml(decideAiDraft.kidsSideNote)}</div>` : ""}
           <div class="ai-ing-list-live">
             ${evalRes.details
               .map((d) => {
@@ -2712,7 +2725,19 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
             <button type="button" class="btn btn-primary" data-decide-save-ai="open">💾 Zapisz i gotuj</button>
             <button type="button" class="btn btn-secondary" data-decide-save-ai="today">📅 Zapisz na dziś</button>
             <button type="button" class="btn btn-secondary" data-decide-save-ai="tomorrow">📅 Zapisz na jutro</button>
-            <button type="button" class="btn btn-secondary" data-decide-ai-gen="reroll">🔄 Wymyśl inne</button>
+            <button type="button" class="btn btn-secondary" data-decide-ai-gen="reroll">🔄 Inne 4 pomysły</button>
+          </div>
+        </div>
+      `;
+    } else if (decideAiIdeas.length > 0) {
+      aiResultHtml = `
+        <div class="decide-ai-ideas-wrap">
+          <div class="decide-pick-eyebrow">
+            <span>💡 4 świeże pomysły AI z Twoich zapasów — wybierz, który rozpisać</span>
+            <button type="button" class="btn btn-sm btn-ghost" data-decide-ai-gen="reroll">🔄 Inne 4</button>
+          </div>
+          <div class="ai-ideas-grid ai-ideas-grid-2col">
+            ${decideAiIdeas.map((idea, idx) => renderAiIdeaCardHtml(idea, idx, { context: "decide" })).join("")}
           </div>
         </div>
       `;
@@ -2744,8 +2769,8 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
 
         <div class="decide-ai-box">
           <div class="decide-ai-box-head">
-            <strong>✨ Szukasz innego pomysłu z tego, co masz w domu?</strong>
-            <span class="muted">AI sprawdzi otwarte opakowania, krótkie terminy i wymyśli prosty przepis</span>
+            <strong>💡 Szukasz świeżego pomysłu z tego, co masz w domu?</strong>
+            <span class="muted">AI sprawdzi otwarte opakowania, krótkie terminy i podsunie 4 różnorodne pomysły do wyboru</span>
           </div>
           <div class="decide-equip-row">
             <span class="decide-equip-label">🍳 Sprzęt:</span>
@@ -2763,7 +2788,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
               <button type="button" class="voice-btn" id="btn-decide-craving-voice" title="Powiedz głosowo" aria-label="Powiedz zachciankę">🎤</button>
             </div>
             <button type="button" class="btn btn-primary decide-ai-submit-btn" data-decide-ai-gen="fresh" ${decideAiLoading ? "disabled" : ""}>
-              ✨ Wymyśl z lodówki (AI)
+              💡 Zaproponuj 4 pomysły (AI)
             </button>
           </div>
           ${aiResultHtml}
@@ -7113,26 +7138,67 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     if (inp) decideCravingText = inp.value.trim();
 
     decideAiLoading = true;
+    decideAiExpandingIdx = -1;
+    decideAiDraft = null;
     renderDecideMeal();
-    startBgAiJob("tab-decide", "Szukam pomysłu na posiłek z zapasów...", "✨ Pomysł na posiłek gotowy — zobacz");
+    startBgAiJob("tab-decide", "AI wymyśla 4 różnorodne pomysły z zapasów...", "💡 4 pomysły na posiłek gotowe — zobacz");
 
     let ok = false;
     try {
       const audInstr = getAiAudienceInstruction(decideAudience || "all");
-      const generated = await callGeminiGenerateFilteredRecipe(apiKey, {
+      const res = await callGeminiGenerateMealIdeas(apiKey, {
         audienceInstruction: audInstr,
         mealCategory: mapSlotToMealCategoryName(decideMealSlot),
         styleHint: decideEquipmentStyle,
         customCraving: decideCravingText,
         rejectedNames: decideRejectedNames
       });
-      decideAiDraft = generated;
-      if (generated?.name) decideRejectedNames.push(generated.name);
+      const ideas = Array.isArray(res?.ideas) ? res.ideas.filter((it) => it && it.title) : [];
+      if (ideas.length === 0) {
+        throw new Error("AI nie zwróciło listy pomysłów — spróbuj ponownie");
+      }
+      decideAiIdeas = ideas;
+      ideas.forEach((it) => {
+        if (it?.title) decideRejectedNames.push(it.title);
+      });
       ok = true;
     } catch (err) {
       showToast(`⚠️ ${err.message || "Nie udało się wygenerować propozycji"}`);
     } finally {
       decideAiLoading = false;
+      finishBgAiJob("tab-decide", ok);
+      if (activeTab === "recipes" && recipesSubTab === "decide") {
+        renderDecideMeal();
+      }
+    }
+  }
+
+  async function runDecideExpandIdea(idx) {
+    const idea = decideAiIdeas[idx];
+    if (!idea) return;
+    const apiKey = requireGeminiKeyOrOpenSettings();
+    if (!apiKey) return;
+
+    decideAiLoading = true;
+    decideAiExpandingIdx = idx;
+    renderDecideMeal();
+    startBgAiJob("tab-decide", `Rozpisuję przepis: ${idea.title}...`, "📖 Przepis rozpisany — zobacz");
+
+    let ok = false;
+    try {
+      const audInstr = getAiAudienceInstruction(decideAudience || "all");
+      const generated = await callGeminiExpandIdeaToRecipe(apiKey, idea, {
+        audienceInstruction: audInstr,
+        styleHint: decideEquipmentStyle,
+        customCraving: decideCravingText
+      });
+      decideAiDraft = generated;
+      ok = true;
+    } catch (err) {
+      showToast(`⚠️ ${err.message || "Nie udało się rozpisać przepisu"}`);
+    } finally {
+      decideAiLoading = false;
+      decideAiExpandingIdx = -1;
       finishBgAiJob("tab-decide", ok);
       if (activeTab === "recipes" && recipesSubTab === "decide") {
         renderDecideMeal();
@@ -7158,6 +7224,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     if (slotBtn) {
       decideMealSlot = slotBtn.dataset.decideSlot || "obiad";
       decideShownIds = [];
+      decideAiIdeas = [];
       decideAiDraft = null;
       renderDecideMeal();
       return;
@@ -7166,6 +7233,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     if (audBtn) {
       decideAudience = audBtn.dataset.decideAud || "all";
       decideShownIds = [];
+      decideAiIdeas = [];
       decideAiDraft = null;
       renderDecideMeal();
       return;
@@ -7269,6 +7337,45 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     }
     if (e.target.closest("[data-decide-ai-gen]")) {
       runDecideAiGeneration();
+      return;
+    }
+    const expandIdeaBtn = e.target.closest("[data-decide-expand-idea]");
+    if (expandIdeaBtn) {
+      const idx = Number(expandIdeaBtn.dataset.decideExpandIdea);
+      if (!Number.isNaN(idx)) runDecideExpandIdea(idx);
+      return;
+    }
+    const planIdeaBtn = e.target.closest("[data-decide-plan-idea]");
+    if (planIdeaBtn) {
+      const idx = Number(planIdeaBtn.dataset.decidePlanIdea);
+      const idea = decideAiIdeas[idx];
+      if (!idea) return;
+      const offset = Number(planIdeaBtn.dataset.offset) || 0;
+      const dateStr = getDateStrWithOffset(offset);
+      const dayName = getPolishDayName(dateStr);
+      const memberObj = state.familyMembers.find((m) => m.id === decideAudience);
+      state.mealPlan.push({
+        id: uid("mp"),
+        recipeId: null,
+        customTitle: idea.title,
+        dateStr,
+        day: dayName,
+        slot: decideMealSlot,
+        memberName: memberObj ? memberObj.name : "",
+        prepNote: idea.kidsSideNote ? `👶 ${idea.kidsSideNote}` : ""
+      });
+      saveState();
+      renderAll();
+      showToast(
+        `📅 Zaplanowano pomysł „${idea.title}” na ${offset === 0 ? "dziś" : "jutro"} (${dayName})`,
+        () => focusMealPlanBox(),
+        "Zobacz plan"
+      );
+      return;
+    }
+    if (e.target.closest("[data-decide-back-ideas]")) {
+      decideAiDraft = null;
+      renderDecideMeal();
       return;
     }
     const saveAiBtn = e.target.closest("[data-decide-save-ai]");
@@ -9127,7 +9234,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     }
   }
 
-  function openPlanModal({ editPlanId = "", mode = "", recipeId = "", dateStr = "", slot = "obiad" } = {}) {
+  function openPlanModal({ editPlanId = "", mode = "", recipeId = "", dateStr = "", slot = "obiad", customTitle = "", prepNote = "" } = {}) {
     const existing = editPlanId ? (state.mealPlan || []).find((m) => m.id === editPlanId) : null;
     const editIdEl = document.getElementById("plan-edit-id");
     if (editIdEl) editIdEl.value = existing ? existing.id : "";
@@ -9163,9 +9270,9 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     const dateInput = document.getElementById("plan-date");
     if (dateInput) dateInput.value = effectiveDate;
     const titleInput = document.getElementById("plan-custom-title");
-    if (titleInput) titleInput.value = existing?.customTitle || "";
+    if (titleInput) titleInput.value = existing?.customTitle || customTitle || "";
     const noteInput = document.getElementById("plan-note");
-    if (noteInput) noteInput.value = existing?.prepNote || "";
+    if (noteInput) noteInput.value = existing?.prepNote || prepNote || "";
 
     setPlanSlotUI(effectiveSlot);
     setPlanModalMode(effectiveMode);
@@ -10321,6 +10428,130 @@ ${ctx}`;
     });
   }
 
+  function evaluateIdeaPantryStatus(idea) {
+    const keyIngs = Array.isArray(idea?.keyIngredients) ? idea.keyIngredients.filter(Boolean) : [];
+    const aiMissing = Array.isArray(idea?.missingIngredients) ? idea.missingIngredients.filter(Boolean) : [];
+    const ingChips = keyIngs.map((rawName) => {
+      const name = String(rawName).trim();
+      const matched = findMatchingProduct(name);
+      const isStaple = Boolean(findMatchingStaple(name));
+      let hasStock = false;
+      if (matched) {
+        hasStock =
+          matched.mode === "status"
+            ? matched.status !== "out" || (Number(matched.pantrySpareCount) || 0) > 0
+            : getTotalStock(matched) > 0;
+      } else if (isStaple) {
+        hasStock = true;
+      }
+      return { name: matched ? matched.name : name, hasStock };
+    });
+
+    const missingSet = new Set();
+    ingChips
+      .filter((c) => !c.hasStock)
+      .forEach((c) => missingSet.add(c.name));
+    aiMissing.forEach((m) => {
+      const mName = String(m).trim();
+      if (!mName) return;
+      const matched = findMatchingProduct(mName);
+      const isStaple = Boolean(findMatchingStaple(mName));
+      const hasStock = matched
+        ? matched.mode === "status"
+          ? matched.status !== "out" || (Number(matched.pantrySpareCount) || 0) > 0
+          : getTotalStock(matched) > 0
+        : isStaple;
+      if (!hasStock) missingSet.add(mName);
+    });
+
+    return {
+      ingChips,
+      missingList: [...missingSet],
+      missingCount: missingSet.size
+    };
+  }
+
+  function renderAiIdeaCardHtml(idea, idx, { context = "chat", msgId = "" } = {}) {
+    const status = evaluateIdeaPantryStatus(idea);
+    const usesPriority = Array.isArray(idea?.usesPriority) ? idea.usesPriority.filter(Boolean) : [];
+    const statusBadge =
+      status.missingCount === 0
+        ? `<span class="alert-pill ok">✅ Masz składniki</span>`
+        : `<span class="alert-pill warn">🛒 Brakuje: ${status.missingCount}</span>`;
+
+    const ingChipsHtml = status.ingChips
+      .slice(0, 6)
+      .map(
+        (c) =>
+          `<span class="ai-idea-ing-chip ${c.hasStock ? "has-stock" : "is-missing"}">${c.hasStock ? "✓" : "+"} ${escapeHtml(c.name)}</span>`
+      )
+      .join("");
+
+    const actionsHtml =
+      context === "decide"
+        ? `
+          <button type="button" class="btn btn-sm btn-primary" data-decide-expand-idea="${idx}">📖 Rozpisz przepis</button>
+          <button type="button" class="btn btn-sm btn-secondary" data-decide-plan-idea="${idx}" data-offset="0">📅 Na dziś</button>
+          <button type="button" class="btn btn-sm btn-ghost" data-decide-plan-idea="${idx}" data-offset="1">📅 Jutro</button>
+        `
+        : `
+          <button type="button" class="btn btn-sm btn-primary" data-ai-act="expand-idea" data-msg-id="${escapeHtml(msgId)}" data-idea-idx="${idx}">📖 Rozpisz przepis</button>
+          <button type="button" class="btn btn-sm btn-secondary" data-ai-act="plan-idea" data-msg-id="${escapeHtml(msgId)}" data-idea-idx="${idx}">📅 Do planu</button>
+        `;
+
+    return `
+      <div class="ai-idea-card">
+        <div class="ai-idea-head">
+          <div class="ai-idea-title-wrap">
+            <span class="ai-idea-num">${idx + 1}</span>
+            <strong class="ai-idea-title">${escapeHtml(idea?.title || "Pomysł na posiłek")}</strong>
+          </div>
+          ${statusBadge}
+        </div>
+        <div class="ai-idea-meta">
+          ${idea?.styleTag ? `<span class="ai-idea-style">${escapeHtml(idea.styleTag)}</span>` : ""}
+          ${idea?.prepTime ? `<span class="tag-pill">⏱️ ${escapeHtml(String(idea.prepTime))} min</span>` : ""}
+          ${idea?.isKeto ? `<span class="tag-pill tag-keto">🥑 Keto${idea.estimatedCarbs !== undefined && idea.estimatedCarbs !== null ? ` ~${formatNum(idea.estimatedCarbs)}g W` : ""}</span>` : ""}
+        </div>
+        ${idea?.pitch ? `<p class="ai-idea-pitch">${escapeHtml(idea.pitch)}</p>` : ""}
+        ${
+          usesPriority.length > 0
+            ? `<div class="ai-idea-priority">⏰ Zużywa: <strong>${escapeHtml(usesPriority.join(", "))}</strong></div>`
+            : ""
+        }
+        ${ingChipsHtml ? `<div class="ai-idea-ings">${ingChipsHtml}</div>` : ""}
+        ${
+          status.missingList.length > 0
+            ? `<div class="ai-idea-missing muted">🛒 Do dokupienia: ${escapeHtml(status.missingList.join(", "))}</div>`
+            : ""
+        }
+        ${
+          idea?.kidsSideNote
+            ? `<div class="ai-idea-kids">👶 Dla dzieci: ${escapeHtml(idea.kidsSideNote)}</div>`
+            : ""
+        }
+        <div class="ai-idea-actions">${actionsHtml}</div>
+      </div>
+    `;
+  }
+
+  function renderAiEmbeddedIdeasCard(msgId, ideas) {
+    if (!Array.isArray(ideas) || ideas.length === 0) return "";
+    return `
+      <div class="ai-ideas-container">
+        <div class="ai-ideas-grid">
+          ${ideas.map((idea, idx) => renderAiIdeaCardHtml(idea, idx, { context: "chat", msgId })).join("")}
+        </div>
+        <div class="filter-chips rec-modify-chips" style="margin-top:8px;">
+          <button type="button" class="chip" data-ai-act="more-ideas" data-msg-id="${escapeHtml(msgId)}">🔄 Inne 4 pomysły</button>
+          <button type="button" class="chip" data-ai-act="quick-followup" data-prompt="Zaproponuj 4 inne pomysły WYŁĄCZNIE z tego co mam teraz w domu (zero dokupowania)">🏠 Tylko z tego co mam</button>
+          <button type="button" class="chip" data-ai-act="quick-followup" data-prompt="Zaproponuj 4 inne, bardzo szybkie pomysły (maksymalnie 15-20 minut)">⚡ Szybsze (do 20 min)</button>
+          <button type="button" class="chip" data-ai-act="quick-followup" data-prompt="Zaproponuj 4 inne pomysły — bardziej wyraziste, kremowe albo aromatyczne">🌶️ Bardziej wyraziste</button>
+        </div>
+      </div>
+    `;
+  }
+
   function renderAiEmbeddedRecipeCard(msgId, rec, targetExistingRecipeId = null) {
     const tempStored = buildStoredRecipeFromAiObject(rec);
     const evalRes = evaluateRecipe(tempStored);
@@ -10388,6 +10619,7 @@ ${ctx}`;
             } · 📂 ${escapeHtml(tempStored.mealCategory)}
           </div>
           ${rec?.whyItFits ? `<div style="font-size:0.81rem; color:var(--primary); margin-top:3px;">💡 ${escapeHtml(rec.whyItFits)}</div>` : ""}
+          ${rec?.chefTip ? `<div class="ai-chef-tip" style="margin-top:6px;">👨‍🍳 <strong>Wskazówka:</strong> ${escapeHtml(rec.chefTip)}</div>` : ""}
           ${tagsHtml ? `<div class="tag-row" style="margin-top:6px;">${tagsHtml}</div>` : ""}
         </div>
 
@@ -10659,6 +10891,7 @@ ${ctx}`;
           return `<div class="ai-msg-bot"><div class="ai-loading">⏳ ${escapeHtml(msg.text || "Asystent AI analizuje Twoją spiżarnię...")}</div></div>`;
         }
         const textHtml = msg.text ? `<div class="ai-answer-text">${escapeHtml(msg.text)}</div>` : "";
+        const ideasHtml = Array.isArray(msg.ideas) && msg.ideas.length > 0 ? renderAiEmbeddedIdeasCard(msg.id, msg.ideas) : "";
         const recHtml = msg.recipe ? renderAiEmbeddedRecipeCard(msg.id, msg.recipe, msg.targetExistingRecipeId) : "";
         const planHtml = msg.plan ? renderAiEmbeddedPlanCard(msg.id, msg.plan) : "";
         const auditHtml = msg.audit ? renderAiEmbeddedAuditCard(msg.id, msg.audit) : "";
@@ -10666,6 +10899,7 @@ ${ctx}`;
         return `
           <div class="ai-msg-bot" data-msg-id="${msg.id}">
             ${textHtml}
+            ${ideasHtml}
             ${recHtml}
             ${planHtml}
             ${auditHtml}
@@ -10701,6 +10935,12 @@ ${ctx}`;
       const payload = await runnerFn(apiKey, historySnapshot);
       botMsg.loading = false;
       botMsg.text = payload.reply || "";
+      botMsg.ideas = Array.isArray(payload.ideas) && payload.ideas.length > 0 ? payload.ideas : null;
+      if (botMsg.ideas) {
+        botMsg.ideas.forEach((it) => {
+          if (it?.title) rejectedAiRecipeNames.push(it.title);
+        });
+      }
       botMsg.recipe = payload.recipe || null;
       botMsg.targetExistingRecipeId = payload.targetExistingRecipeId || null;
       botMsg.plan = payload.plan || null;
@@ -10721,7 +10961,7 @@ ${ctx}`;
   async function triggerAiFilteredRecipeGeneration() {
     const craving = (document.getElementById("ai-builder-craving")?.value || "").trim();
     const prioList = [...aiSelectedPriorityIngs];
-    const summaryParts = ["🍳 Wymyśl przepis z zapasów"];
+    const summaryParts = ["💡 4 pomysły z zapasów"];
     if (aiFilterMealCat !== "any") summaryParts.push(aiFilterMealCat);
     if (aiFilterMaxTime) summaryParts.push(`do ${aiFilterMaxTime} min`);
     if (aiFilterStyle === "only_have") summaryParts.push("tylko z tego co mam");
@@ -10730,7 +10970,7 @@ ${ctx}`;
     if (craving) summaryParts.push(`„${craving}”`);
 
     await sendAiUserTurn(summaryParts.join(" · "), async (apiKey) => {
-      const rec = await callGeminiGenerateFilteredRecipe(apiKey, {
+      const res = await callGeminiGenerateMealIdeas(apiKey, {
         audienceInstruction: getAiAudienceInstruction(),
         mealCategory: aiFilterMealCat,
         maxTime: aiFilterMaxTime,
@@ -10739,9 +10979,10 @@ ${ctx}`;
         customCraving: craving,
         rejectedNames: rejectedAiRecipeNames
       });
+      const ideas = Array.isArray(res?.ideas) ? res.ideas.filter((it) => it && it.title) : [];
       return {
-        reply: rec?.whyItFits ? "" : "Oto propozycja dopasowana do Twoich zapasów i filtrów:",
-        recipe: rec
+        reply: res?.intro || "Oto 4 różnorodne pomysły dopasowane do Twoich zapasów — kliknij „📖 Rozpisz przepis” na tym, który najbardziej Ci smakuje, albo napisz, w którą stronę pójść:",
+        ideas
       };
     });
   }
@@ -11262,6 +11503,47 @@ ${ctx}`;
       const prompt = (btn.dataset.prompt || "").trim();
       if (!prompt) return;
       sendAiUserTurn(prompt, async (apiKey, prevHistory) => callGeminiAssistantChat(apiKey, prevHistory, prompt));
+      return;
+    }
+
+    if (act === "expand-idea" && msgObj?.ideas) {
+      const idx = Number(btn.dataset.ideaIdx);
+      const idea = msgObj.ideas[idx];
+      if (!idea) return;
+      sendAiUserTurn(`📖 Rozpisz przepis: ${idea.title}`, async (apiKey) => {
+        const rec = await callGeminiExpandIdeaToRecipe(apiKey, idea, {
+          audienceInstruction: getAiAudienceInstruction(),
+          styleHint: aiFilterStyle
+        });
+        return {
+          reply: rec?.whyItFits ? "" : `Oto pełny, dopracowany przepis na „${idea.title}”:`,
+          recipe: rec
+        };
+      });
+      return;
+    }
+
+    if (act === "plan-idea" && msgObj?.ideas) {
+      const idx = Number(btn.dataset.ideaIdx);
+      const idea = msgObj.ideas[idx];
+      if (!idea) return;
+      closeModal("modal-ai-analyst");
+      recipesSubTab = "plan";
+      switchTab("recipes");
+      openPlanModal({
+        mode: "idea",
+        customTitle: idea.title,
+        dateStr: getDateStrWithOffset(0),
+        slot: inferSlotFromMealCategory(idea.mealCategory || "Obiady"),
+        prepNote: idea.kidsSideNote ? `👶 ${idea.kidsSideNote}` : ""
+      });
+      showToast(`📅 Wybierz dzień w Planie dla „${idea.title}”`);
+      return;
+    }
+
+    if (act === "more-ideas") {
+      const prompt = "Zaproponuj 4 zupełnie inne, świeże pomysły (nie powtarzaj wcześniejszych)";
+      sendAiUserTurn("🔄 Inne 4 pomysły", async (apiKey, prevHistory) => callGeminiAssistantChat(apiKey, prevHistory, prompt));
       return;
     }
 
