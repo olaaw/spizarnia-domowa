@@ -518,7 +518,7 @@ export function buildAiContextSummary(state, audienceInstruction, { compact = fa
       const title = rec ? rec.name : item.customTitle || "";
       if (!title) return "";
       const iso = getMealPlanItemDateStr(item);
-      return `- ${getPolishDayName(iso)} (${iso}, ${item.slot || "obiad"}): ${title}`;
+      return `- ${getPolishDayName(iso)} (${iso}, ${item.slot || "obiad"}): ${title}${item.done ? " [już zrobione]" : ""}`;
     })
     .filter(Boolean)
     .slice(0, 20);

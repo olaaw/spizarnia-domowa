@@ -275,7 +275,8 @@ export function getWeekDays(weekOffset = 0) {
       shortName: shortNames[i],
       fullName: fullNames[i],
       shortDate: `${dd}.${mm}`,
-      isToday: iso === todayIso
+      isToday: iso === todayIso,
+      isPast: iso < todayIso
     });
   }
   return days;

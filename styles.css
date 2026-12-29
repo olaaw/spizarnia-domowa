@@ -5826,7 +5826,9 @@ body {
 .ask-dialog{background:#171d1a;border:1px solid #2a3530;border-radius:16px;padding:20px;max-width:380px;width:100%;color:#e8efe9}
 .ask-dialog-msg{margin:0 0 14px;line-height:1.45;white-space:pre-line}
 .ask-dialog-input{width:100%;box-sizing:border-box;margin-bottom:14px;padding:10px 12px;border-radius:10px;border:1px solid #2a3530;background:#0f1311;color:inherit;font-size:1rem}
-.ask-dialog-actions{display:flex;gap:10px;justify-content:flex-end}
+.ask-dialog-actions{display:flex;flex-wrap:wrap;gap:10px;justify-content:flex-end}
+.ask-dialog-actions.is-stacked{flex-direction:column;align-items:stretch}
+.ask-dialog-actions.is-stacked .btn{width:100%;justify-content:center;text-align:center}
 .ask-dialog-actions .btn-danger{background:#b4443c;color:#fff}
 
 .toolbar-icon-btn#btn-pantry-filters,.toolbar-icon-btn#btn-toggle-pantry-view{width:auto;padding:0 12px;font-size:.85rem;gap:4px;white-space:nowrap}
@@ -7390,4 +7392,108 @@ body {
   background: rgba(82, 183, 136, 0.1);
   border: 1px solid rgba(82, 183, 136, 0.22);
   color: var(--text, #eef4f0);
+}
+
+/* Past Calendar Days & Completed Meals Cross-Out */
+.calendar-day-card.is-past {
+  background: rgba(255, 255, 255, 0.018);
+  border-color: rgba(255, 255, 255, 0.06);
+  opacity: 0.72;
+  transition: opacity 0.16s ease, border-color 0.16s ease;
+}
+
+.calendar-day-card.is-past:hover {
+  opacity: 0.94;
+}
+
+.calendar-day-name-text {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.calendar-day-card.is-past .calendar-day-name-text {
+  text-decoration: line-through;
+  text-decoration-thickness: 1.5px;
+  text-decoration-color: rgba(163, 179, 170, 0.75);
+  color: var(--muted);
+}
+
+.calendar-past-dot {
+  font-size: 0.66rem;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.calendar-meal-top {
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 7px;
+}
+
+.calendar-meal-check {
+  width: 20px;
+  height: 20px;
+  min-width: 20px;
+  margin-top: 1px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1.5px solid rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.03);
+  color: #08120c;
+  font-size: 0.74rem;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
+}
+
+.calendar-meal-check:hover {
+  border-color: var(--primary, #52b788);
+  background: rgba(82, 183, 136, 0.14);
+}
+
+.calendar-meal-check.is-checked {
+  background: var(--primary, #52b788);
+  border-color: var(--primary, #52b788);
+  color: #08120c;
+}
+
+.calendar-meal-check.is-checked:hover {
+  background: #67c79a;
+  border-color: #67c79a;
+}
+
+.calendar-meal-item.is-done {
+  background: rgba(255, 255, 255, 0.02);
+  border-color: rgba(255, 255, 255, 0.07);
+  border-left-color: rgba(82, 183, 136, 0.45);
+  opacity: 0.72;
+}
+
+.calendar-meal-item.is-done .calendar-meal-name {
+  text-decoration: line-through;
+  text-decoration-thickness: 1.5px;
+  color: var(--muted);
+}
+
+.calendar-meal-item.is-done .calendar-slot-tag {
+  opacity: 0.75;
+}
+
+.calendar-done-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--primary, #52b788);
 }

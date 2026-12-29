@@ -726,7 +726,14 @@ window.__SPIZARNIA_BOOTED__ = true;
   let toastUndoHandler = null;
   const pendingCloudImageDeletes = new Set();
   let cloudImageCleanupTimer = null;
-  function askDialog({ message, withInput = false, okLabel = "OK", cancelLabel = "Anuluj", danger = false }) {
+  function askDialog({
+    message,
+    withInput = false,
+    okLabel = "OK",
+    altLabel = "",
+    cancelLabel = "Anuluj",
+    danger = false
+  }) {
   return new Promise((resolve) => {
     const wrap = document.createElement("div");
     wrap.className = "ask-dialog-backdrop";
@@ -745,16 +752,26 @@ window.__SPIZARNIA_BOOTED__ = true;
       box.appendChild(input);
     }
     const row = document.createElement("div");
-    row.className = "ask-dialog-actions";
+    row.className = altLabel ? "ask-dialog-actions is-stacked" : "ask-dialog-actions";
     const cancel = document.createElement("button");
     cancel.type = "button";
     cancel.className = "btn";
+    cancel.dataset.askCancel = "1";
     cancel.textContent = cancelLabel;
     const ok = document.createElement("button");
     ok.type = "button";
     ok.className = "btn " + (danger ? "btn-danger" : "btn-primary");
     ok.textContent = okLabel;
-    row.append(cancel, ok);
+    if (altLabel) {
+      const alt = document.createElement("button");
+      alt.type = "button";
+      alt.className = "btn btn-secondary";
+      alt.textContent = altLabel;
+      row.append(ok, alt, cancel);
+      alt.addEventListener("click", () => done("alt"));
+    } else {
+      row.append(cancel, ok);
+    }
     box.appendChild(row);
     wrap.appendChild(box);
     document.body.appendChild(wrap);
@@ -763,7 +780,7 @@ window.__SPIZARNIA_BOOTED__ = true;
       resolve(val);
     };
     cancel.addEventListener("click", () => done(withInput ? null : false));
-    ok.addEventListener("click", () => done(withInput ? input.value : true));
+    ok.addEventListener("click", () => done(withInput ? input.value : altLabel ? "ok" : true));
     wrap.addEventListener("click", (ev) => {
       if (ev.target === wrap) done(withInput ? null : false);
     });
@@ -1098,7 +1115,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     }
 
     // Cancel any open transient confirmation/prompt dialog cleanly without also navigating underneath
-    const askCancelBtn = document.querySelector(".ask-dialog .ask-dialog-actions .btn");
+    const askCancelBtn = document.querySelector(".ask-dialog [data-ask-cancel='1'], .ask-dialog .ask-dialog-actions .btn");
     if (askCancelBtn) {
       askCancelBtn.click();
       try {
@@ -1424,8 +1441,12 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
 
     const prepBar = document.getElementById("pantry-prep-reminders");
     if (prepBar) {
-      const planCount = (state.mealPlan || []).length;
-      const notes = (state.mealPlan || []).filter((m) => m.prepNote && m.prepNote.trim() && !m.prepDone);
+      const todayIsoForPlan = getDateStrWithOffset(0);
+      const activePlanItems = (state.mealPlan || []).filter(
+        (m) => !m.done && getMealPlanItemDateStr(m) >= todayIsoForPlan
+      );
+      const planCount = activePlanItems.length;
+      const notes = activePlanItems.filter((m) => m.prepNote && m.prepNote.trim() && !m.prepDone);
       const defrostList = getDefrostReminders();
       if (planCount === 0 && notes.length === 0 && defrostList.length === 0) {
         prepBar.classList.add("hidden");
@@ -2420,14 +2441,18 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
   let calendarExpanded = true;
 
   function renderMealPlan() {
+    const todayStr = getDateStrWithOffset(0);
     const weekDays = getWeekDays(calendarWeekOffset);
     const weekDatesSet = new Set(weekDays.map((d) => d.dateStr));
     const weekItems = (state.mealPlan || []).filter((item) => weekDatesSet.has(getMealPlanItemDateStr(item)));
 
-    // Update top subnav count pill even if another sub-tab is active
+    // Update top subnav count pill even if another sub-tab is active (only remaining today/future meals)
     const thisWeekDays = calendarWeekOffset === 0 ? weekDays : getWeekDays(0);
     const thisWeekSet = new Set(thisWeekDays.map((d) => d.dateStr));
-    const thisWeekCount = (state.mealPlan || []).filter((item) => thisWeekSet.has(getMealPlanItemDateStr(item))).length;
+    const thisWeekCount = (state.mealPlan || []).filter((item) => {
+      const dStr = getMealPlanItemDateStr(item);
+      return thisWeekSet.has(dStr) && !item.done && dStr >= todayStr;
+    }).length;
     const planCountPill = document.getElementById("recipes-plan-count-pill");
     if (planCountPill) {
       planCountPill.textContent = String(thisWeekCount);
@@ -2438,16 +2463,18 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     if (!box) return;
     box.classList.remove("hidden");
 
-    const weekHasRecipes = weekItems.some((item) => Boolean(item.recipeId));
-    const combinedMissing = evaluateMealPlan(weekItems);
+    const activeWeekItems = weekItems.filter((item) => !item.done && getMealPlanItemDateStr(item) >= todayStr);
+    const weekHasRecipes = activeWeekItems.some((item) => Boolean(item.recipeId));
+    const combinedMissing = evaluateMealPlan(activeWeekItems);
     const rangeLabel = `${weekDays[0].shortDate} – ${weekDays[6].shortDate}`;
     const plannedCount = weekItems.length;
+    const doneInWeekCount = weekItems.filter((item) => Boolean(item.done)).length;
 
     const shopBtnHtml = weekHasRecipes
       ? `<button type="button" class="btn ${combinedMissing.length > 0 ? "btn-primary" : "btn-secondary"}" id="btn-plan-to-shop">
           ${combinedMissing.length > 0 ? `🛒 Wyślij braki na Zakupy (${combinedMissing.length})` : "✅ Masz składniki na ten tydzień"}
         </button>`
-      : `<button type="button" class="btn btn-secondary" id="btn-plan-to-shop" disabled title="Zaplanuj przepis z bazy, aby policzyć braki">🛒 Braki z planu (0)</button>`;
+      : `<button type="button" class="btn btn-secondary" id="btn-plan-to-shop" disabled title="Zaplanuj nadchodzący przepis z bazy, aby policzyć braki">🛒 Braki z planu (0)</button>`;
 
     const slotOrder = { sniadanie: 0, obiad: 1, przekaska: 2, kolacja: 3 };
     const getSlotMeta = (slotId) => MEAL_SLOTS.find((s) => s.id === slotId) || MEAL_SLOTS[1];
@@ -2464,16 +2491,21 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
                 .map((item) => {
                   const rec = item.recipeId ? state.recipes.find((r) => r.id === item.recipeId) : null;
                   const isIdea = !item.recipeId;
+                  const isDone = Boolean(item.done);
                   const title = isIdea ? item.customTitle || "Pomysł na posiłek" : rec ? rec.name : "Usunięty przepis";
                   const slotMeta = getSlotMeta(item.slot || "obiad");
                   const icon = isIdea ? "💡" : "📖";
+                  const doneHtml = isDone ? `<span class="calendar-done-badge">✓ Zrobione</span>` : "";
                   const whoHtml = item.memberName ? `<span>👤 ${escapeHtml(item.memberName)}</span>` : "";
-                  const noteHtml = item.prepNote ? `<span class="plan-note-badge">🔔 ${escapeHtml(item.prepNote)}</span>` : "";
+                  const noteHtml =
+                    item.prepNote && !isDone ? `<span class="plan-note-badge">🔔 ${escapeHtml(item.prepNote)}</span>` : "";
                   const convertBtn = isIdea
-                    ? `<button type="button" class="link-mini-btn" data-action="cal-to-recipe" data-plan-id="${item.id}" title="Zamień ten pomysł na pełny przepis">📖 Zrób przepis</button>`
+                    ? !isDone
+                      ? `<button type="button" class="link-mini-btn" data-action="cal-to-recipe" data-plan-id="${item.id}" title="Zamień ten pomysł na pełny przepis">📖 Zrób przepis</button>`
+                      : ""
                     : `<span class="plan-open-hint">Otwórz →</span>`;
                   return `
-                    <div class="calendar-meal-item ${isIdea ? "is-idea" : "is-recipe"}" data-plan-id="${item.id}" data-rec-id="${item.recipeId || ""}">
+                    <div class="calendar-meal-item ${isIdea ? "is-idea" : "is-recipe"} ${isDone ? "is-done" : ""}" data-plan-id="${item.id}" data-rec-id="${item.recipeId || ""}">
                       <div class="calendar-meal-slot-row">
                         <span class="calendar-slot-tag">${slotMeta.icon} ${slotMeta.label}</span>
                         <div class="calendar-item-btns">
@@ -2482,21 +2514,25 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
                         </div>
                       </div>
                       <div class="calendar-meal-top">
+                        <button type="button" class="calendar-meal-check ${isDone ? "is-checked" : ""}" data-action="toggle-plan-done" data-plan-id="${item.id}" title="${isDone ? "Cofnij wykreślenie posiłku" : "Oznacz posiłek jako zrobiony"}" aria-pressed="${isDone ? "true" : "false"}">${isDone ? "✓" : ""}</button>
                         <span class="calendar-meal-name">${icon} ${escapeHtml(title)}</span>
                       </div>
-                      ${whoHtml || noteHtml || convertBtn ? `<div class="calendar-meal-meta">${whoHtml}${noteHtml}${convertBtn}</div>` : ""}
+                      ${doneHtml || whoHtml || noteHtml || convertBtn ? `<div class="calendar-meal-meta">${doneHtml}${whoHtml}${noteHtml}${convertBtn}</div>` : ""}
                     </div>
                   `;
                 })
                 .join("");
 
         return `
-          <div class="calendar-day-card ${dayObj.isToday ? "is-today" : ""}">
+          <div class="calendar-day-card ${dayObj.isToday ? "is-today" : ""} ${dayObj.isPast ? "is-past" : ""}">
             <div class="calendar-day-top">
               <div class="calendar-day-title">
-                <strong>${dayObj.fullName}</strong>
-                <span class="muted" style="font-weight:500">${dayObj.shortDate}</span>
+                <span class="calendar-day-name-text">
+                  <strong>${dayObj.fullName}</strong>
+                  <span class="muted" style="font-weight:500">${dayObj.shortDate}</span>
+                </span>
                 ${dayObj.isToday ? `<span class="calendar-today-dot">Dziś</span>` : ""}
+                ${dayObj.isPast ? `<span class="calendar-past-dot">Minął</span>` : ""}
               </div>
               <button type="button" class="calendar-add-btn" data-action="cal-add-day" data-date="${dayObj.dateStr}" title="Zaplanuj posiłek na ${dayObj.fullName}">+ Dodaj posiłek</button>
             </div>
@@ -2507,6 +2543,10 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       .join("");
 
     const defrostPlanHtml = renderDefrostRemindersHtml(getDefrostReminders());
+    const doneSummarySuffix =
+      doneInWeekCount > 0
+        ? ` · ✅ ${doneInWeekCount} ${pluralizePl(doneInWeekCount, "zrobiony", "zrobione", "zrobionych")}`
+        : "";
 
     box.innerHTML = `
       <div class="plan-dedicated-shell">
@@ -2515,7 +2555,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
             <button type="button" class="btn btn-sm btn-secondary" id="btn-cal-prev" title="Poprzedni tydzień">◀</button>
             <div class="plan-week-title">
               <strong>${calendarWeekOffset === 0 ? "Ten tydzień" : calendarWeekOffset === 1 ? "Przyszły tydzień" : "Wybrany tydzień"}</strong>
-              <span class="muted">${rangeLabel} · ${plannedCount} ${pluralizePl(plannedCount, "posiłek", "posiłki", "posiłków")}</span>
+              <span class="muted">${rangeLabel} · ${plannedCount} ${pluralizePl(plannedCount, "posiłek", "posiłki", "posiłków")}${doneSummarySuffix}</span>
             </div>
             <button type="button" class="btn btn-sm btn-secondary" id="btn-cal-next" title="Następny tydzień">▶</button>
             ${calendarWeekOffset !== 0 ? `<button type="button" class="btn btn-sm btn-secondary" id="btn-cal-today">Wróć do dziś</button>` : ""}
@@ -8450,30 +8490,39 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
           : "Braki są już na liście zakupów"
       );
     } else if (action === "cook-recipe") {
-      const targetPortions = getTargetPortions(recipe);
-      const scale = targetPortions / (recipe.portions || 1);
-      const snapshotProducts = JSON.parse(JSON.stringify(state.products));
-      const snapshotMealPlan = JSON.parse(JSON.stringify(state.mealPlan));
-      const prevLastCooked = recipe.lastCookedAt || null;
-      const prevCookedCount = recipe.cookedCount || 0;
+      cookRecipeAndDeductStock(recipe);
+    }
+  });
 
-      (recipe.ingredients || []).forEach((ing) => {
-        const prod = resolveIngredientProd(ing);
-        if (!prod || prod.mode === "status" || ing.mode === "status" || ing.unit === "status") return;
-        deductProductStockForCooking(prod, (ing.amount || 1) * scale, ing.unit);
-      });
+  function cookRecipeAndDeductStock(recipe, { planItemId = null } = {}) {
+    if (!recipe) return;
+    const targetPortions = getTargetPortions(recipe);
+    const scale = targetPortions / (recipe.portions || 1);
+    const snapshotProducts = JSON.parse(JSON.stringify(state.products));
+    const snapshotMealPlan = JSON.parse(JSON.stringify(state.mealPlan));
+    const prevLastCooked = recipe.lastCookedAt || null;
+    const prevCookedCount = recipe.cookedCount || 0;
 
-      recipe.lastCookedAt = Date.now();
-      recipe.cookedCount = prevCookedCount + 1;
-      delete preppedIngsByRecipe[recipe.id];
-      delete doneStepsByRecipe[recipe.id];
+    (recipe.ingredients || []).forEach((ing) => {
+      const prod = resolveIngredientProd(ing);
+      if (!prod || prod.mode === "status" || ing.mode === "status" || ing.unit === "status") return;
+      deductProductStockForCooking(prod, (ing.amount || 1) * scale, ing.unit);
+    });
 
-      // Remove the most relevant matching entry from meal plan (prefer today, then earliest upcoming, else earliest)
+    recipe.lastCookedAt = Date.now();
+    recipe.cookedCount = prevCookedCount + 1;
+    delete preppedIngsByRecipe[recipe.id];
+    delete doneStepsByRecipe[recipe.id];
+
+    // Cross out the most relevant uncompleted matching entry in meal plan instead of deleting it
+    let planIdx = -1;
+    if (planItemId) {
+      planIdx = state.mealPlan.findIndex((m) => m.id === planItemId);
+    } else {
       const todayStr = getDateStrWithOffset(0);
       const matchingPlanEntries = state.mealPlan
         .map((m, idx) => ({ m, idx, dateStr: getMealPlanItemDateStr(m) || "9999-99-99" }))
-        .filter(({ m }) => m.recipeId === recipe.id);
-      let planIdx = -1;
+        .filter(({ m }) => m.recipeId === recipe.id && !m.done);
       if (matchingPlanEntries.length > 0) {
         const todayEntry = matchingPlanEntries.find((e) => e.dateStr === todayStr);
         if (todayEntry) {
@@ -8485,37 +8534,40 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
           if (upcoming.length > 0) {
             planIdx = upcoming[0].idx;
           } else {
-            matchingPlanEntries.sort((a, b) => a.dateStr.localeCompare(b.dateStr));
+            matchingPlanEntries.sort((a, b) => b.dateStr.localeCompare(a.dateStr));
             planIdx = matchingPlanEntries[0].idx;
           }
         }
       }
-      let removedFromPlan = false;
-      if (planIdx !== -1) {
-        state.mealPlan.splice(planIdx, 1);
-        removedFromPlan = true;
-      }
+    }
 
+    let markedInPlan = false;
+    if (planIdx !== -1 && state.mealPlan[planIdx]) {
+      state.mealPlan[planIdx].done = true;
+      state.mealPlan[planIdx].doneAt = Date.now();
+      state.mealPlan[planIdx].prepDone = true;
+      markedInPlan = true;
+    }
+
+    saveState();
+    renderAll();
+    const portionsText = `${formatNum(targetPortions)} ${formatPreparedPortionWord(targetPortions)}`;
+    const msg = markedInPlan
+      ? `Ugotowano „${recipe.name}” (${portionsText}) — wykreślono w planie`
+      : `Ugotowano „${recipe.name}” (${portionsText}) — rozliczono zapasy`;
+    const undoCookFn = () => {
+      state.products = snapshotProducts;
+      state.mealPlan = snapshotMealPlan;
+      recipe.lastCookedAt = prevLastCooked;
+      recipe.cookedCount = prevCookedCount;
+      closeModal("modal-leftover-portions");
       saveState();
       renderAll();
-      const portionsText = `${formatNum(targetPortions)} ${formatPreparedPortionWord(targetPortions)}`;
-      const msg = removedFromPlan
-        ? `Ugotowano „${recipe.name}” (${portionsText}) — zdjęto z planu`
-        : `Ugotowano „${recipe.name}” (${portionsText}) — rozliczono zapasy`;
-      const undoCookFn = () => {
-        state.products = snapshotProducts;
-        state.mealPlan = snapshotMealPlan;
-        recipe.lastCookedAt = prevLastCooked;
-        recipe.cookedCount = prevCookedCount;
-        closeModal("modal-leftover-portions");
-        saveState();
-        renderAll();
-        showToast("Cofnięto odjęcie składników");
-      };
-      openLeftoverPortionsModal(recipe, targetPortions, undoCookFn);
-      showToast(msg, undoCookFn);
-    }
-  });
+      showToast("Cofnięto ugotowanie i odjęcie składników");
+    };
+    openLeftoverPortionsModal(recipe, targetPortions, undoCookFn);
+    showToast(msg, undoCookFn);
+  }
 
   // Edit Shopping Item Modal
   function openShopItemModal(shopId) {
@@ -9640,8 +9692,62 @@ ${ctx}`;
     }
   });
 
-  document.getElementById("meal-plan-box").addEventListener("click", (e) => {
+  document.getElementById("meal-plan-box").addEventListener("click", async (e) => {
     if (handleDefrostActionClick(e)) return;
+    const toggleDoneBtn = e.target.closest("[data-action='toggle-plan-done']");
+    if (toggleDoneBtn) {
+      e.stopPropagation();
+      const planId = toggleDoneBtn.dataset.planId;
+      const item = (state.mealPlan || []).find((m) => m.id === planId);
+      if (!item) return;
+
+      if (item.done) {
+        item.done = false;
+        delete item.doneAt;
+        saveState();
+        renderAll();
+        showToast("Przywrócono posiłek w planie");
+        return;
+      }
+
+      const rec = item.recipeId ? state.recipes.find((r) => r.id === item.recipeId) : null;
+      const title = rec ? rec.name : item.customTitle || "Posiłek";
+      const markPlanOnlyDone = () => {
+        const prevPrepDone = Boolean(item.prepDone);
+        item.done = true;
+        item.doneAt = Date.now();
+        item.prepDone = true;
+        saveState();
+        renderAll();
+        showToast(`✅ Wykreślono „${title}” w planie`, () => {
+          item.done = false;
+          delete item.doneAt;
+          item.prepDone = prevPrepDone;
+          saveState();
+          renderAll();
+          showToast("Cofnięto wykreślenie posiłku");
+        });
+      };
+
+      if (!rec) {
+        markPlanOnlyDone();
+        return;
+      }
+
+      const choice = await askDialog({
+        message: `Oznaczyć „${rec.name}” jako zrobione?\nCzy odjąć też składniki ze Spiżarni?`,
+        okLabel: "🍳 Wykreśl i odejmij składniki",
+        altLabel: "✓ Tylko wykreśl w planie",
+        cancelLabel: "Anuluj"
+      });
+      if (choice === "ok") {
+        cookRecipeAndDeductStock(rec, { planItemId: item.id });
+      } else if (choice === "alt") {
+        markPlanOnlyDone();
+      }
+      return;
+    }
+
     const toggleCal = e.target.closest("[data-action='toggle-calendar']");
     if (toggleCal) {
       calendarExpanded = !calendarExpanded;
@@ -9698,8 +9804,12 @@ ${ctx}`;
     }
 
     if (e.target.id === "btn-plan-to-shop") {
+      const todayStr = getDateStrWithOffset(0);
       const weekDatesSet = new Set(getWeekDays(calendarWeekOffset).map((d) => d.dateStr));
-      const weekItems = (state.mealPlan || []).filter((item) => weekDatesSet.has(getMealPlanItemDateStr(item)));
+      const weekItems = (state.mealPlan || []).filter((item) => {
+        const dStr = getMealPlanItemDateStr(item);
+        return weekDatesSet.has(dStr) && !item.done && dStr >= todayStr;
+      });
       const missing = evaluateMealPlan(weekItems);
       let added = 0;
       missing.forEach((m) => {

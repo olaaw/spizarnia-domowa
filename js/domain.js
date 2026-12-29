@@ -1390,6 +1390,11 @@ export function normalizeState(raw) {
     if (!m.diet) m.diet = "standard";
   });
 
+  s.mealPlan.forEach((m) => {
+    if (!m || typeof m !== "object") return;
+    m.done = Boolean(m.done);
+  });
+
   return s;
 }
 
@@ -1961,7 +1966,7 @@ export function evaluateMealPlan(state, items = null) {
   const unlinkedTotals = new Map(); // normKey -> { name, category, unit, amount, isStatus }
 
   list.forEach((item) => {
-    if (!item.recipeId) return;
+    if (!item || item.done || !item.recipeId) return;
     const rec = recipes.find((r) => r.id === item.recipeId);
     if (!rec) return;
     (rec.ingredients || []).forEach((ing) => {
@@ -2329,7 +2334,7 @@ export function getDefrostReminders(state) {
 
   const targetItems = plan
     .map((item) => ({ item, dateStr: getMealPlanItemDateStr(item) }))
-    .filter(({ dateStr }) => dateStr === todayStr || dateStr === tomorrowStr)
+    .filter(({ item, dateStr }) => !item?.done && (dateStr === todayStr || dateStr === tomorrowStr))
     .sort((a, b) => {
       if (a.dateStr !== b.dateStr) return a.dateStr.localeCompare(b.dateStr);
       return (slotOrder[a.item.slot || "obiad"] ?? 1) - (slotOrder[b.item.slot || "obiad"] ?? 1);
