@@ -119,11 +119,36 @@ export function getGeminiModelChain(discoveredModels = null) {
   return merged.slice(0, 5);
 }
 
+function inferAiLoadingLabelFromParts(parts) {
+  const txt = (Array.isArray(parts) ? parts : [])
+    .map((p) => (typeof p?.text === "string" ? p.text.slice(0, 500) : ""))
+    .join(" ");
+  if (/paragon/i.test(txt)) return "Odczytuję produkty z paragonu…";
+  if (/4 ŚWIEŻE, RÓŻNORODNE/i.test(txt)) return "Szukam 4 pomysłowych dań…";
+  if (/WYBRANY POMYSŁ DO ROZPISANIA/i.test(txt)) return "Rozpisuję przepis krok po kroku…";
+  if (/gotowy, różnorodny, POMYSŁOWY i praktyczny jadłospis/i.test(txt)) return "Układam gotowy jadłospis…";
+  if (/makroskładniki|kcal/i.test(txt) && /porcj/i.test(txt) && txt.length < 1800) return "Przeliczam makro i kalorie…";
+  if (/Przerób|zmodyfikuj/i.test(txt)) return "Dopasowuję przepis z AI…";
+  if (/dzieci/i.test(txt) && /dodatek/i.test(txt)) return "Dobieram dodatek dla dzieci…";
+  if (/etykiet/i.test(txt)) return "Odczytuję etykietę produktu…";
+  if (/Krok \d+/i.test(txt)) return "Asystent gotowania odpowiada…";
+  if (/Odczytaj przepis/i.test(txt)) return "Odczytuję i porządkuję przepis…";
+  return "Asystent AI pracuje…";
+}
+
+function emitAiActivity(delta, label = "") {
+  if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+    window.dispatchEvent(new CustomEvent("spizarnia:ai-activity", { detail: { delta, label } }));
+  }
+}
+
 export async function callGeminiUnified(
   apiKey,
   parts,
-  { expectJson = true, temperature = 0.25, fast = true, thinkingBudget = null, timeoutMs = 45000 } = {}
+  { expectJson = true, temperature = 0.25, fast = true, thinkingBudget = null, timeoutMs = 45000, loadingLabel = "" } = {}
 ) {
+  emitAiActivity(1, loadingLabel || inferAiLoadingLabelFromParts(parts));
+  try {
   const discovered = await discoverGeminiFlashModels(apiKey);
   const models = getGeminiModelChain(discovered);
   const effectiveTimeoutMs = Math.max(15000, Number(timeoutMs) || 45000);
@@ -245,6 +270,9 @@ export async function callGeminiUnified(
   throw new Error(
     `${lastError}.${triedNote} Spróbuj ponownie za chwilę lub sprawdź modele w ⚙️ Ustawieniach.`
   );
+  } finally {
+    emitAiActivity(-1);
+  }
 }
 
 export async function testGeminiConnectionAndModels(apiKey) {

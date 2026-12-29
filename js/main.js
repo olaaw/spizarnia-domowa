@@ -1267,12 +1267,143 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     }
   }
 
+  // Global Elegant AI Top Loading Bar controller
+  let activeAiCallCount = 0;
+  let activeBgJobLoading = false;
+  let aiTopLoaderTimerId = null;
+  let aiTopLoaderHideId = null;
+  let aiTopLoaderStartedAt = 0;
+  let aiTopLoaderCustomLabel = "";
+
+  const AI_STAGE_SEQUENCES = {
+    receipt: [
+      "Rozszyfrowuję skróty sklepowe",
+      "Przeliczam wagi i gramatury",
+      "Dopasowuję produkty do Spiżarni",
+      "Sprawdzam listę zakupów"
+    ],
+    menu: [
+      "Analizuję zapasy i otwarte produkty",
+      "Dobieram różnorodne kuchnie i smaki",
+      "Układam posiłki na kolejne dni",
+      "Sumuję ewentualne braki zakupowe"
+    ],
+    ideas: [
+      "Sprawdzam otwarte produkty i terminy",
+      "Łączę składniki w 4 różne style kuchni",
+      "Dobieram sosy, przyprawy i chrupiące dodatki",
+      "Weryfikuję braki w Spiżarni"
+    ],
+    recipe: [
+      "Dobieram dokładne proporcje w g i ml",
+      "Sprawdzam dostępne przyprawy w Kuchni",
+      "Układam czytelne kroki przygotowania",
+      "Szacuję węglowodany i wskazówkę szefa kuchni"
+    ],
+    generic: [
+      "Analizuję dane Twojej kuchni",
+      "Przetwarzam zapytanie w modelu AI",
+      "Dopracowuję odpowiedź"
+    ]
+  };
+
+  function pickAiStageSequence(label) {
+    const l = String(label || "").toLowerCase();
+    if (l.includes("paragon")) return AI_STAGE_SEQUENCES.receipt;
+    if (l.includes("jadłospis") || l.includes("plan")) return AI_STAGE_SEQUENCES.menu;
+    if (l.includes("4 ") || l.includes("pomysł")) return AI_STAGE_SEQUENCES.ideas;
+    if (l.includes("przepis") || l.includes("rozpis")) return AI_STAGE_SEQUENCES.recipe;
+    return AI_STAGE_SEQUENCES.generic;
+  }
+
+  function syncAiTopLoaderTick() {
+    const loader = document.getElementById("ai-top-loader");
+    const fillEl = document.getElementById("ai-top-loader-fill");
+    const labelEl = document.getElementById("ai-top-loader-label");
+    const stageEl = document.getElementById("ai-top-loader-stage");
+    const timerEl = document.getElementById("ai-top-loader-timer");
+    if (!loader) return;
+
+    const elapsedMs = Math.max(0, Date.now() - aiTopLoaderStartedAt);
+    const elapsedSec = Math.max(1, Math.floor(elapsedMs / 1000) + 1);
+    // Smooth asymptotic curve: quickly reaches ~40%, glides toward 92% without freezing
+    const pct = Math.min(93, Math.round(10 + 83 * (1 - Math.exp(-elapsedMs / 6500))));
+    if (fillEl) fillEl.style.width = `${pct}%`;
+
+    const activeLabel = (bgAiJob?.status === "running" && bgAiJob.label) || aiTopLoaderCustomLabel || "AI szuka przepisu…";
+    if (labelEl) labelEl.textContent = activeLabel;
+
+    const stages = pickAiStageSequence(activeLabel);
+    const stageText = stages[Math.min(stages.length - 1, Math.floor(elapsedMs / 2600))] || stages[0];
+    if (stageEl) stageEl.textContent = stageText;
+    if (timerEl) timerEl.textContent = `${elapsedSec}s`;
+
+    // Sync inline modal progress captions as well so every visible bar feels alive
+    document.querySelectorAll(".ai-progress-caption").forEach((cap) => {
+      cap.textContent = `${stageText}… (${elapsedSec}s)`;
+    });
+  }
+
+  function refreshAiTopLoaderVisibility() {
+    const loader = document.getElementById("ai-top-loader");
+    const fillEl = document.getElementById("ai-top-loader-fill");
+    if (!loader) return;
+    const isBusy = activeAiCallCount > 0 || activeBgJobLoading;
+
+    if (isBusy) {
+      if (aiTopLoaderHideId) {
+        clearTimeout(aiTopLoaderHideId);
+        aiTopLoaderHideId = null;
+      }
+      if (!aiTopLoaderTimerId) {
+        aiTopLoaderStartedAt = Date.now();
+        loader.classList.remove("hidden", "is-finishing");
+        loader.setAttribute("aria-busy", "true");
+        if (fillEl) fillEl.style.width = "10%";
+        syncAiTopLoaderTick();
+        aiTopLoaderTimerId = setInterval(syncAiTopLoaderTick, 250);
+      } else {
+        syncAiTopLoaderTick();
+      }
+    } else if (aiTopLoaderTimerId) {
+      clearInterval(aiTopLoaderTimerId);
+      aiTopLoaderTimerId = null;
+      if (fillEl) fillEl.style.width = "100%";
+      loader.classList.add("is-finishing");
+      loader.setAttribute("aria-busy", "false");
+      aiTopLoaderHideId = setTimeout(() => {
+        loader.classList.add("hidden");
+        loader.classList.remove("is-finishing");
+        if (fillEl) fillEl.style.width = "0%";
+        document.querySelectorAll(".ai-progress-caption").forEach((cap) => {
+          cap.textContent = "AI pracuje…";
+        });
+        aiTopLoaderHideId = null;
+      }, 360);
+    }
+  }
+
+  window.addEventListener("spizarnia:ai-activity", (e) => {
+    const delta = Number(e.detail?.delta) || 0;
+    if (e.detail?.label) aiTopLoaderCustomLabel = e.detail.label;
+    activeAiCallCount = Math.max(0, activeAiCallCount + delta);
+    if (activeAiCallCount === 0 && !activeBgJobLoading) {
+      aiTopLoaderCustomLabel = "";
+    }
+    refreshAiTopLoaderVisibility();
+  });
+
   function startBgAiJob(targetModal, label, readyLabel) {
     bgAiJob = { targetModal, status: "running", label, readyLabel };
+    activeBgJobLoading = true;
+    if (label) aiTopLoaderCustomLabel = label;
     updateBgAiPill();
+    refreshAiTopLoaderVisibility();
   }
 
   function finishBgAiJob(targetModal, ok = true, { forcePill = false } = {}) {
+    activeBgJobLoading = false;
+    refreshAiTopLoaderVisibility();
     if (!bgAiJob || bgAiJob.targetModal !== targetModal) return;
     const isTargetOpen = !forcePill && isBgTargetVisible(targetModal);
     if (isTargetOpen) {

@@ -1934,6 +1934,12 @@
             <p class="muted" id="receipt-loading-sub">
               Tłumaczę skróty sklepowe, przeliczam gramatury i dopasowuję do Twojej Spiżarni oraz listy zakupów. Możesz zaczekać chwilę albo zamknąć okno — AI dokończy w tle.
             </p>
+            <div class="ai-progress-wrap" role="progressbar" aria-label="Odczytywanie paragonu" aria-busy="true">
+              <div class="ai-progress-track">
+                <div class="ai-progress-bar"></div>
+              </div>
+              <span class="ai-progress-caption">AI analizuje paragon…</span>
+            </div>
           </div>
         </div>
 
@@ -2040,6 +2046,21 @@
           <button type="submit" class="btn btn-primary" id="btn-leftover-submit">🍲 Odłóż porcje</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- Global Elegant AI Top Loading Bar -->
+  <div id="ai-top-loader" class="ai-top-loader hidden" role="status" aria-live="polite" aria-busy="false">
+    <div class="ai-top-loader-rail">
+      <div id="ai-top-loader-fill" class="ai-top-loader-fill"></div>
+    </div>
+    <div class="ai-top-loader-badge">
+      <span class="ai-top-loader-spark" aria-hidden="true">✦</span>
+      <div class="ai-top-loader-copy">
+        <span id="ai-top-loader-label" class="ai-top-loader-label">AI szuka przepisu…</span>
+        <span id="ai-top-loader-stage" class="ai-top-loader-stage">Sprawdzam zapasy w Spiżarni</span>
+      </div>
+      <span id="ai-top-loader-timer" class="ai-top-loader-timer">1s</span>
     </div>
   </div>
 
