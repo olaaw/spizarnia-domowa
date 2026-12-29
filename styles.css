@@ -4067,10 +4067,27 @@ body {
 .modal-ai-card {
   max-width: 650px;
   height: min(88vh, 780px);
+  height: min(88dvh, 780px);
   max-height: 92vh;
+  max-height: 92dvh;
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+#modal-meal-menu .modal-ai-card,
+#modal-cook-assistant .modal-ai-card {
+  height: auto;
+  max-height: 90vh;
+  max-height: min(90dvh, 820px);
+}
+
+.modal-ai-card > .modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
 }
 
 .ai-header-controls {
@@ -4635,8 +4652,9 @@ body {
 
 /* Full Meal Menu Generator */
 .menu-gen-result {
-  margin-top: 14px;
-  padding-top: 14px;
+  margin-top: 0;
+  padding-top: 12px;
+  padding-bottom: 6px;
   border-top: 1px solid var(--border);
 }
 
@@ -5514,7 +5532,7 @@ body {
   gap: 10px;
   flex-wrap: wrap;
   padding: 9px 12px;
-  margin-bottom: 10px;
+  margin-bottom: 0;
   border-radius: 12px;
   background: var(--surface-2);
   border: 1px solid var(--border);

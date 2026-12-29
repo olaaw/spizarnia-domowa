@@ -11821,6 +11821,8 @@ ${ctx}`;
       </div>
       <div class="menu-days-stack">${daysHtml}</div>
     `;
+    const bodyEl = resEl.closest(".modal-body");
+    if (bodyEl) bodyEl.scrollTop = 0;
   }
 
   document.getElementById("btn-generate-full-menu")?.addEventListener("click", async () => {
