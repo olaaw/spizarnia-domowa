@@ -1020,10 +1020,15 @@
         </div>
         <hr class="divider" />
         <div class="family-settings-box">
-          <h4>🧹 Porządek w Spiżarni (puste produkty ze stanem 0)</h4>
-          <p class="field-hint">Dawne importy przepisów mogły utworzyć w Spiżarni puste karty ze stanem 0 (bez progu alertu). Możesz bezpiecznie przejrzeć listę i je usunąć — nazwy składników w przepisach zostaną zachowane.</p>
+          <h4>🧹 Porządek w Spiżarni (puste produkty i jednostki)</h4>
+          <p class="field-hint">Dawne importy przepisów mogły utworzyć puste karty ze stanem 0, a starsze paragony mogły zapisać nielogiczne jednostki (np. „510 szt. gruszek”, „1520 g kurczaka”, „1 szt. pekanów”).</p>
+          <div id="unit-cleanup-summary" class="field-hint" style="margin-bottom:6px;"></div>
+          <div style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+            <button type="button" class="btn btn-sm btn-secondary" id="btn-open-unit-cleanup">⚖️ Napraw nielogiczne jednostki</button>
+            <button type="button" class="btn btn-sm btn-secondary" id="btn-open-zero-cleanup">🧹 Przejrzyj puste produkty (stan 0)</button>
+          </div>
+          <div id="unit-cleanup-box" class="zero-cleanup-box hidden"></div>
           <div id="zero-stock-cleanup-summary" class="field-hint" style="margin-bottom:6px;"></div>
-          <button type="button" class="btn btn-sm btn-secondary" id="btn-open-zero-cleanup">🧹 Przejrzyj puste produkty (stan 0)</button>
           <div id="zero-stock-cleanup-box" class="zero-cleanup-box hidden"></div>
         </div>
         <hr class="divider" />
@@ -1648,6 +1653,13 @@
               <button type="button" class="chip active" data-menu-scope="missing_dinners">🧩 Brakujące obiady w tygodniu</button>
               <button type="button" class="chip" data-menu-scope="day">📅 Cały 1 dzień</button>
               <button type="button" class="chip" data-menu-scope="week">🗓️ Pełny tydzień (7 dni)</button>
+            </div>
+          </div>
+          <div class="filter-drawer-row" style="margin-top:8px;">
+            <span class="filter-drawer-label">Styl dań</span>
+            <div class="filter-chips" id="menu-style-chips">
+              <button type="button" class="chip active" data-menu-style="surprise">✨ Zaskocz mnie / Pomysłowe</button>
+              <button type="button" class="chip" data-menu-style="classic">🏠 Klasyczne domowe</button>
             </div>
           </div>
           <div class="filter-drawer-row" style="margin-top:8px;">

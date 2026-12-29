@@ -104,7 +104,8 @@ const DEFAULT_PACKAGE_RULES = [
   { re: /\berytrytol\b|\bksylitol\b/, amount: 500, unit: "g" },
   { re: /\bcukier\b/, amount: 1000, unit: "g" },
   { re: /\bkakao\b/, amount: 100, unit: "g" },
-  { re: /\bwiorki\s+kokos|\bmigdal|\borzech/, amount: 200, unit: "g" },
+  { re: /\bwiorki\s+kokos|\bmigdal|\borzech|\bpekan|\bnerkowc|\bpistacj|\blaskow|\bwlosk|\bpestk|\bnasion|\bchia\b|\bsiemi[eę]|\bsezam|\bmak\b|\bslonecznik|\bdyni/, amount: 150, unit: "g" },
+  { re: /\bbieluch\b|\balmette\b|\bphiladelphi|\bserek\s+smietank/, amount: 150, unit: "g" },
   { re: /\bboczek\b|\bszynk|\bwedlin|\bsalami\b/, amount: 150, unit: "g" },
   { re: /\bkielbas/, amount: 300, unit: "g" },
   { re: /\bparowk/, amount: 250, unit: "g" },
@@ -684,6 +685,51 @@ export function splitRecipeSteps(notesText) {
     .filter(Boolean);
 }
 
+/**
+ * Scales ingredient quantities inside a recipe step text (e.g. "60 g mąki", "2 szt. jajek", "50 ml śmietanki 30%")
+ * while leaving times (min, godz, sek), temperatures (°C, stopni), percentages (30%), and dimensions (cm) untouched.
+ */
+export function scaleRecipeStepText(stepText, scaleFactor) {
+  const text = String(stepText || "");
+  if (!text || !Number.isFinite(scaleFactor) || Math.abs(scaleFactor - 1) < 0.001) {
+    return text;
+  }
+
+  const formatScaled = (val, unitLower) => {
+    const raw = val * scaleFactor;
+    if (unitLower === "g" || unitLower === "ml") {
+      if (raw >= 10) return formatNum(Math.round(raw));
+      return formatNum(Math.round(raw * 2) / 2);
+    }
+    if (unitLower === "kg" || unitLower === "l") {
+      return formatNum(Math.round(raw * 100) / 100);
+    }
+    // szt., ząbki, plastry, garści, pęczki
+    if (raw >= 4) return formatNum(Math.round(raw * 2) / 2);
+    return formatNum(Math.round(raw * 4) / 4);
+  };
+
+  // Match number (or range like 2-3) followed by culinary quantity unit, excluding %, °, min/godz/cm/lat
+  const qtyRegex =
+    /(^|[^\p{L}\d°%])(\d+(?:[.,]\d+)?)(?:\s*([-–])\s*(\d+(?:[.,]\d+)?))?(\s*)(kg|g|ml|l(?!\.)|szt\.?|sztuk[aię]?|ząb(?:ek|ki|ków)|plastr(?:y|ów|ek)?|garś(?:ć|ci)|pęcz(?:ek|ki|ków))(?![\p{L}\d°%])/giu;
+
+  return text.replace(qtyRegex, (match, prefix, n1Str, dash, n2Str, space, unit) => {
+    const uLower = unit.toLowerCase();
+    // Extra safety: don't touch "g" if somehow part of something weird, already guarded by lookahead
+    const n1 = Number(String(n1Str).replace(",", "."));
+    if (!Number.isFinite(n1) || n1 <= 0) return match;
+    const s1 = formatScaled(n1, uLower);
+    if (n2Str) {
+      const n2 = Number(String(n2Str).replace(",", "."));
+      if (Number.isFinite(n2) && n2 > 0) {
+        const s2 = formatScaled(n2, uLower);
+        return `${prefix}${s1}${dash}${s2}${space}${unit}`;
+      }
+    }
+    return `${prefix}${s1}${space}${unit}`;
+  });
+}
+
 export function formatRelativeCookedDate(ts) {
   if (!ts) return "";
   const dt = new Date(Number(ts));
@@ -697,4 +743,98 @@ export function formatRelativeCookedDate(ts) {
   if (diffDays === 1) return "wczoraj";
   if (diffDays < 7) return `${diffDays} dni temu`;
   return dt.toLocaleDateString("pl-PL", { day: "2-digit", month: "2-digit", year: "numeric" });
+}
+
+const LOOSE_PRODUCE_RE =
+  /\b(mandarynk|gruszk|jablk|banan|pomarancz|winogron|sliwk|brzoskw|nektarynk|truskawk|czere|wisni|malin|borowk|ziemniak|marchew|cebul|pomidor|ogork|papryk|burak|cukini|dyni|kapust|brokul|kalafior|por\b|seler|pietruszk|batat|pieczyw|pieczark)/i;
+
+const DRY_WEIGHT_GOODS_RE =
+  /\b(pekan|orzech|migdal|nerkowc|pistacj|pestk|nasion|chia|siemie|sezam|platki|maka|kasza|ryz|erytrytol|ksylitol|cukier|kakao|wiorki|bakali|rodzynk|zurawin|daktyl|morel.*susz|sliwk.*susz|makaron)/i;
+
+const NON_WEIGHT_SMALL_COUNT_RE =
+  /\b(jajk|tabletk|kapsulk|plastr|wacik|chusteczk|patyczk|rekawicz|worek|worki|papier|saszetk|bateri|zmywak|gabk|kapsuł)/i;
+
+/**
+ * Normalizes unit and amount for receipt OCR items and pantry unit diagnostics.
+ * - Guards against absurd "szt." (e.g. 510 szt. gruszek -> 0.51 kg).
+ * - Converts >= 1000 g -> kg, >= 1000 ml -> l, and loose produce >= 300 g -> kg.
+ * - Converts nuts/flours/dry goods from "1 szt." into grams using packageAmount or default package size.
+ */
+export function normalizeSmartUnitAndAmount({
+  name = "",
+  category = "",
+  amount = 1,
+  unit = "szt.",
+  packageAmount = null,
+  packageUnit = null,
+  rawLine = ""
+} = {}) {
+  let amt = Number(amount);
+  if (!Number.isFinite(amt) || amt <= 0) amt = 1;
+  let u = unit || "szt.";
+  let pkgAmt = Number(packageAmount) > 0 ? Number(packageAmount) : null;
+  let pkgUnit = pkgAmt && ["g", "kg", "ml", "l"].includes(packageUnit) ? packageUnit : null;
+
+  const n = normSimple(name);
+  const catN = normSimple(category);
+  const rawN = normSimple(rawLine);
+  const isNonWeightCount = NON_WEIGHT_SMALL_COUNT_RE.test(n) || catN === "apteczka" || catN === "chemia";
+  const isLooseProduce =
+    LOOSE_PRODUCE_RE.test(n) || catN === "owoce" || catN === "warzywa" || catN === "warzywa i owoce";
+  const isDryWeight = DRY_WEIGHT_GOODS_RE.test(n);
+
+  // 1. Guard against absurd "szt." from misread grams on receipt (e.g. "gruszki 510 szt.")
+  if (u === "szt." && !isNonWeightCount && amt >= 25) {
+    const rawLooksWeighted = /\b(kg|g)\b|\d+[.,]\d{2,3}/.test(rawN);
+    if (isLooseProduce || isDryWeight || catN.includes("mieso") || catN.includes("wedlin") || catN.includes("nabial") || rawLooksWeighted) {
+      u = "g";
+    }
+  }
+
+  // 2. Nuts, flours, seeds, dry goods saved as "1 szt." -> convert to grams so recipes never warn "Inna jednostka"
+  if (u === "szt." && isDryWeight) {
+    if (pkgAmt && (pkgUnit === "g" || pkgUnit === "kg")) {
+      const totalG = pkgUnit === "kg" ? amt * pkgAmt * 1000 : amt * pkgAmt;
+      amt = totalG;
+      u = "g";
+      pkgAmt = null;
+      pkgUnit = null;
+    } else {
+      const guessed = guessDefaultPackageSize(name, category);
+      if (guessed && (guessed.unit === "g" || guessed.unit === "kg")) {
+        const totalG = guessed.unit === "kg" ? amt * guessed.amount * 1000 : amt * guessed.amount;
+        amt = totalG;
+        u = "g";
+        pkgAmt = null;
+        pkgUnit = null;
+      }
+    }
+  }
+
+  // 3. Natural kg / l scaling: >= 1000 g -> kg, >= 1000 ml -> l, loose produce >= 300 g -> kg
+  if (u === "g" && (amt >= 1000 || (isLooseProduce && amt >= 300))) {
+    amt = Number((amt / 1000).toFixed(2));
+    u = "kg";
+  } else if (u === "ml" && amt >= 1000) {
+    amt = Number((amt / 1000).toFixed(2));
+    u = "l";
+  } else {
+    amt = Number(amt.toFixed(2));
+  }
+
+  return { amount: amt, unit: u, packageAmount: pkgAmt, packageUnit: pkgUnit };
+}
+
+/**
+ * Formats quantity nicely for display (e.g. 1520 g -> "1,52 kg", 1250 ml -> "1,25 l") without mutating stored data.
+ */
+export function formatDisplayQuantity(amount, unit) {
+  const num = Number(amount) || 0;
+  if (unit === "g" && num >= 1000) {
+    return `${formatNum(Number((num / 1000).toFixed(2)))} kg`;
+  }
+  if (unit === "ml" && num >= 1000) {
+    return `${formatNum(Number((num / 1000).toFixed(2)))} l`;
+  }
+  return `${formatNum(num)} ${unit || "szt."}`;
 }

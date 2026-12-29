@@ -29,6 +29,7 @@ import {
   escapeHtml,
   extractStepTimers,
   formatDateIsoLocal,
+  formatDisplayQuantity,
   formatNum,
   formatPortionWord,
   formatRelativeCookedDate,
@@ -40,12 +41,14 @@ import {
   getWeekDays,
   guessDefaultPackageSize,
   moveItemInArray,
+  normalizeSmartUnitAndAmount,
   normalizeText,
   normSimple,
   parseSingleIngredientInput,
   parseVoiceShoppingInput,
   pluralizePl,
   polishWordsMatch,
+  scaleRecipeStepText,
   splitRecipeSteps,
   tokenizeMeaningful,
   uid
@@ -246,6 +249,7 @@ window.__SPIZARNIA_BOOTED__ = true;
   let pantryCompactView = false;
   let recipeCompactView = false;
   let recipePortionsMap = {};
+  let lastRenderedRecipeId = null;
   let recipeEatersMap = {};
   let kidsAiSuggestionsMap = {};
   let pendingRecipeImages = []; // array of dataUrls (1-5)
@@ -3270,6 +3274,12 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       listEl.innerHTML = `${listHeaderHtml}<div class="recipe-group-grid">${sortedFiltered.map(renderCleanRecipeCard).join("")}</div>`;
     }
 
+    if (selectedRecipeId !== lastRenderedRecipeId) {
+      recipePortionsMap = {};
+      recipeEatersMap = {};
+      lastRenderedRecipeId = selectedRecipeId;
+    }
+
     if (!activeRecipe) {
       detailEl.classList.add("hidden");
       return;
@@ -3509,7 +3519,10 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
 
     const preppedSet = preppedIngsByRecipe[activeRecipe.id] || new Set();
     const doneStepsSet = doneStepsByRecipe[activeRecipe.id] || new Set();
-    const stepsArr = splitRecipeSteps(activeRecipe.notes);
+    const basePortions = Math.max(0.5, Number(activeRecipe.portions) || 1);
+    const stepScale = targetPortions / basePortions;
+    const isPortionsScaled = Math.abs(stepScale - 1) >= 0.01;
+    const stepsArr = splitRecipeSteps(activeRecipe.notes).map((s) => scaleRecipeStepText(s, stepScale));
     const hasAnyChecked = preppedSet.size > 0 || doneStepsSet.size > 0;
 
     const stepsSectionHtml =
@@ -3517,7 +3530,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
         ? `
           <div class="cook-steps-section">
             <div class="cook-steps-header">
-              <span>👩‍🍳 Przygotowanie</span>
+              <span>👩‍🍳 Przygotowanie${isPortionsScaled ? ` <span class="muted" style="font-weight:400; font-size:0.78rem;">(przeliczono na ${formatNum(targetPortions)} ${formatPortionWord(targetPortions)})</span>` : ""}</span>
               ${
                 hasAnyChecked
                   ? `<button type="button" class="link-mini-btn" data-action="reset-cook-progress" data-id="${activeRecipe.id}">Resetuj odhaczone</button>`
@@ -7676,7 +7689,10 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
   function openCookingAssistant(recipeId, startIdx = 0) {
     const rec = state.recipes.find((r) => r.id === recipeId);
     if (!rec) return;
-    const steps = splitRecipeSteps(rec.notes);
+    const targetPortions = getTargetPortions(rec);
+    const basePortions = Math.max(0.5, Number(rec.portions) || 1);
+    const stepScale = targetPortions / basePortions;
+    const steps = splitRecipeSteps(rec.notes).map((s) => scaleRecipeStepText(s, stepScale));
     if (steps.length === 0) {
       showToast("Ten przepis nie ma jeszcze wpisanych kroków przygotowania.");
       return;
@@ -9999,7 +10015,142 @@ ${ctx}`;
     }
   }
 
+  function findIllogicalUnitProducts() {
+    const issues = [];
+    (state.products || []).forEach((p) => {
+      if (p.mode !== "quantity" || p.isPreparedMeal) return;
+      const total = getTotalStock(p);
+      if (total <= 0) return;
+      const smart = normalizeSmartUnitAndAmount({
+        name: p.name,
+        category: p.category,
+        amount: total,
+        unit: p.unit,
+        packageAmount: p.packageAmount,
+        packageUnit: p.packageUnit
+      });
+      if (smart.unit !== p.unit) {
+        const factor = total > 0 ? smart.amount / total : 1;
+        issues.push({
+          product: p,
+          oldText: `${formatNum(total)} ${p.unit}`,
+          newText: `${formatNum(smart.amount)} ${smart.unit}`,
+          newUnit: smart.unit,
+          factor
+        });
+      }
+    });
+    return issues;
+  }
+
+  function renderUnitCleanupSettings(expandBox = false) {
+    const summaryEl = document.getElementById("unit-cleanup-summary");
+    const boxEl = document.getElementById("unit-cleanup-box");
+    const btnEl = document.getElementById("btn-open-unit-cleanup");
+    const issues = findIllogicalUnitProducts();
+
+    if (summaryEl) {
+      summaryEl.textContent =
+        issues.length === 0
+          ? "✅ Wszystkie jednostki w Spiżarni wyglądają logicznie."
+          : `⚖️ Wykryto ${issues.length} ${pluralizePl(issues.length, "produkt z nielogiczną jednostką", "produkty z nielogicznymi jednostkami", "produktów z nielogicznymi jednostkami")} (np. ${issues[0].product.name}: ${issues[0].oldText} → ${issues[0].newText}).`;
+    }
+    if (btnEl) {
+      btnEl.disabled = issues.length === 0;
+    }
+    if (!boxEl) return;
+    if (issues.length === 0 || !expandBox) {
+      boxEl.classList.add("hidden");
+      boxEl.innerHTML = "";
+      return;
+    }
+
+    boxEl.classList.remove("hidden");
+    boxEl.innerHTML = `
+      <div class="muted" style="font-size:0.8rem;">Zaznacz produkty, którym chcesz poprawić jednostkę i przeliczyć stan:</div>
+      <div class="zero-cleanup-list">
+        ${issues
+          .map(
+            (it) => `
+              <label class="zero-cleanup-item">
+                <input type="checkbox" class="unit-cleanup-cb" value="${escapeHtml(it.product.id)}" checked />
+                <span><strong>${escapeHtml(it.product.name)}</strong>: <span class="muted">${escapeHtml(it.oldText)}</span> → <strong>${escapeHtml(it.newText)}</strong></span>
+              </label>
+            `
+          )
+          .join("")}
+      </div>
+      <div style="display:flex; gap:6px; justify-content:flex-end;">
+        <button type="button" class="btn btn-sm btn-secondary" data-unit-act="cancel">Ukryj</button>
+        <button type="button" class="btn btn-sm btn-primary" data-unit-act="confirm">⚖️ Napraw zaznaczone</button>
+      </div>
+    `;
+  }
+
+  document.getElementById("btn-open-unit-cleanup")?.addEventListener("click", () => {
+    const box = document.getElementById("unit-cleanup-box");
+    const shouldOpen = box ? box.classList.contains("hidden") : true;
+    renderUnitCleanupSettings(shouldOpen);
+  });
+
+  document.getElementById("unit-cleanup-box")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-unit-act]");
+    if (!btn) return;
+    if (btn.dataset.unitAct === "cancel") {
+      renderUnitCleanupSettings(false);
+      return;
+    }
+    if (btn.dataset.unitAct === "confirm") {
+      const idsToFix = new Set(
+        Array.from(document.querySelectorAll("#unit-cleanup-box .unit-cleanup-cb:checked")).map((cb) => cb.value)
+      );
+      if (idsToFix.size === 0) {
+        showToast("Zaznacz przynajmniej jeden produkt do naprawy");
+        return;
+      }
+      const snapshotProducts = JSON.parse(JSON.stringify(state.products));
+      const issues = findIllogicalUnitProducts().filter((it) => idsToFix.has(it.product.id));
+      let fixed = 0;
+      issues.forEach((it) => {
+        const p = state.products.find((x) => x.id === it.product.id);
+        if (!p) return;
+        p.unit = it.newUnit;
+        if (p.stock && typeof p.stock === "object") {
+          Object.keys(p.stock).forEach((loc) => {
+            const v = Number(p.stock[loc]) || 0;
+            if (v > 0) {
+              p.stock[loc] = Number((v * it.factor).toFixed(2));
+            }
+          });
+        }
+        if (p.lowThreshold > 0) {
+          p.lowThreshold = Number((p.lowThreshold * it.factor).toFixed(2));
+        }
+        if (p.unit !== "szt.") {
+          p.packageAmount = null;
+          p.packageUnit = null;
+        }
+        fixed++;
+      });
+      saveState();
+      renderUnitCleanupSettings(false);
+      renderAll();
+      showToast(
+        `⚖️ Naprawiono jednostki dla ${fixed} ${pluralizePl(fixed, "produktu", "produktów", "produktów")}`,
+        () => {
+          state.products = snapshotProducts;
+          saveState();
+          renderUnitCleanupSettings(false);
+          renderAll();
+          showToast("Cofnięto zmianę jednostek");
+        },
+        "Cofnij"
+      );
+    }
+  });
+
   function renderZeroStockCleanupSettings(expandBox = false) {
+    renderUnitCleanupSettings(false);
     const summaryEl = document.getElementById("zero-stock-cleanup-summary");
     const boxEl = document.getElementById("zero-stock-cleanup-box");
     const btnEl = document.getElementById("btn-open-zero-cleanup");
@@ -11773,7 +11924,10 @@ ${ctx}`;
   // ============================================================================
   let menuGenScope = "missing_dinners";
   let menuGenSource = "mixed";
+  let menuGenStyle = "surprise";
   let lastGeneratedMenu = null;
+  let selectedMenuMealKeys = new Set();
+  let addedSingleMenuMealKeys = new Set();
 
   function buildMealMenuCollapsedSummary() {
     const scopeLabel =
@@ -11830,6 +11984,9 @@ ${ctx}`;
     document.querySelectorAll("#menu-source-chips .chip").forEach((c) => {
       c.classList.toggle("active", c.dataset.menuSource === menuGenSource);
     });
+    document.querySelectorAll("#menu-style-chips .chip").forEach((c) => {
+      c.classList.toggle("active", c.dataset.menuStyle === menuGenStyle);
+    });
   }
 
   function openMealMenuModal() {
@@ -11877,6 +12034,24 @@ ${ctx}`;
     syncMealMenuScopeFields();
   });
 
+  document.getElementById("menu-style-chips")?.addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-menu-style]");
+    if (!chip) return;
+    menuGenStyle = chip.dataset.menuStyle || "surprise";
+    syncMealMenuScopeFields();
+  });
+
+  function initMenuSelectionFromGenerated(menuObj) {
+    selectedMenuMealKeys = new Set();
+    addedSingleMenuMealKeys = new Set();
+    const days = Array.isArray(menuObj?.days) ? menuObj.days : [];
+    days.forEach((d, dIdx) => {
+      (d.meals || []).forEach((m, mIdx) => {
+        if (m?.title) selectedMenuMealKeys.add(`${dIdx}:${mIdx}`);
+      });
+    });
+  }
+
   function renderGeneratedMenuResult(menuObj) {
     const resEl = document.getElementById("menu-gen-result");
     if (!resEl || !menuObj) return;
@@ -11887,8 +12062,17 @@ ${ctx}`;
       slotMetaMap[s.id] = s;
     });
 
+    let totalMeals = 0;
+    days.forEach((d) => {
+      (d.meals || []).forEach((m) => {
+        if (m?.title) totalMeals++;
+      });
+    });
+    const selectedCount = selectedMenuMealKeys.size;
+    const allSelected = totalMeals > 0 && selectedCount >= totalMeals;
+
     const daysHtml = days
-      .map((d) => {
+      .map((d, dIdx) => {
         const meals = Array.isArray(d.meals) ? d.meals : [];
         return `
           <div class="menu-day-card">
@@ -11898,15 +12082,28 @@ ${ctx}`;
             </div>
             <div class="menu-meals-list">
               ${meals
-                .map((m) => {
+                .map((m, mIdx) => {
                   const sm = slotMetaMap[m.slot] || MEAL_SLOTS[1];
+                  const key = `${dIdx}:${mIdx}`;
+                  const isChecked = selectedMenuMealKeys.has(key);
+                  const isAddedSingle = addedSingleMenuMealKeys.has(key);
+                  const matchedRec = m.recipeId ? state.recipes.find((r) => r.id === m.recipeId) : null;
                   return `
-                    <div class="menu-meal-row">
-                      <span class="calendar-slot-tag">${sm.icon} ${sm.label}</span>
-                      <div class="menu-meal-info">
-                        <strong>${escapeHtml(m.title || "")}</strong>
-                        ${m.macrosSummary ? `<span class="muted" style="font-size:0.76rem;"> · ${escapeHtml(m.macrosSummary)}</span>` : ""}
-                        ${m.prepNote ? `<div class="muted" style="font-size:0.76rem;">🔔 ${escapeHtml(m.prepNote)}</div>` : ""}
+                    <div class="menu-meal-row ${isChecked ? "" : "is-unselected"}">
+                      <input type="checkbox" class="menu-meal-cb" data-menu-action="toggle-meal-cb" data-menu-key="${key}" ${isChecked ? "checked" : ""} aria-label="Wybierz posiłek" />
+                      <div class="menu-meal-main">
+                        <div class="menu-meal-top">
+                          <span class="calendar-slot-tag">${sm.icon} ${sm.label}</span>
+                          <div class="menu-meal-info">
+                            <strong>${escapeHtml(m.title || "")}</strong>
+                            ${m.macrosSummary ? `<span class="muted" style="font-size:0.76rem;"> · ${escapeHtml(m.macrosSummary)}</span>` : ""}
+                            ${m.prepNote ? `<div class="muted" style="font-size:0.76rem;">🔔 ${escapeHtml(m.prepNote)}</div>` : ""}
+                          </div>
+                        </div>
+                        <div class="menu-meal-item-actions">
+                          <button type="button" class="btn btn-xs btn-secondary" data-menu-action="expand-recipe" data-day-idx="${dIdx}" data-meal-idx="${mIdx}">${matchedRec ? "📖 Otwórz przepis" : "📖 Rozpisz przepis"}</button>
+                          <button type="button" class="btn btn-xs ${isAddedSingle ? "btn-secondary" : "btn-ghost"}" data-menu-action="add-single-cal" data-day-idx="${dIdx}" data-meal-idx="${mIdx}" ${isAddedSingle ? "disabled" : ""}>${isAddedSingle ? "✅ W planie" : "📅 Do planu"}</button>
+                        </div>
                       </div>
                     </div>
                   `;
@@ -11922,7 +12119,8 @@ ${ctx}`;
     resEl.innerHTML = `
       ${menuObj.summary ? `<p class="muted" style="margin:0 0 10px; font-size:0.86rem;">${escapeHtml(menuObj.summary)}</p>` : ""}
       <div class="menu-result-actions">
-        <button type="button" class="btn btn-sm btn-primary" id="btn-save-full-menu-cal">📅 Zapisz cały jadłospis do Kalendarza</button>
+        <button type="button" class="btn btn-sm btn-primary" id="btn-save-full-menu-cal" ${selectedCount === 0 ? "disabled" : ""}>📅 Zapisz wybrane do Kalendarza (${selectedCount})</button>
+        <button type="button" class="btn btn-sm btn-ghost" id="btn-toggle-all-menu-meals">${allSelected ? "☐ Odznacz wszystkie" : "☑️ Zaznacz wszystkie"}</button>
         ${
           missing.length > 0
             ? `<button type="button" class="btn btn-sm btn-secondary" id="btn-save-full-menu-shop">🛒 Dodaj braki do Zakupów (${missing.length})</button>`
@@ -11931,8 +12129,6 @@ ${ctx}`;
       </div>
       <div class="menu-days-stack">${daysHtml}</div>
     `;
-    const bodyEl = resEl.closest(".modal-body");
-    if (bodyEl) bodyEl.scrollTop = 0;
   }
 
   document.getElementById("btn-generate-full-menu")?.addEventListener("click", async () => {
@@ -11988,10 +12184,14 @@ ${ctx}`;
         targetDates,
         includeSnacks,
         ingredientSource: menuGenSource,
+        menuStyle: menuGenStyle,
         customHint
       });
       lastGeneratedMenu = res;
+      initMenuSelectionFromGenerated(res);
       renderGeneratedMenuResult(res);
+      const menuBodyEl = document.getElementById("menu-gen-result")?.closest(".modal-body");
+      if (menuBodyEl) menuBodyEl.scrollTop = 0;
       setMealMenuViewMode("result");
       ok = true;
     } catch (err) {
@@ -12018,7 +12218,17 @@ ${ctx}`;
     }
   });
 
-  document.getElementById("menu-gen-result")?.addEventListener("click", (e) => {
+  document.getElementById("menu-gen-result")?.addEventListener("change", (e) => {
+    const cb = e.target.closest("[data-menu-action='toggle-meal-cb']");
+    if (!cb || !lastGeneratedMenu) return;
+    const key = cb.dataset.menuKey;
+    if (!key) return;
+    if (cb.checked) selectedMenuMealKeys.add(key);
+    else selectedMenuMealKeys.delete(key);
+    renderGeneratedMenuResult(lastGeneratedMenu);
+  });
+
+  document.getElementById("menu-gen-result")?.addEventListener("click", async (e) => {
     if (e.target.id === "btn-retry-full-menu") {
       document.getElementById("btn-generate-full-menu")?.click();
       return;
@@ -12027,16 +12237,134 @@ ${ctx}`;
       setMealMenuViewMode("form");
       return;
     }
+    if (e.target.id === "btn-toggle-all-menu-meals" && lastGeneratedMenu?.days) {
+      let totalMeals = 0;
+      lastGeneratedMenu.days.forEach((d) => {
+        (d.meals || []).forEach((m) => {
+          if (m?.title) totalMeals++;
+        });
+      });
+      if (selectedMenuMealKeys.size >= totalMeals) {
+        selectedMenuMealKeys.clear();
+      } else {
+        lastGeneratedMenu.days.forEach((d, dIdx) => {
+          (d.meals || []).forEach((m, mIdx) => {
+            if (m?.title) selectedMenuMealKeys.add(`${dIdx}:${mIdx}`);
+          });
+        });
+      }
+      renderGeneratedMenuResult(lastGeneratedMenu);
+      return;
+    }
+
+    const singleCalBtn = e.target.closest("[data-menu-action='add-single-cal']");
+    if (singleCalBtn && lastGeneratedMenu?.days) {
+      const dIdx = Number(singleCalBtn.dataset.dayIdx);
+      const mIdx = Number(singleCalBtn.dataset.mealIdx);
+      const dayObj = lastGeneratedMenu.days[dIdx];
+      const mealObj = dayObj?.meals?.[mIdx];
+      if (!mealObj?.title) return;
+      const audVal = document.getElementById("menu-audience-select")?.value || "all";
+      const memberObj = state.familyMembers.find((m) => m.id === audVal);
+      const memberName = memberObj ? memberObj.name : "";
+      const dateStr = dayObj.dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dayObj.dateStr) ? dayObj.dateStr : getDateStrWithOffset(0);
+      const day = getPolishDayName(dateStr);
+      const matchedRec = mealObj.recipeId ? state.recipes.find((r) => r.id === mealObj.recipeId) : null;
+      state.mealPlan.push({
+        id: uid("mp"),
+        recipeId: matchedRec ? matchedRec.id : null,
+        customTitle: matchedRec ? "" : mealObj.title,
+        dateStr,
+        day,
+        slot: normalizeMealSlot(mealObj.slot, mealObj.title, matchedRec),
+        memberName,
+        prepNote: mealObj.prepNote || ""
+      });
+      addedSingleMenuMealKeys.add(`${dIdx}:${mIdx}`);
+      saveState();
+      calendarExpanded = true;
+      renderGeneratedMenuResult(lastGeneratedMenu);
+      renderAll();
+      showToast(
+        `📅 Dodano „${mealObj.title}” do Kalendarza (${day})`,
+        () => {
+          closeModal("modal-meal-menu");
+          focusMealPlanBox();
+        },
+        "Zobacz plan"
+      );
+      return;
+    }
+
+    const expandBtn = e.target.closest("[data-menu-action='expand-recipe']");
+    if (expandBtn && lastGeneratedMenu?.days) {
+      const dIdx = Number(expandBtn.dataset.dayIdx);
+      const mIdx = Number(expandBtn.dataset.mealIdx);
+      const dayObj = lastGeneratedMenu.days[dIdx];
+      const mealObj = dayObj?.meals?.[mIdx];
+      if (!mealObj?.title) return;
+
+      const matchedRec = mealObj.recipeId ? state.recipes.find((r) => r.id === mealObj.recipeId) : null;
+      if (matchedRec) {
+        closeModal("modal-meal-menu");
+        switchTab("recipes");
+        recipesSubTab = "cookbook";
+        selectedRecipeId = matchedRec.id;
+        renderRecipes();
+        return;
+      }
+
+      const apiKey = requireGeminiKeyOrOpenSettings();
+      if (!apiKey) return;
+      const origText = expandBtn.textContent;
+      expandBtn.disabled = true;
+      expandBtn.textContent = "⏳ Rozpisuję...";
+      startBgAiJob("modal-recipe", `Rozpisuję przepis: ${mealObj.title}...`, "📖 Przepis z jadłospisu gotowy");
+      let ok = false;
+      try {
+        const audVal = document.getElementById("menu-audience-select")?.value || "all";
+        const audInstr = getAiAudienceInstruction(audVal, { mode: "expand" });
+        const mealCat = mapSlotToMealCategoryName(normalizeMealSlot(mealObj.slot, mealObj.title, null));
+        const ideaPayload = {
+          title: mealObj.title,
+          mealCategory: mealCat,
+          prepNote: mealObj.prepNote || "",
+          macrosSummary: mealObj.macrosSummary || "",
+          isKeto: audVal === "diet_keto" ? true : audVal === "diet_standard" ? false : undefined
+        };
+        const generated = await callGeminiExpandIdeaToRecipe(apiKey, ideaPayload, {
+          audienceInstruction: audInstr,
+          ingredientSource: menuGenSource === "home" ? "home" : "mixed"
+        });
+        ok = true;
+        closeModal("modal-meal-menu");
+        openRecipeModal(null, { mealCategory: mealCat });
+        applyParsedRecipeToForm(
+          { ...generated, mealCategory: generated.mealCategory || mealCat },
+          `✨ Rozpisano „${mealObj.title}” — sprawdź i zapisz!`
+        );
+        setRecipeModalStep("preview");
+      } catch (err) {
+        showToast(`⚠️ ${err.message || "Nie udało się rozpisać przepisu"}`);
+      } finally {
+        expandBtn.disabled = false;
+        expandBtn.textContent = origText;
+        finishBgAiJob("modal-recipe", ok);
+      }
+      return;
+    }
+
     if (e.target.id === "btn-save-full-menu-cal" && lastGeneratedMenu?.days) {
       let added = 0;
       const audVal = document.getElementById("menu-audience-select")?.value || "all";
       const memberObj = state.familyMembers.find((m) => m.id === audVal);
       const memberName = memberObj ? memberObj.name : "";
-      lastGeneratedMenu.days.forEach((d) => {
+      lastGeneratedMenu.days.forEach((d, dIdx) => {
         const dateStr = d.dateStr && /^\d{4}-\d{2}-\d{2}$/.test(d.dateStr) ? d.dateStr : getDateStrWithOffset(0);
         const day = getPolishDayName(dateStr);
-        (d.meals || []).forEach((m) => {
-          if (!m.title) return;
+        (d.meals || []).forEach((m, mIdx) => {
+          const key = `${dIdx}:${mIdx}`;
+          if (!m.title || !selectedMenuMealKeys.has(key) || addedSingleMenuMealKeys.has(key)) return;
           const matchedRec = m.recipeId ? state.recipes.find((r) => r.id === m.recipeId) : null;
           state.mealPlan.push({
             id: uid("mp"),
@@ -12051,6 +12379,10 @@ ${ctx}`;
           added++;
         });
       });
+      if (added === 0) {
+        showToast("Zaznacz przynajmniej jeden posiłek do zapisania.");
+        return;
+      }
       saveState();
       calendarExpanded = true;
       closeModal("modal-meal-menu");
@@ -13741,20 +14073,40 @@ ${ctx}`;
       let amount = Number(raw?.amount);
       if (!amount || Number.isNaN(amount) || amount <= 0) amount = 1;
 
-      const pkgAmt =
+      let pkgAmt =
         !isStatus && Number(raw?.packageAmount) > 0 ? Number(Number(raw.packageAmount).toFixed(2)) : null;
-      const pkgUnit =
+      let pkgUnit =
         pkgAmt && ["g", "kg", "ml", "l"].includes(raw?.packageUnit) ? raw.packageUnit : null;
+
+      if (!isStatus) {
+        const smartNorm = normalizeSmartUnitAndAmount({
+          name: matchedProd ? matchedProd.name : capName,
+          category: cat,
+          amount,
+          unit,
+          packageAmount: pkgAmt,
+          packageUnit: pkgUnit,
+          rawLine: raw?.rawLine || ""
+        });
+        amount = smartNorm.amount;
+        unit = smartNorm.unit;
+        pkgAmt = smartNorm.packageAmount;
+        pkgUnit = smartNorm.packageUnit;
+      }
 
       if (!isStatus && matchedProd && matchedProd.mode === "quantity" && validUnits.has(matchedProd.unit)) {
         if (unit !== matchedProd.unit) {
-          let converted = convertForProduct(amount, unit, matchedProd.unit, matchedProd);
-          if ((converted === null || converted <= 0) && unit === "szt." && pkgAmt && pkgUnit) {
-            converted = convertAmount(amount * pkgAmt, pkgUnit, matchedProd.unit);
-          }
-          if (converted !== null && converted > 0) {
-            amount = Number(converted.toFixed(2));
-            unit = matchedProd.unit;
+          // Do NOT blindly convert kg/g loose produce/meat into an old broken "szt." product
+          const isWeightToBrokenSzt = (unit === "kg" || unit === "g") && matchedProd.unit === "szt." && !(matchedProd.packageAmount > 0);
+          if (!isWeightToBrokenSzt) {
+            let converted = convertForProduct(amount, unit, matchedProd.unit, matchedProd);
+            if ((converted === null || converted <= 0) && unit === "szt." && pkgAmt && pkgUnit) {
+              converted = convertAmount(amount * pkgAmt, pkgUnit, matchedProd.unit);
+            }
+            if (converted !== null && converted > 0) {
+              amount = Number(converted.toFixed(2));
+              unit = matchedProd.unit;
+            }
           }
         }
       }

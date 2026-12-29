@@ -19,6 +19,7 @@ import {
 import {
   convertAmount,
   convertForProduct,
+  formatDisplayQuantity,
   formatNum,
   getDateStrWithOffset,
   getDefaultCarbsBasis,
@@ -1630,7 +1631,7 @@ export function formatPreparedPortionWord(n) {
 }
 
 export function formatStockValue(val, prod) {
-  const base = `${formatNum(val)} ${prod.unit}`;
+  const base = formatDisplayQuantity(val, prod?.unit || "szt.");
   if (prod?.isPreparedMeal && prod?.unit === "szt.") {
     return `${base} (${formatNum(val)} ${formatPreparedPortionWord(val)})`;
   }

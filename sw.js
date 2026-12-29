@@ -1,4 +1,4 @@
-﻿const CACHE_NAME = "spizarnia-shell-v64";
+﻿const CACHE_NAME = "spizarnia-shell-v65";
 const PINNED_CDN_ASSETS = [
   "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"
 ];
@@ -12,6 +12,7 @@ const SHELL_ASSETS = [
   "./js/constants.js",
   "./js/utils.js",
   "./js/domain.js",
+  "./js/chef-skill.js",
   "./js/gemini.js",
   "./js/voice.js",
   "./js/scanner.js",

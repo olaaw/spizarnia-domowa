@@ -157,6 +157,12 @@ export const MEAL_SLOT_VIBES = {
   sniadanie: [
     { id: "", label: "🎲 Dowolny (miks)" },
     {
+      id: "sniad_pomyslowe",
+      label: "✨ Zaskocz mnie / Pomysłowe",
+      prompt:
+        "POMYSŁOWE, NIEOCZYWISTE ŚNIADANIE w stylu nowoczesnej kawiarni lub kuchni świata (np. szakszuka z fetą i kminem, tureckie jajka çılbır z jogurtem czosnkowym i masłem paprykowym, pieczona owsianka z karmelizowanym owocem i prażonymi orzechami, wytrawne placuszki z ziołami i dipem — ZERO banalnych schematów!)"
+    },
+    {
       id: "sniad_slodko",
       label: "🥞 Na słodko",
       prompt:
@@ -184,6 +190,12 @@ export const MEAL_SLOT_VIBES = {
   obiad: [
     { id: "", label: "🎲 Dowolny (miks)" },
     {
+      id: "obiad_pomyslowe",
+      label: "✨ Zaskocz mnie / Pomysłowe",
+      prompt:
+        "POMYSŁOWY, RESTAURACYJNY OBIAD W DOMU z kuchni świata (azjatycki wok z glazurą i sezamem, śródziemnomorska zapiekanka z serem i ziołami, meksykański bowl/tacos, kremowy makaron cytrynowo-czosnkowy, aromatyczne curry lub nowoczesny comfort food z chrupiącym wykończeniem — ZERO nudnych dań!)"
+    },
+    {
       id: "obiad_zupa",
       label: "🥣 Zupa",
       overrideCategory: "Zupy",
@@ -209,6 +221,12 @@ export const MEAL_SLOT_VIBES = {
   ],
   kolacja: [
     { id: "", label: "🎲 Dowolny (miks)" },
+    {
+      id: "kol_pomyslowe",
+      label: "✨ Zaskocz mnie / Pomysłowe",
+      prompt:
+        "POMYSŁOWA, APETYCZNA KOLACJA z charakterem (np. chrupiące quesadillas z aromatycznym farszem, ciepła sałatka śródziemnomorska z pieczonym serem i orzechami, azjatyckie wrapy/tosty z sosem, wytrawna tarta/frittata z ziołami — ZERO nudnych kanapek!)"
+    },
     {
       id: "kol_cieplo",
       label: "🍲 Na ciepło",
@@ -236,6 +254,12 @@ export const MEAL_SLOT_VIBES = {
   ],
   przekaska: [
     { id: "", label: "🎲 Dowolny (miks)" },
+    {
+      id: "przek_pomyslowe",
+      label: "✨ Zaskocz mnie / Pomysłowe",
+      prompt:
+        "POMYSŁOWA, KREATYWNA PRZEKĄSKA (np. pieczone owoce pod chrupiącą kruszonką orzechową, domowy dip ziołowo-serowy z chrupiącymi warzywami, wytrawne roladki lub deser z kontrastem smakowym — nie zwykły jogurt z owocem!)"
+    },
     {
       id: "przek_slodko",
       label: "🍰 Na słodko / deser",

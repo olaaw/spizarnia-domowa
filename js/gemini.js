@@ -1,3 +1,4 @@
+import { buildChefSkillInstructions } from "./chef-skill.js";
 import {
   GEMINI_DISCOVERED_MODELS_STORAGE,
   GEMINI_FALLBACK_MODELS,
@@ -899,9 +900,13 @@ export async function callGeminiGenerateMealIdeas(state, apiKey, opts = {}) {
         ? "Oprzyj każdy pomysł na zapasach obecnych w domu (sprawdzając ich realne ilości oraz przeliczniki [1 szt. = X g/ml]) i dobierz najwyżej 1–3 świeże składniki do dokupienia (wpisz je wszystkie w missingIngredients)."
         : "Sprawdzaj realne ilości i przeliczniki opakowań [1 szt. = X g/ml] w ZAPASACH KULINARNYCH (nie proponuj dania wymagającego 500 g mięsa ani 300 ml śmietanki, jeśli w domu jest tylko 150 g lub 1 szt. = 200 ml).";
 
+  const isSurpriseVibe = /ZASKOCZ|POMYSŁOW/i.test(vibePrompt || "");
+  const chefSkillBlock = buildChefSkillInstructions({ mode: "ideas", surprise: isSurpriseVibe });
+
   const prompt = `Jesteś kreatywnym szefem kuchni i doradcą kulinarnym aplikacji „Spiżarnia Domowa”.
-Zaproponuj 4 ŚWIEŻE, RÓŻNORODNE i naprawdę APETYCZNE pomysły na posiłek, ściśle spełniające wszystkie ustawione filtry, zachcianki użytkowniczki oraz OBOWIĄZUJĄCY TRYB DIETY.
+Zaproponuj 4 ŚWIEŻE, RÓŻNORODNE i naprawdę APETYCZNE, POMYSŁOWE propozycje na posiłek, ściśle spełniające wszystkie ustawione filtry, zachcianki użytkowniczki oraz OBOWIĄZUJĄCY TRYB DIETY.
 ${stockRuleLine}
+${chefSkillBlock}
 
 WYMAGANIA I FILTRY (SPRAWDŹ KAŻDY PUNKT PRZED WYGENEROWANIEM ODPOWIEDZI!):
 ${filterLines.join("\n")}
@@ -913,7 +918,7 @@ ${ctx}`;
 
   return callGeminiUnified(apiKey, [{ text: prompt }], {
     expectJson: true,
-    temperature: 0.7,
+    temperature: isSurpriseVibe ? 0.8 : 0.72,
     fast: false,
     thinkingBudget: 1024,
     timeoutMs: 60000
@@ -987,9 +992,12 @@ export async function callGeminiExpandIdeaToRecipe(state, apiKey, idea, opts = {
       ? `\nUSTALENIA Z ROZMOWY W CZACIE (bezwzględnie zachowaj wszystkie prośby użytkowniczki, np. wykluczone składniki, liczbę porcji, ostrość czy styl):\n${recentChat.join("\n\n")}\n`
       : "";
 
+  const chefSkillBlock = buildChefSkillInstructions({ mode: "recipe", surprise: /ZASKOCZ|POMYSŁOW/i.test(vibePrompt || "") });
+
   const prompt = `Jesteś domowym szefem kuchni i dietetykiem aplikacji „Spiżarnia Domowa”.
 Rozpisz poniższy WYBRANY POMYSŁ w kompletny, dopracowany, sprawdzony w praktyce przepis domowy.
 Zachowaj dokładnie charakter, styl diety (Klasyczny vs Keto), smak i kluczowe składniki tego pomysłu, doprecyzuj dokładne gramatury (g/ml/szt. — dopasowane do realnego stanu zapasów w domu!), konkretne przyprawy z DOSTĘPNYCH PRZYPRAW (nie ogólnikowe „dopraw do smaku”), jasne kroki 1. 2. 3. z temperaturami i czasami w minutach oraz praktyczną wskazówkę "chefTip".
+${chefSkillBlock}
 
 WYBRANY POMYSŁ DO ROZPISANIA:
 ${ideaSummary}
@@ -1314,6 +1322,7 @@ export async function callGeminiGenerateFullMenu(
     targetDates = [],
     includeSnacks = false,
     ingredientSource = "mixed",
+    menuStyle = "surprise",
     customHint = ""
   } = {}
 ) {
@@ -1363,10 +1372,12 @@ export async function callGeminiGenerateFullMenu(
       : "cały tydzień (7 dni)";
 
   const sourceInstr = buildIngredientSourceInstruction(ingredientSource);
+  const chefSkillBlock = buildChefSkillInstructions({ mode: "menu", surprise: menuStyle !== "classic" });
 
   const prompt = `Jesteś dietetykiem i szefem kuchni aplikacji „Spiżarnia Domowa”.
-Ułóż gotowy, różnorodny i praktyczny jadłospis (${scopeTitle}) — ${slotsDesc}.
+Ułóż gotowy, różnorodny, POMYSŁOWY i praktyczny jadłospis (${scopeTitle}) — ${slotsDesc}.
 ŚCIŚLE PRZESTRZEGAJ sekcji OBOWIĄZUJĄCY TRYB DIETY (nie narzucaj Keto, jeśli wybrano zróżnicowany domowy jadłospis lub tryb Zwykły!).
+${chefSkillBlock}
 DOPASUJ POSIŁKI DO PORY DNIA:
 - "sniadanie": zróżnicowane prawdziwe śniadania (na zmianę: na słodko np. owsianka/placuszki, kanapki/tosty, dania jajeczne, twarożki — stosownie do wybranej diety).
 - "obiad": pełnowartościowe, różnorodne obiady (klasyczne, zupy, makarony/kasze, piekarnik/patelnia — stosownie do wybranej diety).
@@ -1503,10 +1514,12 @@ ZASADY KRYTYCZNE:
    - Jeśli produktu nie ma w domu, ustaw "matchedProductId": null.
 4. DOPASOWANIE DO LISTY ZAKUPÓW ("matchedShoppingId"):
    - Jeśli kupiona pozycja odpowiada czemuś z AKTUALNEJ LISTY ZAKUPÓW poniżej (nawet pod ogólniejszą nazwą, np. na liście "rogalik" albo "chusteczki", a na paragonie "7DAYS" / "CHUST.DADA"), wpisz jej "shopId" w "matchedShoppingId". Każdą pozycję z listy zakupów dopasuj maksymalnie raz. W przeciwnym razie ustaw null.
-5. JEDNOSTKI I GRAMATURY DLA NOWYCH PRODUKTÓW (zakaz szklanek/łyżek!):
+5. JEDNOSTKI I GRAMATURY (ZASADY KRYTYCZNE — zakaz absurdów typu „510 szt. gruszek” albo „1520 g kurczaka”!):
    - Dozwolone "unit" dla mode="quantity": WYŁĄCZNIE "szt.", "g", "kg", "ml", "l".
-   - Produkty paczkowane / butelkowane / na sztuki (np. "Mozzarella 125g x 2", "Mleko 1L x 3", "Płyn do naczyń 500ml"): ustaw "mode": "quantity", "unit": "szt.", "amount": liczba kupionych sztuk (np. 2), a pojemność 1 opakowania wpisz w "packageAmount" (np. 125) i "packageUnit" ("g" / "ml" / "kg" / "l"). Jeśli gramatura nie jest znana, ustaw "packageAmount": null, "packageUnit": null.
-   - Produkty ważone luzem (np. warzywa, owoce, mięso/wędliny na wagę "0,642 kg"): ustaw "mode": "quantity", dokładną wagę (np. "amount": 642, "unit": "g" albo "amount": 0.64, "unit": "kg"), "packageAmount": null.
+   - UWAGA NA WAGĘ NA PARAGONIE: jeśli przy owocach, warzywach, mięsie lub wędlinie na paragonie jest waga ułamkowa (np. "0,510", "0,730", "1,520 kg", "0,642 x 19,99"), to ZAWSZE jest waga w "kg" (np. "amount": 0.51, "unit": "kg"; "amount": 0.73, "unit": "kg"; "amount": 1.52, "unit": "kg") — NIGDY NIE ZAMIENIAJ jej na "szt." (błąd krytyczny: "510 szt." gruszek)! Nawet jeśli w domu istniał produkt z błędną jednostką "szt.", dla owoców/warzyw/mięsa z wagi użyj "kg" (powyżej 0.3 kg) lub "g" (poniżej 300 g).
+   - Produkty powyżej 1000 g ZAWSZE zapisuj w "kg" (np. "1.52 kg" zamiast "1520 g"), a płyny powyżej 1000 ml w "l" (chyba że to paczki na sztuki, np. "2 szt." mleka z "packageAmount": 1000, "packageUnit": "ml").
+   - Orzechy, bakalie, pestki, nasiona, mąki, kasze, ryż, płatki, erytrytol, kakao (np. "ORZECHY PEKAN 150G", "MAKA MIGDAL.500G"): ZAWSZE zapisuj w "g" (lub "kg" od 1000 g), np. "amount": 150, "unit": "g" — NIE zapisuj pojedynczej paczki orzechów jako gołe "1 szt." bez wagi! Jeśli gramatura nie jest wprost napisana na paragonie, oszacuj realistyczną wagę w "g" (np. 150–200 g dla orzechów, 500 g dla mąki migdałowej).
+   - Pozostałe produkty paczkowane / butelkowane / słoiki / nabiał na sztuki (np. "Mozzarella 125g x 2", "Mleko 1L x 3", "Serek Bieluch 150g", "Płyn do naczyń 500ml"): ustaw "mode": "quantity", "unit": "szt.", "amount": liczba sztuk (np. 2), a pojemność 1 opakowania ZAWSZE wpisz w "packageAmount" (np. 125) i "packageUnit" ("g" / "ml" / "kg" / "l").
    - Przyprawy i suszone zioła w torebkach/słoiczkach (np. "Papryka słodka 20g", "Oregano", "Pieprz czarny"): ustaw "category": "Przyprawy", "mode": "status", "unit": "status", "amount": liczba kupionych opakowań (np. 1 lub 2).
 6. KATEGORIE, MIEJSCA I WĘGLOWODANY (KETO):
    - "category": wybierz jedną z: [${allowedCats}]. Produkty niespożywcze (środki czystości, ręczniki papierowe, proszki, kosmetyki) przypisz do "Chemia", a leki/plastry/suplementy do "Apteczka". Mrożonki i lody do "Mrożonki".
@@ -1549,7 +1562,7 @@ Zwróć WYŁĄCZNIE poprawny JSON po polsku o strukturze:
     }
   }
   if (parts.length < 2) throw new Error("Brak poprawnych zdjęć paragonu do odczytu");
-  return callGeminiUnified(apiKey, parts, { expectJson: true, temperature: 0.15, fast: true });
+  return callGeminiUnified(apiKey, parts, { expectJson: true, temperature: 0.1, fast: false, thinkingBudget: 512, timeoutMs: 60000 });
 }
 
 export async function callGeminiReceiptVoiceEdit(apiKey, currentRows, commandText) {
