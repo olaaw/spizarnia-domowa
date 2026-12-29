@@ -385,6 +385,7 @@
         stateObj.recipeRules && typeof stateObj.recipeRules === "object"
           ? stateObj.recipeRules
           : null,
+      bathroomMedicineMigratedV1: Boolean(stateObj.bathroomMedicineMigratedV1),
       _syncId: syncId,
       _updatedAt: updatedAtMs || localUpdatedAt || Date.now()
     };

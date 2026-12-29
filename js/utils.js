@@ -169,7 +169,24 @@ export function getStepForUnit(unit) {
   return 1;
 }
 
-export function getDefaultLocationForCategory(category) {
+export function isKitchenHouseholdItem(name = "") {
+  const n = normSimple(name);
+  if (!n) return false;
+  return /do\s+naczyn|zmywark|nablys|recznik\s+papier|papier\s+do\s+piecz|folia\s+alumini|folia\s+spozyw|worki\s+na\s+smiec|worek\s+na\s+smiec|zmywak|druciak|gabk.*naczyn|sciereczk|serwetk|wykalaczk|slomk|woreczk.*mroz|woreczk.*sniadani|torebk.*strun|filtr\s+do\s+wod|filtr\s+do\s+kaw|do\s+piekarnik|do\s+kuchni|do\s+ekspres|do\s+czajnik/.test(
+    n
+  );
+}
+
+export function isBathroomHouseholdItem(name = "") {
+  const n = normSimple(name);
+  if (!n) return false;
+  if (isKitchenHouseholdItem(n)) return false;
+  return /do\s+prania|piorac|do\s+pluk|odplamiacz|wybielacz|kapsulk|pralk|papier\s+toalet|do\s+wc|kostka\s+wc|domestos|do\s+lazienk|do\s+kabin|mydl|szampon|odzywk|pod\s+prysznic|do\s+kapiel|pasta\s+do\s+zeb|szczoteczk|nic\s+dentyst|jamy\s+ustn|dezodorant|antyperspir|krem\b|balsam|micelar|tonik|do\s+twarz|do\s+golen|maszynk|wacik|patyczki\s+higien|podpask|tampon|wkladk|pieluch|pampers|chusteczk|lakier\s+do\s+wlos|odswiezacz/.test(
+    n
+  );
+}
+
+export function getDefaultLocationForCategory(category, itemName = "") {
   if (category === "Mrożonki") return "zamrazarka";
   if (
     category === "Nabiał" ||
@@ -182,6 +199,11 @@ export function getDefaultLocationForCategory(category) {
     return "lodowka";
   }
   if (category === "Przyprawy") return "kuchnia";
+  if (category === "Apteczka") return "apteczka";
+  if (category === "Chemia") {
+    if (isKitchenHouseholdItem(itemName)) return "spizarnia";
+    return "lazienka";
+  }
   return "spizarnia";
 }
 

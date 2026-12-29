@@ -4,6 +4,15 @@
 
 const ZONES = [
   {
+    key: "apteczka",
+    icon: "💊",
+    name: "Apteczka",
+    accent: "rgba(248, 113, 113, 0.9)",
+    glow: "rgba(248, 113, 113, 0.22)",
+    box: { left: 12.2, top: 12.0, width: 14.5, height: 15.8 },
+    origin: "19% 20%"
+  },
+  {
     key: "lodowka",
     icon: "❄️",
     name: "Lodówka",
@@ -29,6 +38,15 @@ const ZONES = [
     glow: "rgba(82, 183, 136, 0.22)",
     box: { left: 27.2, top: 14.5, width: 40.0, height: 74.5 },
     origin: "47% 52%"
+  },
+  {
+    key: "lazienka",
+    icon: "🧺",
+    name: "Łazienka",
+    accent: "rgba(45, 212, 191, 0.9)",
+    glow: "rgba(45, 212, 191, 0.24)",
+    box: { left: 54.8, top: 61.5, width: 12.4, height: 27.5 },
+    origin: "61% 75%"
   },
   {
     key: "spizarnia",
@@ -79,8 +97,8 @@ export class Pantry3DScene {
       <div class="diorama-viewport" id="diorama-viewport">
         <div class="diorama-plane" id="diorama-plane">
           <img
-            src="icons/kitchen-3d.jpg?v=2"
-            alt="Rustykalno-nowoczesna kuchnia i spiżarnia 3D"
+            src="icons/kitchen-3d.jpg?v=4"
+            alt="Rustykalno-nowoczesna kuchnia, spiżarnia, pralka i drewniana apteczka 3D"
             class="diorama-img"
             draggable="false"
           />

@@ -1399,7 +1399,7 @@ ZASADY KRYTYCZNE:
    - Przyprawy i suszone zioła w torebkach/słoiczkach (np. "Papryka słodka 20g", "Oregano", "Pieprz czarny"): ustaw "category": "Przyprawy", "mode": "status", "unit": "status", "amount": liczba kupionych opakowań (np. 1 lub 2).
 6. KATEGORIE, MIEJSCA I WĘGLOWODANY (KETO):
    - "category": wybierz jedną z: [${allowedCats}]. Produkty niespożywcze (środki czystości, ręczniki papierowe, proszki, kosmetyki) przypisz do "Chemia", a leki/plastry/suplementy do "Apteczka". Mrożonki i lody do "Mrożonki".
-   - "targetLocation": wybierz najlepsze miejsce w domu spośród: "lodowka", "spizarnia", "kuchnia", "zamrazarka" (nabiał/mięso/wędliny/świeże warzywa -> "lodowka"; mrożonki/lody -> "zamrazarka"; przyprawy -> "kuchnia"; sypkie/puszki/napoje/chemia/słodycze -> "spizarnia").
+   - "targetLocation": wybierz najlepsze miejsce w domu spośród: "lodowka", "spizarnia", "kuchnia", "zamrazarka", "lazienka", "apteczka" (nabiał/mięso/wędliny/świeże warzywa -> "lodowka"; mrożonki/lody -> "zamrazarka"; przyprawy -> "kuchnia"; leki/witaminy/suplementy/plastry/opatrunki -> "apteczka"; kapsułki/proszki/płyny do prania i płukania, kosmetyki, higiena, papier toaletowy, waciki, środki do WC i łazienki -> "lazienka"; sypkie/puszki/napoje/słodycze oraz chemia kuchenna jak płyn do naczyń, tabletki do zmywarki, folia, papier do pieczenia, ręcznik papierowy, worki na śmieci -> "spizarnia").
    - Dla produktów spożywczych z mode="quantity" oszacuj realistyczne węglowodany netto w "carbsPerBase" oraz "carbsBasis" ("100g", "100ml" lub "1szt"). Dla Chemii, Apteczki i Przypraw ustaw null.
 
 ISTNIEJĄCE PRODUKTY W DOMU:
@@ -1466,7 +1466,7 @@ ZASADY INTERPRETACJI POLECENIA:
    - ustaw dla pasujących pozycji "includeHome": false.
    - WAŻNE: NIE zmieniaj "crossOffShopping" na false przy zwykłym odrzuceniu z domu (bo produkt został kupiony na paragonie, np. zjedzony po drodze, więc nadal ma zniknąć z listy zakupów) — CHYBA ŻE użytkowniczka wyraźnie powie "zostaw X na liście zakupów" lub "to błąd odczytu / nie kupiłam X", wtedy ustaw także "crossOffShopping": false.
 2. "przywróć X", "jednak dodaj X", "zaznacz X": ustaw "includeHome": true.
-3. Zmiana miejsca ("X daj do zamrażarki / lodówki / spiżarni / kuchni"): zmień "targetLocation" na "zamrazarka", "lodowka", "spizarnia" lub "kuchnia".
+3. Zmiana miejsca ("X daj do zamrażarki / lodówki / spiżarni / kuchni / łazienki / pralki / apteczki"): zmień "targetLocation" na "zamrazarka", "lodowka", "spizarnia", "kuchnia", "lazienka" lub "apteczka".
 4. Podział pozycji ("połowę kurczaka do zamrażarki, połowę do lodówki" lub "1 mleko do lodówki, 2 do spiżarni"):
    - zmodyfikuj ilość w oryginalnym wierszu i dodaj nową pozycję w tablicy "addedRows" z drugą częścią ilości i drugim "targetLocation" (skopiuj "sourceRowId" z dzielonego wiersza).
 5. Zmiana ilości, jednostki lub nazwy ("zmień ilość X na 3 szt.", "nazwij X jako..."): zaktualizuj odpowiednie pola ("unit" wyłącznie z: "szt.", "g", "kg", "ml", "l", "status").

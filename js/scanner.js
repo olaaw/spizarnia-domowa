@@ -1,5 +1,6 @@
 import { GEMINI_KEY_STORAGE, LOCATIONS } from "./constants.js";
 import {
+  createEmptyStock,
   findMatchingProduct,
   getPreferredLocation,
   guessCategoryByName,
@@ -122,7 +123,7 @@ export function createBarcodeScannerController({
     }
     const loc = getPreferredLocation(prod);
     const step = prod.unit === "szt." ? 1 : getStepForUnit(prod.unit);
-    if (!prod.stock) prod.stock = { lodowka: 0, kuchnia: 0, spizarnia: 0, zamrazarka: 0 };
+    if (!prod.stock) prod.stock = createEmptyStock();
     prod.stock[loc] = Number(((Number(prod.stock[loc]) || 0) + step).toFixed(2));
     saveState();
     renderAll();
@@ -253,7 +254,7 @@ export function createBarcodeScannerController({
 
         if (isBatch) {
           const isSpice = guessedCat === "Przyprawy";
-          const defLoc = isSpice ? "kuchnia" : getDefaultLocationForCategory(guessedCat);
+          const defLoc = isSpice ? "kuchnia" : getDefaultLocationForCategory(guessedCat, fullName);
           const newProd = isSpice
             ? {
                 id: uid("p"),
@@ -275,7 +276,7 @@ export function createBarcodeScannerController({
                 mode: "quantity",
                 unit: "szt.",
                 minThreshold: 0,
-                stock: { lodowka: 0, kuchnia: 0, spizarnia: 0, zamrazarka: 0, [defLoc]: 1 },
+                stock: { ...createEmptyStock(), [defLoc]: 1 },
                 expiryEntries: []
               };
           if (!isSpice && pkgAmt) {

@@ -3454,6 +3454,29 @@ body {
   box-shadow: 0 0 32px var(--zone-glow), inset 0 0 22px var(--zone-glow);
 }
 
+.diorama-zone[data-zone="kuchnia"] {
+  clip-path: polygon(0% 0%, 100% 0%, 100% 62.5%, 68.5% 62.5%, 68.5% 100%, 0% 100%);
+}
+
+.diorama-zone[data-zone="kuchnia"] .diorama-badge {
+  transform: translateY(-6px);
+}
+
+.diorama-zone[data-zone="kuchnia"]:hover .diorama-badge,
+.diorama-zone[data-zone="kuchnia"].is-active .diorama-badge {
+  transform: translateY(-6px) scale(1.06);
+}
+
+.diorama-zone[data-zone="lazienka"],
+.diorama-zone[data-zone="apteczka"] {
+  z-index: 2;
+}
+
+.diorama-zone[data-zone="apteczka"] {
+  align-items: flex-end;
+  padding-bottom: 3px;
+}
+
 .diorama-badge {
   display: inline-flex;
   align-items: center;
@@ -3510,6 +3533,10 @@ body {
     padding: 3px 6px;
     font-size: 0.68rem;
     gap: 3px;
+  }
+  .diorama-zone[data-zone="apteczka"] {
+    justify-content: flex-end;
+    padding: 0 2px 2px 0;
   }
   .diorama-zone[data-zone="spizarnia"] .diorama-badge {
     transform: translateX(-3px);

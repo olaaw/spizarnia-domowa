@@ -98,8 +98,12 @@ export const LOCATIONS = [
   { id: "lodowka", label: "Lodówka", icon: "❄️" },
   { id: "kuchnia", label: "Kuchnia", icon: "🥣" },
   { id: "spizarnia", label: "Spiżarnia", icon: "📦" },
-  { id: "zamrazarka", label: "Zamrażarka", icon: "🧊" }
+  { id: "zamrazarka", label: "Zamrażarka", icon: "🧊" },
+  { id: "lazienka", label: "Łazienka", icon: "🧺" },
+  { id: "apteczka", label: "Apteczka", icon: "💊" }
 ];
+
+export const FLAT_ZONE_IDS = new Set(["lazienka", "apteczka"]);
 
 export const DEFAULT_KITCHEN_CABINETS = [
   { id: "cab_przyprawy", name: "Przyprawy", icon: "🧂" },
@@ -126,7 +130,7 @@ export const DEFAULT_ZONE_SECTIONS = {
     { id: "sec_spi_napoje", name: "Napoje", icon: "🥤" },
     { id: "sec_spi_slodycze", name: "Słodycze i przekąski", icon: "🍫" },
     { id: "sec_spi_warzywa", name: "Warzywa i owoce", icon: "🥔" },
-    { id: "sec_spi_dom", name: "Dom i apteczka", icon: "🧴" },
+    { id: "sec_spi_dom", name: "Dom i czystość", icon: "🧴" },
     { id: "sec_spi_inne", name: "Inne", icon: "📦" }
   ],
   zamrazarka: [
@@ -136,7 +140,9 @@ export const DEFAULT_ZONE_SECTIONS = {
     { id: "sec_zam_slodkie", name: "Lody i słodkie", icon: "🍨" },
     { id: "sec_zam_pieczywo", name: "Pieczywo", icon: "🥖" },
     { id: "sec_zam_inne", name: "Inne", icon: "📦" }
-  ]
+  ],
+  lazienka: [],
+  apteczka: []
 };
 
 export const MEAL_SLOTS = [
@@ -297,24 +303,25 @@ export const SHOPPING_HISTORY_MAX_ITEMS = 100;
 
 export const CATEGORY_KEYWORDS = {
   Apteczka: [
-    "ibuprom", "apap", "paracetamol", "ibuprofen", "nurofen", "syrop na", "tabletki na",
+    "ibuprom", "apap", "paracetamol", "ibuprofen", "nurofen", "syrop na", "syrop ", "tabletki na",
     "witamina", "witaminy", "magnez", "plaster", "plastry", "bandaz", "bandaż", "gaza",
     "octenisept", "termometr", "krople do", "spray do nosa", "rutinoscorbin", "gripex",
     "theraflu", "stoperan", "smecta", "elektrolit", "probiotyk", "suplement", "masc", "maść",
     "lek ", "leki", "apteczk", "aspiryna", "no-spa", "nospa", "xylometazolin", "panthenol",
-    "woda utleniona"
+    "woda utleniona", "sol fizjolog", "alergi", "zyrtec", "allertec", "pastylki na gardl", "strepsils"
   ],
   Chemia: [
     "plyn do naczyn", "plyn do prania", "plyn do pluk", "plyn do podlog", "plyn do szyb",
-    "plyn do wc", "plyn do mycia", "plyn micelar", "plyn do kapieli",
+    "plyn do wc", "plyn do mycia", "plyn micelar", "plyn do kapieli", "plyn do lazienk",
     "proszek do prania", "proszek do czysz", "proszek do zmywark", "proszek pior",
+    "zel do prania", "chusteczki do prania", "maszynka do gol", "pianka do gol", "nic dentyst",
     "kapsulk", "papier toalet", "recznik papier", "mydlo", "szampon",
     "odzywka do wlos", "pasta do zeb", "szczoteczk", "zel pod prysznic", "domestos", "kostka wc",
     "gabk", "zmywak", "worki na smieci", "folia alumini", "folia spozyw", "papier do piecz",
-    "chusteczk", "pieluch", "pampers", "dezodorant",
+    "chusteczk", "pieluch", "pampers", "dezodorant", "antyperspir",
     "krem do rak", "krem do twarz", "krem do cial", "krem do stop", "krem nawilz", "krem z filtrem",
     "balsam", "odplamiacz", "wybielacz", "tabletki do zmywark", "sol do zmywark", "nablys", "cif", "ajax",
-    "mleczko do czysz", "odswiezacz", "wacik", "patyczki higien", "podpask", "tampon", "chemia"
+    "mleczko do czysz", "odswiezacz", "wacik", "patyczki higien", "podpask", "tampon", "wkladki higien", "chemia"
   ],
   Pieczywo: [
     "chleb", "bulki", "bulka", "buleczk", "bagietk", "kajzerk", "grahamk", "ciabatt", "focacci",

@@ -311,11 +311,19 @@
               <span>🧊 Zamrażarka</span>
               <input type="number" id="stock-zamrazarka" min="0" step="any" value="0" />
             </label>
+            <label class="field">
+              <span>🧺 Łazienka</span>
+              <input type="number" id="stock-lazienka" min="0" step="any" value="0" />
+            </label>
+            <label class="field">
+              <span>💊 Apteczka</span>
+              <input type="number" id="stock-apteczka" min="0" step="any" value="0" />
+            </label>
           </div>
 
         </div>
 
-        <div class="field-row">
+        <div class="field-row" id="prod-shelves-row">
           <label class="field">
             <span style="display:flex; justify-content:space-between; align-items:center;">
               <span>🥣 Szafka w Kuchni</span>
@@ -450,6 +458,8 @@
                 <option value="spizarnia">📦 Spiżarnia</option>
                 <option value="lodowka">❄️ Lodówka</option>
                 <option value="zamrazarka">🧊 Zamrażarka</option>
+                <option value="lazienka">🧺 Łazienka</option>
+                <option value="apteczka">💊 Apteczka</option>
               </select>
             </label>
             <label class="field">
@@ -521,6 +531,8 @@
               <option value="kuchnia">🥣 Kuchnia</option>
               <option value="lodowka">❄️ Lodówka</option>
               <option value="zamrazarka">🧊 Zamrażarka</option>
+              <option value="lazienka">🧺 Łazienka</option>
+              <option value="apteczka">💊 Apteczka</option>
             </select>
           </label>
           <label class="field">
@@ -530,6 +542,8 @@
               <option value="lodowka">❄️ Lodówka</option>
               <option value="spizarnia">📦 Spiżarnia</option>
               <option value="zamrazarka">🧊 Zamrażarka</option>
+              <option value="lazienka">🧺 Łazienka</option>
+              <option value="apteczka">💊 Apteczka</option>
             </select>
           </label>
         </div>
@@ -537,7 +551,7 @@
           <span>Ile przenieść? (<span id="transfer-unit-label">szt.</span>)</span>
           <input type="number" id="transfer-amount" min="0.01" step="any" required />
         </label>
-        <label class="field">
+        <label class="field" id="transfer-shelf-field">
           <span style="display:flex; justify-content:space-between; align-items:center;">
             <span>Na którą półkę / szafkę?</span>
             <button type="button" class="link-mini-btn" id="btn-transfer-new-shelf">+ Nowa półka</button>
@@ -879,6 +893,8 @@
               <option value="lodowka">❄️ Lodówka</option>
               <option value="kuchnia">🥣 Kuchnia</option>
               <option value="zamrazarka">🧊 Zamrażarka</option>
+              <option value="lazienka">🧺 Łazienka</option>
+              <option value="apteczka">💊 Apteczka</option>
             </select>
           </label>
         </div>

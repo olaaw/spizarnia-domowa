@@ -56,6 +56,8 @@ window.__SPIZARNIA_BOOTED__ = true;
   const {
     createSeedState,
     createEmptyState,
+    createEmptyStock,
+    isFlatZone,
     pruneShoppingHistory,
     normalizeState,
     isUntouchedSeedState,
@@ -534,7 +536,7 @@ window.__SPIZARNIA_BOOTED__ = true;
     const sel = document.getElementById("prod-shelf");
     if (!sel) return;
     const prev = sel.value;
-    const nonKitchenLocs = LOCATIONS.filter((l) => l.id !== "kuchnia");
+    const nonKitchenLocs = LOCATIONS.filter((l) => l.id !== "kuchnia" && !isFlatZone(l.id));
     const validValues = new Set([""]);
     const groupsHtml = nonKitchenLocs
       .map((loc) => {
@@ -1327,11 +1329,11 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
             const spare = Math.max(0, Math.round(Number(p.pantrySpareCount) || 0));
             if (jarLoc === l.id) {
               const inLoc = p.status !== "out";
-              const sec = getProductZoneSectionMeta(p, l.id);
+              const sec = !isFlatZone(l.id) ? getProductZoneSectionMeta(p, l.id) : null;
               const statusLabel = { ok: "🟢 mam", low: "🟡 kończy się", out: "🔴 brak" }[p.status] || "🟢 mam";
               return `
                 <div class="search-loc-row ${inLoc ? "" : "is-none"}">
-                  <span>${l.icon} ${l.label} <span class="muted" style="font-size:0.78rem;">· ${escapeHtml(sec.name)} (pojemnik)</span></span>
+                  <span>${l.icon} ${l.label}${sec ? ` <span class="muted" style="font-size:0.78rem;">· ${escapeHtml(sec.name)} (pojemnik)</span>` : ` <span class="muted" style="font-size:0.78rem;">(pojemnik)</span>`}</span>
                   <span class="search-loc-right">
                     <strong>${statusLabel}</strong>
                   </span>
@@ -1360,7 +1362,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
           }
           const amt = Number(p.stock?.[l.id]) || 0;
           const has = amt > 0;
-          const sec = has ? getProductZoneSectionMeta(p, l.id) : null;
+          const sec = has && !isFlatZone(l.id) ? getProductZoneSectionMeta(p, l.id) : null;
           const quickOpenBtn =
             l.id === "spizarnia" && canOpenOneFromPantryToFridge(p)
               ? `<button type="button" class="btn btn-sm btn-open-to-fridge" data-action="open-pantry-to-fridge" title="Przenieś 1 op. ze Spiżarni do Lodówki jako otwarte">🔓→❄️ Do Lodówki</button>`
@@ -1547,6 +1549,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
           : "";
 
         const renderShelfPill = (locId, inline = false) => {
+          if (isFlatZone(locId)) return "";
           const sec = getProductZoneSectionMeta(p, locId);
           const cls = inline ? "prod-shelf-pill prod-shelf-pill-inline" : "prod-shelf-pill";
           return `<button type="button" class="${cls}" data-action="quick-pick-shelf" data-loc="${escapeHtml(locId)}" title="Zmień półkę / szafkę jednym kliknięciem">${escapeHtml(sec.icon || "🗄️")} ${escapeHtml(sec.name)} ▾</button>`;
@@ -1881,9 +1884,10 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
         ? LOCATIONS.filter((l) => l.id === locationFilter)
         : LOCATIONS.filter((l) => (Number(p.stock?.[l.id]) || 0) > 0);
       const compactPillLoc = effectiveZone || (locsToShow.length === 1 ? locsToShow[0].id : null);
-      const shelfPillCompact = compactPillLoc
-        ? `<button type="button" class="prod-shelf-pill prod-shelf-pill-inline" data-action="quick-pick-shelf" data-loc="${escapeHtml(compactPillLoc)}" title="Zmień półkę">${escapeHtml(getProductZoneSectionMeta(p, compactPillLoc).icon || "🗄️")} ${escapeHtml(getProductZoneSectionMeta(p, compactPillLoc).name)} ▾</button>`
-        : "";
+      const shelfPillCompact =
+        compactPillLoc && !isFlatZone(compactPillLoc)
+          ? `<button type="button" class="prod-shelf-pill prod-shelf-pill-inline" data-action="quick-pick-shelf" data-loc="${escapeHtml(compactPillLoc)}" title="Zmień półkę">${escapeHtml(getProductZoneSectionMeta(p, compactPillLoc).icon || "🗄️")} ${escapeHtml(getProductZoneSectionMeta(p, compactPillLoc).name)} ▾</button>`
+          : "";
       const ctrlHtml =
         locsToShow.length > 0
           ? locsToShow
@@ -1982,7 +1986,9 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
           lodowka: "Lodówki",
           kuchnia: "Kuchni",
           spizarnia: "Spiżarni",
-          zamrazarka: "Zamrażarki"
+          zamrazarka: "Zamrażarki",
+          lazienka: "Łazienki",
+          apteczka: "Apteczki"
         };
         const locGenitive = locGenitiveMap[active3DZone] || locMeta?.label || active3DZone;
         const addBtnLabel = active3DZone === "kuchnia" ? "+ Nowa szafka" : "+ Nowy dział / półka";
@@ -2103,6 +2109,21 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
               : "";
 
           trayBody = `${spiceHeaderHtml}${otherCabinetsHtml}`;
+        } else if (isFlatZone(active3DZone)) {
+          const sortedFlat = [...zItems].sort((a, b) =>
+            String(a.name || "").localeCompare(String(b.name || ""), "pl", { sensitivity: "base" })
+          );
+          showInnerViewToggle = sortedFlat.some((p) => p.mode !== "status");
+          const emptyHint =
+            active3DZone === "lazienka"
+              ? "Brak zapisanych zapasów w Łazience — dodaj tu kapsułki do prania, kosmetyki, papier toaletowy lub środki czystości."
+              : "Apteczka jest pusta — dodaj tu leki, witaminy lub opatrunki wraz z datą ważności.";
+          trayBody =
+            sortedFlat.length > 0
+              ? `<div class="${listContainerCls}">${sortedFlat.map(renderZoneItem).join("")}</div>`
+              : `<div class="spice-empty-group-box" style="margin-top:8px;">
+                  <span class="muted">${emptyHint}</span>
+                </div>`;
         } else {
           const sortedAll = sortRegularZoneItems(zItems);
           showInnerViewToggle = sortedAll.some((p) => p.mode !== "status");
@@ -2125,6 +2146,12 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
                 <button type="button" class="btn btn-primary" data-action="add-prod-to-loc" data-loc="kuchnia">${escapeHtml(addHereLabel)}</button>
                 <button type="button" class="btn btn-secondary" data-action="open-spice-rack">🧂 Szybki Przyprawnik</button>
                 <button type="button" class="btn btn-secondary" data-action="add-prod-to-loc" data-loc="kuchnia" data-cab-id="cab_przyprawy">+ Jedna przyprawa</button>
+              </div>
+            `
+            : isFlatZone(active3DZone)
+            ? `
+              <div class="spice-cabinet-cta-row">
+                <button type="button" class="btn btn-primary" data-action="add-prod-to-loc" data-loc="${escapeHtml(active3DZone)}">${escapeHtml(addHereLabel)}</button>
               </div>
             `
             : `
@@ -2158,7 +2185,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
           </div>
         `;
       } else {
-        trayHtml = `<div class="muted" style="text-align:center; font-size:0.85rem; padding:4px 0;">👆 Kliknij <strong>Lodówkę, Zamrażarkę, Kuchnię lub Spiżarnię</strong> na ilustracji 3D, aby zajrzeć do środka.</div>`;
+        trayHtml = `<div class="muted" style="text-align:center; font-size:0.85rem; padding:4px 0;">👆 Kliknij <strong>Apteczkę, Lodówkę, Zamrażarkę, Kuchnię, Łazienkę lub Spiżarnię</strong> na ilustracji 3D, aby zajrzeć do środka.</div>`;
       }
 
       const existingStage = document.getElementById("pantry-3d-stage");
@@ -3693,8 +3720,8 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
           ? item.targetLocation
           : prod
           ? getPreferredLocation(prod)
-          : getDefaultLocationForCategory(migrateCategoryName(item.category, item.name));
-      return LOCATIONS.find((l) => l.id === locId) || LOCATIONS[2];
+          : getDefaultLocationForCategory(migrateCategoryName(item.category, item.name), item.name);
+      return LOCATIONS.find((l) => l.id === locId) || LOCATIONS.find((l) => l.id === "spizarnia") || LOCATIONS[2];
     };
 
     const buildHistoryHtml = () => {
@@ -3895,15 +3922,16 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     if (!container) return;
     const row = document.createElement("div");
     row.className = "expiry-row";
+    const locOptionsHtml = LOCATIONS.map(
+      (l) =>
+        `<option value="${escapeHtml(l.id)}" ${entry?.location === l.id ? "selected" : ""}>${l.icon} ${escapeHtml(l.label)}</option>`
+    ).join("");
     row.innerHTML = `
       <input type="date" class="exp-date-input" value="${escapeHtml(entry?.date || "")}" />
-      <input type="text" class="exp-note-input" placeholder="np. 1 szt." value="${escapeHtml(entry?.note || "")}" />
+      <input type="text" class="exp-note-input" placeholder="np. 1 op. / notatka" value="${escapeHtml(entry?.note || "")}" />
       <select class="exp-loc-select" title="Gdzie leży ta partia?">
         <option value="">Dowolne miejsce</option>
-        <option value="lodowka" ${entry?.location === "lodowka" ? "selected" : ""}>❄️ Lodówka</option>
-        <option value="kuchnia" ${entry?.location === "kuchnia" ? "selected" : ""}>🥣 Kuchnia</option>
-        <option value="spizarnia" ${entry?.location === "spizarnia" ? "selected" : ""}>📦 Spiżarnia</option>
-        <option value="zamrazarka" ${entry?.location === "zamrazarka" ? "selected" : ""}>🧊 Zamrażarka</option>
+        ${locOptionsHtml}
       </select>
       <button type="button" class="icon-btn exp-remove-btn" title="Usuń datę">✕</button>
     `;
@@ -3982,10 +4010,10 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
           p.carbsPerBase !== null && p.carbsPerBase !== undefined && p.carbsPerBase !== "" ? p.carbsPerBase : "";
         document.getElementById("prod-carbs-basis").value =
           p.carbsBasis || getDefaultCarbsBasis(p.unit, p.packageAmount, p.packageUnit);
-        document.getElementById("stock-lodowka").value = p.stock?.lodowka ?? 0;
-        document.getElementById("stock-kuchnia").value = p.stock?.kuchnia ?? 0;
-        document.getElementById("stock-spizarnia").value = p.stock?.spizarnia ?? 0;
-        document.getElementById("stock-zamrazarka").value = p.stock?.zamrazarka ?? 0;
+        LOCATIONS.forEach((loc) => {
+          const inp = document.getElementById(`stock-${loc.id}`);
+          if (inp) inp.value = p.stock?.[loc.id] ?? 0;
+        });
 
         if (p.isOpened && openedCb) {
           openedCb.checked = true;
@@ -4048,6 +4076,10 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
           }
         } else if (prefill.category) {
           document.getElementById("prod-category").value = migrateCategoryName(prefill.category, prefill.name);
+        } else if (prefill.location === "lazienka") {
+          document.getElementById("prod-category").value = "Chemia";
+        } else if (prefill.location === "apteczka") {
+          document.getElementById("prod-category").value = "Apteczka";
         }
         if (prefill.shelfId && document.getElementById("prod-shelf")) {
           document.getElementById("prod-shelf").value = prefill.shelfId;
@@ -4062,17 +4094,20 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
           document.getElementById("prod-carbs").value = prefill.carbsPerBase;
         }
         if (prefill.carbsBasis) document.getElementById("prod-carbs-basis").value = prefill.carbsBasis;
-        const defLoc = prefill.location || getDefaultLocationForCategory(document.getElementById("prod-category").value);
+        const defLoc =
+          prefill.location ||
+          getDefaultLocationForCategory(document.getElementById("prod-category").value, prefill.name || "");
         const stockEl = document.getElementById(`stock-${defLoc}`);
         if (stockEl) stockEl.value = 1;
+        addExpiryRow(defLoc === "apteczka" ? { date: "", note: "", location: "apteczka" } : null);
       } else {
         document.getElementById("prod-carbs-basis").value = getDefaultCarbsBasis(
           document.getElementById("prod-unit").value,
           0,
           "ml"
         );
+        addExpiryRow();
       }
-      addExpiryRow();
       deleteBtn.classList.add("hidden");
     }
     const backSpiceBar = document.getElementById("prod-back-spice-bar");
@@ -4098,31 +4133,53 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
   function syncShelfFieldVisibility() {
     const cabSel = document.getElementById("prod-kitchen-cabinet");
     const shSel = document.getElementById("prod-shelf");
+    const shelvesRow = document.getElementById("prod-shelves-row");
+    const expiryWrap = document.getElementById("prod-expiry-wrap");
     if (!cabSel || !shSel) return;
     const cabField = cabSel.closest(".field");
     const shField = shSel.closest(".field");
     const mode = document.getElementById("prod-mode").value;
     let kitchen = false;
-    let other = false;
+    let otherWithShelves = false;
+    let flatZoneStock = false;
+    let bathroomStock = 0;
+    let nonBathroomStock = 0;
     if (mode === "status") {
       const loc = document.getElementById("prod-status-loc").value;
-      kitchen = loc === "kuchnia";
-      other = !kitchen;
+      if (loc === "kuchnia") kitchen = true;
+      else if (isFlatZone(loc)) flatZoneStock = true;
+      else otherWithShelves = true;
     } else {
       LOCATIONS.forEach((l) => {
         const v = Number(document.getElementById(`stock-${l.id}`)?.value) || 0;
         if (v > 0) {
+          if (l.id === "lazienka") bathroomStock += v;
+          else nonBathroomStock += v;
           if (l.id === "kuchnia") kitchen = true;
-          else other = true;
+          else if (isFlatZone(l.id)) flatZoneStock = true;
+          else otherWithShelves = true;
         }
       });
     }
-    if (!kitchen && !other) {
+    if (!kitchen && !otherWithShelves && !flatZoneStock) {
       kitchen = true;
-      other = true;
+      otherWithShelves = true;
     }
     cabField.classList.toggle("hidden", !kitchen);
-    shField.classList.toggle("hidden", !other);
+    shField.classList.toggle("hidden", !otherWithShelves);
+    shelvesRow?.classList.toggle("hidden", !kitchen && !otherWithShelves);
+
+    if (expiryWrap) {
+      if (mode !== "quantity") {
+        expiryWrap.classList.add("hidden");
+      } else {
+        const hasEnteredDate = Array.from(document.querySelectorAll("#prod-expiry-rows .exp-date-input")).some(
+          (inp) => Boolean(inp.value)
+        );
+        const isBathroomOnly = bathroomStock > 0 && nonBathroomStock === 0 && !hasEnteredDate;
+        expiryWrap.classList.toggle("hidden", isBathroomOnly);
+      }
+    }
   }
 
   function toggleProductModeFields() {
@@ -4581,7 +4638,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
           mode: "quantity",
           unit,
           minThreshold: 0,
-          stock: { lodowka: 0, kuchnia: 0, spizarnia: 0, zamrazarka: 0 }
+          stock: createEmptyStock()
         };
     if (item.imageDataUrl) prod.imageDataUrl = item.imageDataUrl;
     if (item.imagePath) prod.imagePath = item.imagePath;
@@ -4812,11 +4869,10 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     const pkgAmt = Number(document.getElementById("prod-pkg-amt").value) || 0;
     const pkgUnit = document.getElementById("prod-pkg-unit").value || "ml";
     const unit = document.getElementById("prod-unit").value;
-    const formTotalStock =
-      (Number(document.getElementById("stock-lodowka")?.value) || 0) +
-      (Number(document.getElementById("stock-kuchnia")?.value) || 0) +
-      (Number(document.getElementById("stock-spizarnia")?.value) || 0) +
-      (Number(document.getElementById("stock-zamrazarka")?.value) || 0);
+    const formTotalStock = LOCATIONS.reduce(
+      (sum, loc) => sum + (Number(document.getElementById(`stock-${loc.id}`)?.value) || 0),
+      0
+    );
     const computed = computeOpenedFromFraction(frac, { unit, pkgAmt, pkgUnit, totalStock: formTotalStock });
     document.getElementById("prod-opened-rem").value = computed.rem;
     document.getElementById("prod-opened-unit").value = computed.unit;
@@ -5042,12 +5098,10 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
           base.carbsBasis = document.getElementById("prod-carbs-basis").value;
         }
       }
-      base.stock = {
-        lodowka: Math.max(0, Number(document.getElementById("stock-lodowka").value) || 0),
-        kuchnia: Math.max(0, Number(document.getElementById("stock-kuchnia").value) || 0),
-        spizarnia: Math.max(0, Number(document.getElementById("stock-spizarnia").value) || 0),
-        zamrazarka: Math.max(0, Number(document.getElementById("stock-zamrazarka").value) || 0)
-      };
+      base.stock = createEmptyStock();
+      LOCATIONS.forEach((loc) => {
+        base.stock[loc.id] = Math.max(0, Number(document.getElementById(`stock-${loc.id}`)?.value) || 0);
+      });
 
       const isOpened = Boolean(document.getElementById("prod-is-opened")?.checked);
       if (isOpened) {
@@ -5225,7 +5279,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
           source: "manual",
           sourceLabel: "Z wyszukiwarki",
           checked: false,
-          targetLocation: getDefaultLocationForCategory(cat)
+          targetLocation: getDefaultLocationForCategory(cat, qName)
         });
         saveState();
         renderAll();
@@ -5502,7 +5556,15 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
 
   function populateTransferShelfSelect(toLoc, prod = null) {
     const sel = document.getElementById("transfer-to-shelf");
+    const fieldWrap = document.getElementById("transfer-shelf-field");
     if (!sel) return;
+    if (isFlatZone(toLoc)) {
+      sel.innerHTML = `<option value="">(Brak podziału na półki)</option>`;
+      sel.value = "";
+      fieldWrap?.classList.add("hidden");
+      return;
+    }
+    fieldWrap?.classList.remove("hidden");
     const secs = getZoneSections(toLoc);
     const currentId = prod ? resolveProductZoneSectionId(prod, toLoc) : "";
     sel.innerHTML = [
@@ -5979,7 +6041,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
           source: "manual",
           sourceLabel: "Z wyszukiwarki",
           checked: false,
-          targetLocation: getDefaultLocationForCategory(cat)
+          targetLocation: getDefaultLocationForCategory(cat, qName)
         });
         saveState();
         renderAll();
@@ -8047,7 +8109,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
         source: "recipe",
         sourceLabel,
         checked: false,
-        targetLocation: d.prod ? getPreferredLocation(d.prod) : getDefaultLocationForCategory(cat)
+        targetLocation: d.prod ? getPreferredLocation(d.prod) : getDefaultLocationForCategory(cat, d.ingName || "")
       });
       added++;
     });
@@ -8523,7 +8585,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       source: "manual",
       sourceLabel: "🎤 Podyktowane głosowo",
       checked: false,
-      targetLocation: matchedProd ? getPreferredLocation(matchedProd) : getDefaultLocationForCategory(chosenCat)
+      targetLocation: matchedProd ? getPreferredLocation(matchedProd) : getDefaultLocationForCategory(chosenCat, displayName)
     });
     saveState();
     renderAll();
@@ -8959,7 +9021,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       source: "manual",
       sourceLabel: "Dopisane ręcznie",
       checked: false,
-      targetLocation: matchedProd ? getPreferredLocation(matchedProd) : getDefaultLocationForCategory(chosenCat)
+      targetLocation: matchedProd ? getPreferredLocation(matchedProd) : getDefaultLocationForCategory(chosenCat, name)
     });
     document.getElementById("manual-item-name").value = "";
     document.getElementById("manual-item-amount").value = "";
@@ -9012,7 +9074,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
         source: "manual",
         sourceLabel: "Z historii zakupów",
         checked: false,
-        targetLocation: matched ? getPreferredLocation(matched) : getDefaultLocationForCategory(cat)
+        targetLocation: matched ? getPreferredLocation(matched) : getDefaultLocationForCategory(cat, h.name)
       });
       saveState();
       renderAll();
@@ -9083,7 +9145,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
                   ? item.targetLocation
                   : getPreferredLocation(prod);
               if (!prod.stock || typeof prod.stock !== "object") {
-                prod.stock = { lodowka: 0, kuchnia: 0, spizarnia: 0, zamrazarka: 0 };
+                prod.stock = createEmptyStock();
               }
               prod.stock[loc] = Number(((Number(prod.stock[loc]) || 0) + amt).toFixed(2));
               locCounts[loc] = (locCounts[loc] || 0) + 1;
@@ -9239,7 +9301,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       const amt = Math.max(0.01, Number(document.getElementById("restock-amount").value) || 0);
       const loc = document.getElementById("restock-location").value;
       if (!prod.stock || typeof prod.stock !== "object") {
-        prod.stock = { lodowka: 0, kuchnia: 0, spizarnia: 0, zamrazarka: 0 };
+        prod.stock = createEmptyStock();
       }
       prod.stock[loc] = Number(((Number(prod.stock[loc]) || 0) + amt).toFixed(2));
     }
@@ -9638,7 +9700,7 @@ ${ctx}`;
             source: "recipe",
             sourceLabel: "Kalendarz obiadów (tydzień)",
             checked: false,
-            targetLocation: m.prod ? getPreferredLocation(m.prod) : getDefaultLocationForCategory(cat)
+            targetLocation: m.prod ? getPreferredLocation(m.prod) : getDefaultLocationForCategory(cat, m.name || "")
           });
           added++;
         }
@@ -10494,7 +10556,8 @@ ${ctx}`;
           recipeRules:
             remote.recipeRules && typeof remote.recipeRules === "object"
               ? remote.recipeRules
-              : undefined
+              : undefined,
+          bathroomMedicineMigratedV1: Boolean(remote.bathroomMedicineMigratedV1)
         });
         if (selectedRecipeId && !state.recipes.some((r) => r.id === selectedRecipeId)) {
           selectedRecipeId = null;
@@ -11306,7 +11369,7 @@ ${ctx}`;
           source: "manual",
           sourceLabel: "✨ Asystent AI",
           checked: false,
-          targetLocation: matched ? getPreferredLocation(matched) : getDefaultLocationForCategory(cat)
+          targetLocation: matched ? getPreferredLocation(matched) : getDefaultLocationForCategory(cat, name)
         });
         added++;
       });
@@ -11330,7 +11393,7 @@ ${ctx}`;
         prod.explicitOut = act.setStatus === "out";
       } else if (prod.mode === "quantity") {
         if (!prod.stock || typeof prod.stock !== "object") {
-          prod.stock = { lodowka: 0, kuchnia: 0, spizarnia: 0, zamrazarka: 0 };
+          prod.stock = createEmptyStock();
         }
         const loc =
           act.location && LOCATIONS.some((l) => l.id === act.location) ? act.location : getPreferredLocation(prod);
@@ -11750,7 +11813,7 @@ ${ctx}`;
             source: "recipe",
             sourceLabel: "Gotowy jadłospis (AI)",
             checked: false,
-            targetLocation: matched ? getPreferredLocation(matched) : getDefaultLocationForCategory(cat)
+            targetLocation: matched ? getPreferredLocation(matched) : getDefaultLocationForCategory(cat, ing.name)
           });
           added++;
         }
@@ -11995,7 +12058,7 @@ ${ctx}`;
         source: "manual",
         sourceLabel: "Raport AI",
         checked: false,
-        targetLocation: matched ? getPreferredLocation(matched) : getDefaultLocationForCategory(cat)
+        targetLocation: matched ? getPreferredLocation(matched) : getDefaultLocationForCategory(cat, name)
       });
       saveState();
       renderAll();
@@ -12173,7 +12236,7 @@ ${ctx}`;
             source: "recipe",
             sourceLabel: "Plan AI (zero marnowania)",
             checked: false,
-            targetLocation: matched ? getPreferredLocation(matched) : getDefaultLocationForCategory(cat)
+            targetLocation: matched ? getPreferredLocation(matched) : getDefaultLocationForCategory(cat, name)
           });
           added++;
         });
@@ -13416,10 +13479,16 @@ ${ctx}`;
         targetLocation = matchedShop.targetLocation;
       } else if (matchedProd) {
         targetLocation = getPreferredLocation(matchedProd);
-      } else if (validLocs.has(raw?.targetLocation)) {
-        targetLocation = raw.targetLocation;
       } else {
-        targetLocation = getDefaultLocationForCategory(cat);
+        const smartLoc = getDefaultLocationForCategory(cat, cleanName);
+        if (
+          validLocs.has(raw?.targetLocation) &&
+          !(raw.targetLocation === "spizarnia" && (smartLoc === "lazienka" || smartLoc === "apteczka"))
+        ) {
+          targetLocation = raw.targetLocation;
+        } else {
+          targetLocation = smartLoc;
+        }
       }
 
       const rawCarbs =
@@ -13703,6 +13772,8 @@ ${ctx}`;
       if (/\b(do\s+)?lodowk/.test(n)) found.push("lodowka");
       if (/\b(do\s+)?spizarn/.test(n)) found.push("spizarnia");
       if (/\b(do\s+)?kuchni/.test(n)) found.push("kuchnia");
+      if (/\b(do\s+)?(lazienk|pralk)/.test(n)) found.push("lazienka");
+      if (/\b(do\s+)?apteczk/.test(n)) found.push("apteczka");
       return found;
     };
     const detectLoc = (s) => detectAllLocs(s)[0] || null;
@@ -13891,10 +13962,10 @@ ${ctx}`;
               (isStatus
                 ? cat === "Przyprawy"
                   ? "kuchnia"
-                  : getDefaultLocationForCategory(cat)
+                  : getDefaultLocationForCategory(cat, cleanName)
                 : matchedProd
                 ? getPreferredLocation(matchedProd)
-                : getDefaultLocationForCategory(cat));
+                : getDefaultLocationForCategory(cat, cleanName));
           const unit = isStatus
             ? "status"
             : validUnits.has(ar?.unit) && ar.unit !== "status"
@@ -13986,7 +14057,7 @@ ${ctx}`;
             ? "kuchnia"
             : LOCATIONS.some((l) => l.id === row.targetLocation)
             ? row.targetLocation
-            : getDefaultLocationForCategory(cat);
+            : getDefaultLocationForCategory(cat, cleanName);
           prod = {
             id: uid("p"),
             name: cleanName,
@@ -14024,7 +14095,7 @@ ${ctx}`;
               row.carbsPerBase !== null && row.carbsPerBase !== undefined
                 ? row.carbsBasis || getDefaultCarbsBasis(unit, effectivePkg?.amount || null, effectivePkg?.unit || null)
                 : getDefaultCarbsBasis(unit, effectivePkg?.amount || null, effectivePkg?.unit || null),
-            stock: { lodowka: 0, kuchnia: 0, spizarnia: 0, zamrazarka: 0 }
+            stock: createEmptyStock()
           };
         }
         state.products.push(prod);
@@ -14078,7 +14149,7 @@ ${ctx}`;
         if (amtToAdd === null || amtToAdd <= 0) {
           amtToAdd = Number(row.amount) || getStepForUnit(prod.unit);
         }
-        if (!prod.stock) prod.stock = { lodowka: 0, kuchnia: 0, spizarnia: 0, zamrazarka: 0 };
+        if (!prod.stock) prod.stock = createEmptyStock();
         prod.stock[targetLoc] = Number(((Number(prod.stock[targetLoc]) || 0) + amtToAdd).toFixed(2));
         locCounts[targetLoc] = (locCounts[targetLoc] || 0) + 1;
       }
@@ -14322,11 +14393,11 @@ ${ctx}`;
               : matched.location || "kuchnia"
             : row.category === "Przyprawy"
             ? "kuchnia"
-            : getDefaultLocationForCategory(row.category);
+            : getDefaultLocationForCategory(row.category, clean);
         } else if (!nextIsStatus && row.mode === "status") {
           row.mode = "quantity";
           row.unit = matched?.unit && ["szt.", "g", "kg", "ml", "l"].includes(matched.unit) ? matched.unit : "szt.";
-          row.targetLocation = matched ? getPreferredLocation(matched) : getDefaultLocationForCategory(row.category);
+          row.targetLocation = matched ? getPreferredLocation(matched) : getDefaultLocationForCategory(row.category, clean);
         }
       }
       renderReceiptReviewList();

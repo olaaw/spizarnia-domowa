@@ -74,8 +74,8 @@ Po wdrożeniu danego pomysłu zmień `[ ]` na `[x]`.
 - [ ] **12. Szybka inwentaryzacja ze zdjęcia półki lub otwartej lodówki (AI Vision)**
   - Zdjęcie otwartej lodówki lub szuflady porównywane przez Gemini Vision z aktualnym stanem danej strefy w aplikacji — czytelna lista różnic do zatwierdzenia jednym kliknięciem (*„Widzę otwartą śmietanę i brokuła, a nie widzę rukoli — zaktualizować?”*).
 
-- [ ] **13. 💊 Lekki tryb dla `Apteczki` i `Chemii` (notatka dawkowania + dłuższy alert ważności)**
-  - Dla kategorii niekulinarnych (`Apteczka`, `Chemia`): dłuższe wyprzedzenie ostrzeżenia `⏰ Krótki termin` dla leków (np. 30 dni zamiast kilku dni jak dla żywności) z sekcją przeterminowanych leków do oddania do apteki oraz widoczna na karcie krótka notatka użytkowa (np. *„po otwarciu ważne 6 mies.”*, *„dawkowanie / zastosowanie”*).
+- [x] **13. 💊 Dedydkowane strefy 3D `🧺 Łazienka` (pralka) i `💊 Apteczka` (szafka nad lodówką) z 30-dniowym alertem leków** *(zrealizowane w Etapie 24)*
+  - Dwie nowe pełnoprawne lokalizacje na głównym Widoku 3D (`🧺 Łazienka` na wbudowanej pralce obok piekarnika oraz `💊 Apteczka` na szafce nad lodówką) otwierające czystą płaską listę bez szufladek; w Łazience szybkie prowadzenie stanu na sztuki bez pola dat ważności, w Apteczce daty ważności z notatką partii i 30-dniowym wyprzedzeniem ostrzeżenia `⏰ Krótki termin` + inteligentne rozdzielanie chemii łazienkowej, kuchennej i leków na Zakupach i Paragonie `🧾`.
 
 - [ ] **23. 🧹 Łączenie duplikatów w `Porządku w Spiżarni`**
   - Mały detektor podobnych nazw (np. *„Śmietanka 30%”* vs *„Śmietana kremówka 30%”*), które naturalnie pojawiają się po miesiącach skanowania paragonów, kodów EAN i dyktowania — pozwala scalić dwie karty w jedną z zsumowaniem zapasów, zachowaniem kodu EAN, zdjęcia, partii dat ważności oraz przepięciem referencji w przepisach.

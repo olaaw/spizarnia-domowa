@@ -1,4 +1,4 @@
-﻿const CACHE_NAME = "spizarnia-shell-v59";
+﻿const CACHE_NAME = "spizarnia-shell-v61";
 const PINNED_CDN_ASSETS = [
   "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"
 ];
@@ -19,7 +19,7 @@ const SHELL_ASSETS = [
   "./manifest.webmanifest",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
-  "./icons/kitchen-3d.jpg?v=2"
+  "./icons/kitchen-3d.jpg?v=4"
 ];
 
 self.addEventListener("install", (event) => {

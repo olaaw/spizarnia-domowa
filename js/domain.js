@@ -10,6 +10,7 @@ import {
   DEFAULT_RECIPE_RULES,
   DEFAULT_SHOPPING_LIST,
   DEFAULT_ZONE_SECTIONS,
+  FLAT_ZONE_IDS,
   LOCATIONS,
   SHOPPING_HISTORY_MAX_DAYS,
   SHOPPING_HISTORY_MAX_ITEMS,
@@ -473,7 +474,20 @@ export function guessZoneSectionIcon(name = "", locId = "") {
   return "🗄️";
 }
 
+export function isFlatZone(locId) {
+  return FLAT_ZONE_IDS.has(locId);
+}
+
+export function createEmptyStock() {
+  const obj = {};
+  LOCATIONS.forEach((l) => {
+    obj[l.id] = 0;
+  });
+  return obj;
+}
+
 export function getZoneSections(state, locId) {
+  if (isFlatZone(locId)) return [];
   if (locId === "kuchnia") {
     return getKitchenCabinets(state).map((c) => ({ ...c, location: "kuchnia" }));
   }
@@ -922,7 +936,27 @@ export function createSeedState() {
       carbsPerBase: 0,
       carbsBasis: "100g",
       minThreshold: 0,
-      stock: { lodowka: 0, kuchnia: 0, spizarnia: 0, zamrazarka: 500 }
+      stock: { lodowka: 0, kuchnia: 0, spizarnia: 0, zamrazarka: 500, lazienka: 0, apteczka: 0 }
+    },
+    {
+      id: "p_kapsulki_pranie",
+      name: "Kapsułki do prania",
+      category: "Chemia",
+      mode: "quantity",
+      unit: "szt.",
+      minThreshold: 1,
+      stock: { lodowka: 0, kuchnia: 0, spizarnia: 0, zamrazarka: 0, lazienka: 1, apteczka: 0 }
+    },
+    {
+      id: "p_ibuprom",
+      name: "Ibuprom",
+      category: "Apteczka",
+      mode: "quantity",
+      unit: "szt.",
+      minThreshold: 1,
+      expiryDate: getDateStrWithOffset(180),
+      expiryEntries: [{ date: getDateStrWithOffset(180), note: "1 op.", location: "apteczka" }],
+      stock: { lodowka: 0, kuchnia: 0, spizarnia: 0, zamrazarka: 0, lazienka: 0, apteczka: 1 }
     },
     {
       id: "p_sol",
@@ -1050,7 +1084,8 @@ export function createSeedState() {
     shoppingCategoryOrders: {},
     shoppingHistory: [],
     kitchenEquipment: DEFAULT_KITCHEN_EQUIPMENT.map((e) => ({ ...e })),
-    recipeRules: { ...DEFAULT_RECIPE_RULES, presets: [...DEFAULT_RECIPE_RULES.presets] }
+    recipeRules: { ...DEFAULT_RECIPE_RULES, presets: [...DEFAULT_RECIPE_RULES.presets] },
+    bathroomMedicineMigratedV1: true
   };
 }
 
@@ -1080,7 +1115,8 @@ export function createEmptyState() {
     shoppingCategoryOrders: {},
     shoppingHistory: [],
     kitchenEquipment: DEFAULT_KITCHEN_EQUIPMENT.map((e) => ({ ...e })),
-    recipeRules: { ...DEFAULT_RECIPE_RULES, presets: [...DEFAULT_RECIPE_RULES.presets] }
+    recipeRules: { ...DEFAULT_RECIPE_RULES, presets: [...DEFAULT_RECIPE_RULES.presets] },
+    bathroomMedicineMigratedV1: true
   };
 }
 
@@ -1185,6 +1221,13 @@ export function normalizeState(raw) {
       p.pantrySpareCount = Math.max(0, Math.round(Number(p.pantrySpareCount) || 0));
     }
     if (p.mode === "quantity") {
+      if (!p.stock || typeof p.stock !== "object") {
+        p.stock = createEmptyStock();
+      } else {
+        LOCATIONS.forEach((loc) => {
+          p.stock[loc.id] = Math.max(0, Number(p.stock[loc.id]) || 0);
+        });
+      }
       if (p.unit === "szt." && !(Number(p.packageAmount) > 0) && !p.isPreparedMeal) {
         const guessedPkg = guessDefaultPackageSize(p.name, p.category);
         if (guessedPkg) {
@@ -1220,6 +1263,48 @@ export function normalizeState(raw) {
       }
     }
   });
+
+  if (!s.bathroomMedicineMigratedV1) {
+    const alreadyHasNewLocs = s.products.some(
+      (p) =>
+        p.location === "lazienka" ||
+        p.location === "apteczka" ||
+        (Number(p.stock?.lazienka) || 0) > 0 ||
+        (Number(p.stock?.apteczka) || 0) > 0
+    );
+    if (!alreadyHasNewLocs) {
+      s.products.forEach((p) => {
+        const dest = getDefaultLocationForCategory(p.category, p.name);
+        if (dest !== "apteczka" && dest !== "lazienka") return;
+        if (p.mode === "status") {
+          if (!p.location || p.location === "spizarnia") {
+            p.location = dest;
+          }
+        } else if (p.mode === "quantity" && p.stock) {
+          const spizAmt = Number(p.stock.spizarnia) || 0;
+          if (spizAmt > 0) {
+            p.stock[dest] = Number(((Number(p.stock[dest]) || 0) + spizAmt).toFixed(3));
+            p.stock.spizarnia = 0;
+          }
+          if (Array.isArray(p.expiryEntries)) {
+            p.expiryEntries.forEach((e) => {
+              if (e && (!e.location || e.location === "spizarnia")) {
+                e.location = dest;
+              }
+            });
+          }
+        }
+      });
+      s.shoppingList.forEach((item) => {
+        if (!item || typeof item !== "object") return;
+        const dest = getDefaultLocationForCategory(item.category, item.name);
+        if ((dest === "apteczka" || dest === "lazienka") && (!item.targetLocation || item.targetLocation === "spizarnia")) {
+          item.targetLocation = dest;
+        }
+      });
+    }
+    s.bathroomMedicineMigratedV1 = true;
+  }
 
   s.recipes.forEach((r) => {
     sanitizeStoredImageFields(r);
@@ -1370,7 +1455,7 @@ export function getPreferredLocation(prod) {
     return best;
   }, null);
   if (bestLoc && bestLoc.val > 0) return bestLoc.id;
-  return getDefaultLocationForCategory(prod.category);
+  return getDefaultLocationForCategory(prod.category, prod.name);
 }
 
 export function getTotalStock(product) {
@@ -1574,9 +1659,14 @@ export function getExpiryStatus(prod) {
   const exp = new Date(`${nearest}T00:00:00`);
   const diffDays = Math.round((exp - today) / 86400000);
   const extra = entries.length > 1 ? ` (+${entries.length - 1})` : "";
+  const isMedicine =
+    prod.category === "Apteczka" ||
+    prod.location === "apteczka" ||
+    (Number(prod.stock?.apteczka) || 0) > 0;
+  const urgentThresholdDays = isMedicine ? 30 : 3;
   if (diffDays < 0) return { cls: "danger", label: `⏰ Przeterminowane${extra}`, urgent: true, entries };
   if (diffDays === 0) return { cls: "warn", label: `⏰ Ważne do dziś${extra}`, urgent: true, entries };
-  if (diffDays <= 3) return { cls: "warn", label: `⏰ Ważne ${diffDays} dn.${extra}`, urgent: true, entries };
+  if (diffDays <= urgentThresholdDays) return { cls: "warn", label: `⏰ Ważne ${diffDays} dn.${extra}`, urgent: true, entries };
   return { cls: "ok", label: `📅 Do ${nearest}${extra}`, urgent: false, entries };
 }
 
@@ -2015,7 +2105,7 @@ export function storePreparedMealPortions(
       mode: "quantity",
       unit: "szt.",
       minThreshold: 0,
-      stock: { lodowka: 0, kuchnia: 0, spizarnia: 0, zamrazarka: 0 },
+      stock: createEmptyStock(),
       zoneShelves: {
         lodowka: "sec_lod_gotowe",
         zamrazarka: "sec_zam_gotowe"
@@ -2035,7 +2125,7 @@ export function storePreparedMealPortions(
     state.products.unshift(prod);
   } else {
     if (!prod.stock || typeof prod.stock !== "object") {
-      prod.stock = { lodowka: 0, kuchnia: 0, spizarnia: 0, zamrazarka: 0 };
+      prod.stock = createEmptyStock();
     }
     prod.stock[destLoc] = Number(((Number(prod.stock[destLoc]) || 0) + count).toFixed(2));
     prod.isPreparedMeal = true;
@@ -2148,7 +2238,7 @@ export function openOneFromPantryToFridge(prod) {
   if (spizStock < onePkg - 0.0001) return null;
 
   if (!prod.stock || typeof prod.stock !== "object") {
-    prod.stock = { lodowka: 0, kuchnia: 0, spizarnia: 0, zamrazarka: 0 };
+    prod.stock = createEmptyStock();
   }
   prod.stock.spizarnia = Math.max(0, Number((spizStock - onePkg).toFixed(3)));
   prod.stock.lodowka = Number(((Number(prod.stock.lodowka) || 0) + onePkg).toFixed(3));
