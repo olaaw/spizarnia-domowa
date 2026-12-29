@@ -132,9 +132,9 @@ export async function callGeminiUnified(
 
   for (let idx = 0; idx < models.length; idx++) {
     const model = models[idx];
-    const isGemini25 = /^gemini-2\.5-/i.test(model);
+    const supportsThinking = /^gemini-(2\.5|3)/i.test(model);
     let resolvedThinkingBudget = null;
-    if (isGemini25) {
+    if (supportsThinking) {
       if (typeof thinkingBudget === "number" && thinkingBudget >= 0) {
         resolvedThinkingBudget = thinkingBudget;
       } else if (fast) {
@@ -190,7 +190,7 @@ export async function callGeminiUnified(
       const data = await resp.json().catch(() => ({}));
       const apiMsg = data?.error?.message || `Błąd API (${resp.status})`;
 
-      if (resp.status === 400 && useThinkingConfig && /thinking/i.test(apiMsg)) {
+      if (resp.status === 400 && useThinkingConfig && /thinking|budget/i.test(apiMsg)) {
         useThinkingConfig = false;
         continue;
       }
@@ -375,17 +375,20 @@ function buildMealIdeasArraySchemaInstructions(state) {
   }
 ]
 Zasady dla tablicy "ideas":
-- ZAWSZE zwróć DOKŁADNIE 4 wyraźnie różne pomysły (różne techniki, klimaty smakowe i główne składniki — nigdy 4 wariacje tego samego dania!).
+- ZAWSZE zwróć DOKŁADNIE 4 wyraźnie różne pomysły — każdy z INNYM głównym składnikiem wiodącym (np. nie dawaj 3 dań z kurczaka ani 3 wariacji jajecznicy), inną techniką obróbki i innym profilem smakowym!
+- BEZWZGLĘDNIE PRZESTRZEGAJ WYMAGAŃ UŻYTKOWNICZKI (filtry pory dnia, klimatu, czasu, sprzętu, zachcianki oraz wszystkie prośby i wykluczenia z rozmowy w czacie mają najwyższy priorytet!).
 - ŚCIŚLE PRZESTRZEGAJ sekcji OBOWIĄZUJĄCY TRYB DIETY:
   * W trybie MIESZANE DO WYBORU zwróć 2 dania KLASYCZNE / ZWYKŁE (isKeto: false — z normalnymi składnikami jak pieczywo, makaron, ryż, owsianka, ziemniaki, owoce, BEZ keto-zamienników) oraz 2 dania KETO / niskowęglowodanowe (isKeto: true, <= 12 g węgli netto/porcję).
   * W trybie ZWYKŁE / KLASYCZNE zwróć 4 normalne domowe dania (isKeto: false, bez narzucania Keto i bez keto-zamienników).
   * W trybie TYLKO KETO lub WSPÓLNY POSIŁEK zwróć 4 dania z bazą 100% Keto (isKeto: true, <= 12 g węgli netto/porcję).
 - DOPASUJ DO PORY DNIA: Śniadanie ma brzmieć jak prawdziwe śniadanie, Kolacja jak kolacja, Przekąska jak przekąska/deser/lunchbox, a Obiad jak obiad — nie proponuj ciężkich dań obiadowych na śniadanie ani przekąskę!
-- UNIKAJ KLISZ I NUDY: nie proponuj w kółko banalnego „omletu z warzywami” ani „kurczaka z warzywami na patelni”, zadbaj o konkretny, pyszny charakter każdego pomysłu.
-- NIE POWTARZAJ dań z sekcji ZAPLANOWANE W KALENDARZU ani OSTATNIO GOTOWANE PRZEPISY.
+- TYLKO ŚWIEŻE, NOWE POMYSŁY (ZAKAZ POWTARZANIA):
+  * NIE proponuj dań (ani ich bliskich przeformułowań!), które znajdują się na liście WCZEŚNIEJ PROPONOWANE / ODRZUCONE, w sekcji ZAPLANOWANE W KALENDARZU, OSTATNIO GOTOWANE PRZEPISY ani w sekcji ZAPISANE PRZEPISY UŻYTKOWNICZKI (użytkowniczka szuka zupełnie nowych inspiracji, których jeszcze nie ma w swoim przepiśniku!).
+- UNIKAJ KLISZ I DZIWNYCH ZLEPKÓW: nie proponuj w kółko banalnego „omletu z warzywami” ani „kurczaka z warzywami na patelni”, ale też nie łącz na siłę niepasujących do siebie resztek w jedno dziwne danie — każdy pomysł ma być apetycznym, spójnym kulinarnie daniem.
 - "mealCategory": wybierz jedną z: [${allowedRecCats}].
-- W "keyIngredients" używaj dokładnych nazw produktów ze Spiżarni użytkowniczki (bez soli/pieprzu/wody/oleju z Bazy kuchennej).
-- W "missingIngredients" wpisuj TYLKO to, czego naprawdę nie ma w domu (i NIE jest w Bazie kuchennej ani w Dostępnych przyprawach).`;
+- SPÓJNOŚĆ SKŁADNIKÓW Z PRZYSZŁYM PRZEPISEM (ZERO NIESPODZIANEK):
+  * W "keyIngredients" wymień główne składniki posiadane w domu (używaj dokładnych nazw produktów ze Spiżarni użytkowniczki; pomiń sól/pieprz/wodę/olej z Bazy kuchennej i drobne przyprawy).
+  * W "missingIngredients" wymień WSZYSTKIE kluczowe składniki spoza domu, które będą potrzebne po rozpisaniu pełnego przepisu (pomiń Bazę kuchenną i Dostępne przyprawy). Jeśli "missingIngredients" jest puste [], danie MUSI dać się w 100% ugotować z obecnych zapasów i w ich realnych ilościach!`;
 }
 
 export function buildMealIdeasSchemaInstructions(state) {
@@ -418,17 +421,30 @@ export function buildAiContextSummary(state, audienceInstruction, { compact = fa
   );
 
   const inStockRaw = mainFoodProducts.filter((p) => getTotalStock(p) > 0);
-  const inStockSorted = compact
-    ? [...inStockRaw].sort((a, b) => {
-        const scoreA = (a.isOpened ? 2 : 0) + (getExpiryStatus(a)?.urgent ? 3 : 0);
-        const scoreB = (b.isOpened ? 2 : 0) + (getExpiryStatus(b)?.urgent ? 3 : 0);
-        return scoreB - scoreA;
-      })
-    : inStockRaw;
+  const rankProductPriority = (p) => {
+    const expUrgent = getExpiryStatus(p)?.urgent ? 6 : 0;
+    const opened = p.isOpened ? 4 : 0;
+    const hasFridge = (Number(p.stock?.lodowka) || 0) > 0 ? 2 : 0;
+    const total = getTotalStock(p);
+    const frozenAmt = Number(p.stock?.zamrazarka) || 0;
+    const onlyFrozen = total > 0 && frozenAmt >= total - 0.0001 ? -2 : 0;
+    return expUrgent + opened + hasFridge + onlyFrozen;
+  };
+  const inStockSorted = [...inStockRaw].sort((a, b) => rankProductPriority(b) - rankProductPriority(a));
   const inStock = inStockSorted
     .map((p) => {
+      const total = getTotalStock(p);
+      const frozenAmt = Number(p.stock?.zamrazarka) || 0;
+      const isOnlyFrozen = total > 0 && frozenAmt >= total - 0.0001;
       const exp = getExpiryStatus(p);
       const expStr = exp ? `, termin: ${exp.entries.map((e) => e.date).join("/")}` : "";
+      const pkgStr =
+        p.unit === "szt." && Number(p.packageAmount) > 0 && p.packageUnit
+          ? ` [1 szt. = ${formatNum(p.packageAmount)} ${p.packageUnit}, łącznie ~${formatNum(
+              Math.round(total * Number(p.packageAmount) * 10) / 10
+            )} ${p.packageUnit}]`
+          : "";
+      const frozenWarnStr = isOnlyFrozen ? " [TYLKO W ZAMRAŻARCE — wymaga rozmrożenia]" : "";
       const openStr = p.isOpened
         ? `, OTWARTE${
             p.openedRemaining > 0 && p.openedUnit
@@ -438,7 +454,7 @@ export function buildAiContextSummary(state, audienceInstruction, { compact = fa
               : ""
           }`
         : "";
-      return `- ${p.name} (${p.category}): ${formatLocationBreakdown(p)}${openStr}${expStr}`;
+      return `- ${p.name} (${p.category}): ${formatLocationBreakdown(p)}${pkgStr}${openStr}${expStr}${frozenWarnStr}`;
     })
     .slice(0, compact ? 95 : 160);
 
@@ -562,7 +578,7 @@ ${plannedMeals.length ? plannedMeals.join("\n") : "- brak"}
 OSTATNIO GOTOWANE PRZEPISY (dla różnorodności unikaj powtarzania dokładnie tego samego):
 ${recentlyCooked.length ? recentlyCooked.join("\n") : "- brak"}
 ${shoppingBlock}
-ZAPISANE PRZEPISY UŻYTKOWNICZKI:
+ZAPISANE PRZEPISY UŻYTKOWNICZKI (użytkowniczka przegląda je sama w zakładce Przepisy — NIE proponuj ich ponownie jako „nowych pomysłów”, służą wyłącznie do edycji gdy sama o nie poprosi lub do wstawienia w jadłospis):
 ${recipeSummaries.length ? recipeSummaries.join("\n") : "- brak"}
 
 REGUŁY KUCHNI I TWORZENIA PRZEPISÓW (ZAWSZE PRZESTRZEGAJ!):
@@ -736,12 +752,57 @@ Zwróć WYŁĄCZNIE poprawny JSON:
 
 function buildIngredientSourceInstruction(ingredientSource = "mixed") {
   if (ingredientSource === "home") {
-    return "ŹRÓDŁO SKŁADNIKÓW — GŁÓWNIE Z DOMU: Opieraj propozycje na obecnych ZAPASACH KULINARNYCH (priorytetowo OTWARTE OPAKOWANIA i KRÓTKI TERMIN), DOSTĘPNYCH PRZYPRAWACH i BAZIE KUCHENNEJ. Minimalizuj dokupowanie nowych składników.";
+    return "ŹRÓDŁO SKŁADNIKÓW — Z TEGO CO JEST W DOMU: Opieraj propozycje na obecnych ZAPASACH KULINARNYCH (priorytetowo OTWARTE OPAKOWANIA i KRÓTKI TERMIN), DOSTĘPNYCH PRZYPRAWACH i BAZIE KUCHENNEJ. Celuj w 0 braków (missingIngredients = []) lub maksymalnie 1 drobny dodatek i pilnuj realnych ilości dostępnych w domu.";
   }
   if (ingredientSource === "free") {
-    return "ŹRÓDŁO SKŁADNIKÓW — PEŁNA SWOBODA (NIE OGRANICZAJ SIĘ DO ZAWARTOŚCI DOMU): Wymyślaj świetne, różnorodne, inspirujące dania bez ograniczania się do obecnych zapasów w lodówce i spiżarni! Śmiało korzystaj ze składników spoza domu (nie musisz na siłę zużywać otwartych paczek). W missingIngredients wypisz składniki, których brakuje w ZAPASACH KULINARNYCH.";
+    return "ŹRÓDŁO SKŁADNIKÓW — PEŁNA SWOBODA (NIE OGRANICZAJ SIĘ DO ZAWARTOŚCI DOMU): Wymyślaj świetne, różnorodne, inspirujące dania bez ograniczania się do obecnych zapasów w lodówce i spiżarni! Śmiało korzystaj ze składników spoza domu (nie musisz na siłę zużywać otwartych paczek). W missingIngredients wypisz wszystkie potrzebne składniki spoza ZAPASÓW KULINARNYCH.";
   }
-  return "ŹRÓDŁO SKŁADNIKÓW — ZAPASY + ZAKUPY (MIESZANE): Łącz naturalnie to, co jest w domu (szczególnie otwarte lub z krótkim terminem), ze świeżymi składnikami do dokupienia w sklepie, żeby dania były naprawdę smaczne i różnorodne! Nie ograniczaj się wyłącznie do tego, co jest teraz w lodówce — brakujące składniki wpisz w missingIngredients.";
+  return "ŹRÓDŁO SKŁADNIKÓW — ZAPASY Z DOMU + MAŁE ZAKUPY: Bazuj na produktach obecnych w domu (szczególnie otwarte opakowania i krótkie terminy), ale możesz dobrać 1–3 świeże składniki do dokupienia w sklepie (wpisz je w missingIngredients), żeby dania były naprawdę apetyczne i różnorodne. Gdy używasz składnika z domu, trzymaj się jego realnej ilości.";
+}
+
+function formatRecentChatTurnsForPrompt(chatHistory, limit = 10) {
+  return (Array.isArray(chatHistory) ? chatHistory : []).slice(-limit).map((t) => {
+    if (t.role === "user") {
+      return `UŻYTKOWNICZKA: ${t.text}`;
+    }
+    const extraParts = [];
+    if (Array.isArray(t.ideas) && t.ideas.length > 0) {
+      const compactIdeas = t.ideas.map((id, i) => {
+        const dietTag = id.isKeto ? "Keto" : "Klasyczne";
+        const miss = Array.isArray(id.missingIngredients) && id.missingIngredients.length
+          ? `, do kupienia: ${id.missingIngredients.join(", ")}`
+          : ", wszystko w domu";
+        return `${i + 1}. ${id.title} [${dietTag}] (${id.styleTag || ""}, ${id.prepTime || "?"} min, składniki z domu: ${(id.keyIngredients || []).join(", ")}${miss})`;
+      });
+      extraParts.push(`[Zaproponowane pomysły w tej wiadomości:\n${compactIdeas.join("\n")}]`);
+    }
+    if (t.recipe?.name) {
+      extraParts.push(`[Zaproponowany przepis w tej wiadomości: ${JSON.stringify(t.recipe)}]`);
+    }
+    if (t.plan?.days) {
+      extraParts.push(`[Zaproponowany plan w tej wiadomości: ${JSON.stringify(t.plan)}]`);
+    }
+    return `ASYSTENT AI: ${t.text || ""}${extraParts.length ? `\n${extraParts.join("\n")}` : ""}`;
+  });
+}
+
+function collectBannedIdeaNames(state, rejectedNames = [], chatHistory = []) {
+  const seen = new Set();
+  const out = [];
+  const pushUnique = (raw) => {
+    const clean = String(raw || "").trim();
+    const key = normSimple(clean);
+    if (!clean || !key || seen.has(key)) return;
+    seen.add(key);
+    out.push(clean);
+  };
+  (Array.isArray(rejectedNames) ? rejectedNames : []).slice(-32).forEach(pushUnique);
+  (Array.isArray(chatHistory) ? chatHistory : []).forEach((t) => {
+    if (Array.isArray(t?.ideas)) t.ideas.forEach((id) => pushUnique(id?.title));
+    if (t?.recipe?.name) pushUnique(t.recipe.name);
+  });
+  (state?.recipes || []).slice(0, 40).forEach((r) => pushUnique(r?.name));
+  return out;
 }
 
 function buildSlotDiversityInstruction(mealSlot = "", mealCategory = "", vibePrompt = "") {
@@ -777,19 +838,28 @@ export async function callGeminiGenerateMealIdeas(state, apiKey, opts = {}) {
     cookedItemsToUse = [],
     ignoreCookedFridge = false,
     customCraving = "",
-    rejectedNames = []
+    rejectedNames = [],
+    chatHistory = []
   } = opts;
 
   const effectiveSource = styleHint === "only_have" ? "home" : ingredientSource || "mixed";
   const ctx = buildAiContextSummary(state, audienceInstruction, { ignoreCookedFridge });
   const filterLines = [buildIngredientSourceInstruction(effectiveSource)];
-  if (mealCategory && mealCategory !== "any") filterLines.push(`- Pora posiłku / kategoria: WYŁĄCZNIE "${mealCategory}"`);
+  if (mealCategory && mealCategory !== "any") filterLines.push(`- PORA POSIŁKU / KATEGORIA (OBOWIĄZKOWO): WYŁĄCZNIE "${mealCategory}"`);
   filterLines.push(buildSlotDiversityInstruction(mealSlot, mealCategory, vibePrompt));
-  if (maxTime) filterLines.push(`- Maksymalny czas przygotowania: do ${maxTime} minut`);
+  if (maxTime) {
+    filterLines.push(
+      `- MAKSYMALNY CZAS PRZYGOTOWANIA (OBOWIĄZKOWO): do ${maxTime} minut (każdy pomysł musi mieć prepTime <= ${maxTime};${
+        Number(maxTime) <= 30
+          ? " NIE używaj surowego mięsa ani ryb oznaczonych [TYLKO W ZAMRAŻARCE — wymaga rozmrożenia]!"
+          : ""
+      })`
+    );
+  }
   if (styleHint === "only_have") {
     filterLines.push("- Użyj WYŁĄCZNIE składników, które już są w ZAPASACH KULINARNYCH, PRZYPRAWACH lub BAZIE KUCHENNEJ (zero dokupowania, missingIngredients = []).");
   } else if (styleHint) {
-    filterLines.push(`- Sprzęt / styl przygotowania: ${styleHint}`);
+    filterLines.push(`- SPRZĘT / STYL PRZYGOTOWANIA (OBOWIĄZKOWO): ${styleHint}`);
   }
   if (Array.isArray(cookedItemsToUse) && cookedItemsToUse.length > 0) {
     filterLines.push(
@@ -803,31 +873,39 @@ export async function callGeminiGenerateMealIdeas(state, apiKey, opts = {}) {
     );
   }
   if (Array.isArray(mustUseIngredients) && mustUseIngredients.length > 0) {
-    filterLines.push(`- OBOWIĄZKOWO wykorzystaj w pomysłach: ${mustUseIngredients.join(", ")}`);
+    filterLines.push(`- OBOWIĄZKOWO WYKORZYSTAJ W POMYSŁACH: ${mustUseIngredients.join(", ")}`);
   }
   if (customCraving && customCraving.trim()) {
-    filterLines.push(`- Zachcianka / wskazówka użytkowniczki: ${customCraving.trim()}`);
+    filterLines.push(`- ZACHCIANKA / WARUNEK UŻYTKOWNICZKI (NAJWYŻSZY PRIORYTET — wszystkie 4 pomysły muszą to spełniać!): ${customCraving.trim()}`);
   }
-  if (Array.isArray(rejectedNames) && rejectedNames.length > 0) {
+
+  const bannedList = collectBannedIdeaNames(state, rejectedNames, chatHistory);
+  if (bannedList.length > 0) {
     filterLines.push(
-      `- NIE proponuj ponownie żadnego z tych wcześniejszych dań ani ich bliskich wariantów: ${rejectedNames.slice(-16).join(", ")}. Wymyśl 4 zupełnie nowe, świeże propozycje!`
+      `- TWARDY ZAKAZ POWTARZANIA: NIE proponuj żadnego z poniższych dań (wcześniej proponowanych, odrzuconych lub już zapisanych w przepiśniku) ani ich kosmetycznych przeróbek pod lekko zmienioną nazwą:\n  [${bannedList.join(" | ")}]\n  Wymyśl 4 zupełnie inne, świeże dania!`
     );
   }
+
+  const userChatTurns = formatRecentChatTurnsForPrompt(chatHistory, 6);
+  const chatContextBlock =
+    userChatTurns.length > 0
+      ? `\nKONTEKST Z DOTYCHCZASOWEJ ROZMOWY W CZACIE (uszanuj wcześniejsze prośby, wykluczenia i preferencje użytkowniczki):\n${userChatTurns.join("\n\n")}\n`
+      : "";
 
   const stockRuleLine =
     effectiveSource === "free"
       ? "Nie ograniczaj wyboru ani gramatur do obecnych zapasów — jeśli składnika nie ma w domu, po prostu wpisz go w missingIngredients."
       : effectiveSource === "mixed"
-        ? "Możesz śmiało proponować dania wymagające dokupienia 2–5 składników (wpisz je w missingIngredients), a gdy używasz produktu z domu, trzymaj się jego realnej ilości."
-        : "Sprawdzaj realne ilości w ZAPASACH KULINARNYCH (nie proponuj dania wymagającego 500 g mięsa, jeśli w domu jest tylko 150 g).";
+        ? "Oprzyj każdy pomysł na zapasach obecnych w domu (sprawdzając ich realne ilości oraz przeliczniki [1 szt. = X g/ml]) i dobierz najwyżej 1–3 świeże składniki do dokupienia (wpisz je wszystkie w missingIngredients)."
+        : "Sprawdzaj realne ilości i przeliczniki opakowań [1 szt. = X g/ml] w ZAPASACH KULINARNYCH (nie proponuj dania wymagającego 500 g mięsa ani 300 ml śmietanki, jeśli w domu jest tylko 150 g lub 1 szt. = 200 ml).";
 
   const prompt = `Jesteś kreatywnym szefem kuchni i doradcą kulinarnym aplikacji „Spiżarnia Domowa”.
-Zaproponuj 4 ŚWIEŻE, RÓŻNORODNE i naprawdę APETYCZNE pomysły na posiłek, idealnie trafiające w wybraną porę dnia oraz OBOWIĄZUJĄCY TRYB DIETY.
+Zaproponuj 4 ŚWIEŻE, RÓŻNORODNE i naprawdę APETYCZNE pomysły na posiłek, ściśle spełniające wszystkie ustawione filtry, zachcianki użytkowniczki oraz OBOWIĄZUJĄCY TRYB DIETY.
 ${stockRuleLine}
 
-WYMAGANIA:
+WYMAGANIA I FILTRY (SPRAWDŹ KAŻDY PUNKT PRZED WYGENEROWANIEM ODPOWIEDZI!):
 ${filterLines.join("\n")}
-
+${chatContextBlock}
 ${buildMealIdeasSchemaInstructions(state)}
 
 DANE DOMU:
@@ -835,10 +913,10 @@ ${ctx}`;
 
   return callGeminiUnified(apiKey, [{ text: prompt }], {
     expectJson: true,
-    temperature: 0.65,
-    fast: true,
-    thinkingBudget: 0,
-    timeoutMs: 50000
+    temperature: 0.7,
+    fast: false,
+    thinkingBudget: 1024,
+    timeoutMs: 60000
   });
 }
 
@@ -847,10 +925,13 @@ export async function callGeminiExpandIdeaToRecipe(state, apiKey, idea, opts = {
     audienceInstruction = "",
     styleHint = "",
     vibePrompt = "",
+    maxTime = "",
     ingredientSource = "mixed",
+    mustUseIngredients = [],
     cookedItemsToUse = [],
     ignoreCookedFridge = false,
-    customCraving = ""
+    customCraving = "",
+    chatHistory = []
   } = opts;
   const effectiveSource = styleHint === "only_have" ? "home" : ingredientSource || "mixed";
   const ctx = buildAiContextSummary(state, audienceInstruction, { ignoreCookedFridge });
@@ -868,29 +949,51 @@ export async function callGeminiExpandIdeaToRecipe(state, apiKey, idea, opts = {
       );
     }
   }
+  if (typeof idea === "object" && idea !== null && Array.isArray(idea.missingIngredients)) {
+    if (idea.missingIngredients.length === 0) {
+      extraLines.push(
+        "- SPÓJNOŚĆ Z KARTĄ POMYSŁU (ZERO NOWYCH BRAKÓW!): Karta tego pomysłu miała 0 braków (missingIngredients = []). Używaj WYŁĄCZNIE produktów obecnych w ZAPASACH KULINARNYCH (w ilościach nieprzekraczających realnego stanu i przelicznika opakowania!), DOSTĘPNYCH PRZYPRAW oraz BAZY KUCHENNEJ — nie dokładaj nowych składników spoza domu!"
+      );
+    } else {
+      extraLines.push(
+        `- SPÓJNOŚĆ Z KARTĄ POMYSŁU: Trzymaj się składników z karty pomysłu (keyIngredients + missingIngredients: ${idea.missingIngredients.join(", ")}) i nie dokładaj niespodziewanych dodatkowych produktów spoza domu.`
+      );
+    }
+  }
   if (vibePrompt && vibePrompt.trim()) {
     extraLines.push(`- Klimat posiłku: ${vibePrompt.trim()}`);
+  }
+  if (maxTime) {
+    extraLines.push(`- Maksymalny czas przygotowania: do ${maxTime} minut`);
   }
   if (styleHint === "only_have") {
     extraLines.push("- Użyj WYŁĄCZNIE składników, które już są w ZAPASACH KULINARNYCH, PRZYPRAWACH lub BAZIE KUCHENNEJ.");
   } else if (styleHint) {
     extraLines.push(`- Uwzględnij sprzęt / styl: ${styleHint}`);
   }
+  if (Array.isArray(mustUseIngredients) && mustUseIngredients.length > 0) {
+    extraLines.push(`- Obowiązkowo wykorzystaj: ${mustUseIngredients.join(", ")}`);
+  }
   if (Array.isArray(cookedItemsToUse) && cookedItemsToUse.length > 0) {
     extraLines.push(`- Uwzględnij dostępne w Lodówce już ugotowane rzeczy (jeśli pasują do wybranego pomysłu): ${cookedItemsToUse.join(", ")}`);
   }
   if (customCraving && customCraving.trim()) {
-    extraLines.push(`- Dodatkowe życzenie użytkowniczki: ${customCraving.trim()}`);
+    extraLines.push(`- Dodatkowe życzenie / warunek użytkowniczki (OBOWIĄZKOWO): ${customCraving.trim()}`);
   }
+
+  const recentChat = formatRecentChatTurnsForPrompt(chatHistory, 6);
+  const chatBlock =
+    recentChat.length > 0
+      ? `\nUSTALENIA Z ROZMOWY W CZACIE (bezwzględnie zachowaj wszystkie prośby użytkowniczki, np. wykluczone składniki, liczbę porcji, ostrość czy styl):\n${recentChat.join("\n\n")}\n`
+      : "";
 
   const prompt = `Jesteś domowym szefem kuchni i dietetykiem aplikacji „Spiżarnia Domowa”.
 Rozpisz poniższy WYBRANY POMYSŁ w kompletny, dopracowany, sprawdzony w praktyce przepis domowy.
-Zachowaj dokładnie charakter, styl diety (Klasyczny vs Keto), smak i kluczowe składniki tego pomysłu, doprecyzuj dokładne gramatury (g/ml/szt.), konkretne przyprawy z DOSTĘPNYCH PRZYPRAW (nie ogólnikowe „dopraw do smaku”), jasne kroki 1. 2. 3. z temperaturami i czasami w minutach oraz praktyczną wskazówkę "chefTip".
+Zachowaj dokładnie charakter, styl diety (Klasyczny vs Keto), smak i kluczowe składniki tego pomysłu, doprecyzuj dokładne gramatury (g/ml/szt. — dopasowane do realnego stanu zapasów w domu!), konkretne przyprawy z DOSTĘPNYCH PRZYPRAW (nie ogólnikowe „dopraw do smaku”), jasne kroki 1. 2. 3. z temperaturami i czasami w minutach oraz praktyczną wskazówkę "chefTip".
 
 WYBRANY POMYSŁ DO ROZPISANIA:
 ${ideaSummary}
-${extraLines.length ? `\nDODATKOWE WARUNKI:\n${extraLines.join("\n")}` : ""}
-
+${extraLines.length ? `\nDODATKOWE WARUNKI:\n${extraLines.join("\n")}` : ""}${chatBlock}
 ${buildRecipeExtractInstructions(state)}
 
 DANE DOMU:
@@ -900,8 +1003,8 @@ ${ctx}`;
     expectJson: true,
     temperature: 0.4,
     fast: false,
-    thinkingBudget: 512,
-    timeoutMs: 55000
+    thinkingBudget: 1024,
+    timeoutMs: 60000
   });
 }
 
@@ -951,11 +1054,11 @@ ${ctx}`;
     temperature: 0.5,
     fast: false,
     thinkingBudget: 512,
-    timeoutMs: 55000
+    timeoutMs: 60000
   });
 }
 
-export async function callGeminiGenerateMealPlan(state, apiKey, { audienceInstruction = "", daysCount = 4, customHint = "" } = {}) {
+export async function callGeminiGenerateMealPlan(state, apiKey, { audienceInstruction = "", daysCount = 4, customHint = "", rejectedNames = [] } = {}) {
   const ctx = buildAiContextSummary(state, audienceInstruction);
   const count = Math.min(7, Math.max(2, Number(daysCount) || 4));
   const upcomingDays = [];
@@ -970,10 +1073,14 @@ export async function callGeminiGenerateMealPlan(state, apiKey, { audienceInstru
     .map((c) => `"${c.key}"`)
     .join(", ");
 
+  const recentBanLine =
+    Array.isArray(rejectedNames) && rejectedNames.length > 0
+      ? `UNIKAJ POWTARZANIA OSTATNIO PROPONOWANYCH DAŃ: [${rejectedNames.slice(-20).join(" | ")}]\n`
+      : "";
+
   const prompt = `Jesteś domowym analitykiem kuchni „Spiżarnia Domowa”.
-Ułóż praktyczny, różnorodny plan obiadów na ${count} dni („zero marnowania”) zgodnie z sekcją OBOWIĄZUJĄCY TRYB DIETY, priorytetowo zużywając OTWARTE OPAKOWANIA, KRÓTKIE TERMINY i obecne zapasy.
-${customHint ? `DODATKOWE WSKAZÓWKI UŻYTKOWNICZKI: ${customHint}\n` : ""}
-Dni do zaplanowania:
+Ułóż praktyczny, różnorodny plan obiadów na ${count} dni („zero marnowania”) zgodnie z sekcją OBOWIĄZUJĄCY TRYB DIETY, priorytetowo zużywając OTWARTE OPAKOWANIA, KRÓTKIE TERMINY i obecne zapasy (każdy dzień ma mieć inny charakter i inny główny składnik!).
+${customHint ? `DODATKOWE WSKAZÓWKI UŻYTKOWNICZKI: ${customHint}\n` : ""}${recentBanLine}Dni do zaplanowania:
 ${upcomingDays.join("\n")}
 
 Zwróć WYŁĄCZNIE poprawny JSON po polsku:
@@ -1003,10 +1110,10 @@ ${ctx}`;
 
   return callGeminiUnified(apiKey, [{ text: prompt }], {
     expectJson: true,
-    temperature: 0.45,
-    fast: true,
-    thinkingBudget: 0,
-    timeoutMs: 60000
+    temperature: 0.5,
+    fast: false,
+    thinkingBudget: 512,
+    timeoutMs: 65000
   });
 }
 
@@ -1039,11 +1146,19 @@ ${ctx}`;
   return callGeminiUnified(apiKey, [{ text: prompt }], { expectJson: true, temperature: 0.25 });
 }
 
-export async function callGeminiAssistantChat(state, apiKey, chatHistory, userMessage, audienceInstruction = "") {
+export async function callGeminiAssistantChat(
+  state,
+  apiKey,
+  chatHistory,
+  userMessage,
+  audienceInstruction = "",
+  opts = {}
+) {
+  const { activeFiltersSummary = "", ingredientSource = "home", rejectedNames = [] } = opts;
   const ctx = buildAiContextSummary(state, audienceInstruction);
   const msgNorm = normSimple(userMessage);
 
-  // Include full details of any saved recipes that match words in user's message (or up to 8 recent recipes)
+  // Include full details ONLY for saved recipes that explicitly match words in user's message
   const allRecipes = state?.recipes || [];
   const matchedRecipes = allRecipes.filter((r) => {
     const rNorm = normSimple(r.name);
@@ -1052,7 +1167,7 @@ export async function callGeminiAssistantChat(state, apiKey, chatHistory, userMe
     const words = rNorm.split(/\s+/).filter((w) => w.length >= 4);
     return words.some((w) => msgNorm.includes(w));
   });
-  const detailedRecipes = (matchedRecipes.length > 0 ? matchedRecipes : allRecipes.slice(0, 6)).slice(0, 8).map((r) => ({
+  const detailedRecipes = matchedRecipes.slice(0, 8).map((r) => ({
     id: r.id,
     name: r.name,
     mealCategory: r.mealCategory || "Obiady",
@@ -1070,26 +1185,8 @@ export async function callGeminiAssistantChat(state, apiKey, chatHistory, userMe
     }))
   }));
 
-  const recentTurns = (Array.isArray(chatHistory) ? chatHistory : []).slice(-10).map((t) => {
-    if (t.role === "user") {
-      return `UŻYTKOWNICZKA: ${t.text}`;
-    }
-    const extraParts = [];
-    if (Array.isArray(t.ideas) && t.ideas.length > 0) {
-      const compactIdeas = t.ideas.map(
-        (id, i) =>
-          `${i + 1}. ${id.title} (${id.styleTag || ""}, ${id.prepTime || "?"} min, składniki: ${(id.keyIngredients || []).join(", ")})`
-      );
-      extraParts.push(`[Zaproponowane pomysły w tej wiadomości:\n${compactIdeas.join("\n")}]`);
-    }
-    if (t.recipe?.name) {
-      extraParts.push(`[Zaproponowany przepis w tej wiadomości: ${JSON.stringify(t.recipe)}]`);
-    }
-    if (t.plan?.days) {
-      extraParts.push(`[Zaproponowany plan w tej wiadomości: ${JSON.stringify(t.plan)}]`);
-    }
-    return `ASYSTENT AI: ${t.text}${extraParts.length ? `\n${extraParts.join("\n")}` : ""}`;
-  });
+  const recentTurns = formatRecentChatTurnsForPrompt(chatHistory, 10);
+  const bannedIdeas = collectBannedIdeaNames(state, rejectedNames, chatHistory);
 
   const upcomingDatesRef = [0, 1, 2, 3, 4, 5, 6]
     .map((off) => {
@@ -1099,8 +1196,22 @@ export async function callGeminiAssistantChat(state, apiKey, chatHistory, userMe
     })
     .join(", ");
 
+  const filtersBlock = activeFiltersSummary
+    ? `\nAKTYWNE FILTRY USTAWIONE PRZEZ UŻYTKOWNICZKĘ W PANELU ASYSTENTA (trzymaj się ich, CHYBA ŻE w NOWEJ WIADOMOŚCI poniżej użytkowniczka wyraźnie prosi o coś innego — jej słowa w wiadomości mają zawsze pierwszeństwo!):\n${activeFiltersSummary}\n`
+    : "";
+
+  const bannedBlock =
+    bannedIdeas.length > 0
+      ? `\nZAKAZ POWTARZANIA PRZY NOWYCH POMYSŁACH ("ideas"): NIE proponuj ponownie żadnego z tych dań (wcześniej proponowanych w sesji ani już zapisanych w przepiśniku użytkowniczki), chyba że użytkowniczka wprost wymieni dane danie po nazwie/numerze:\n[${bannedIdeas.join(" | ")}]\n`
+      : "";
+
   const prompt = `Jesteś inteligentnym, kreatywnym i konwersacyjnym Szefem Kuchni / Asystentem aplikacji „Spiżarnia Domowa”.
 Rozmawiasz z użytkowniczką po polsku — naturalnie, konkretnie, bez lania wody, zawsze używając dokładnych miar (g, kg, ml, l, szt. — NIGDY szklanek ani łyżek!).
+
+ZASADA PAMIĘCI I POSŁUSZEŃSTWA (NAJWYŻSZY PRIORYTET!):
+- Uważnie przeczytaj DOTYCHCZASOWĄ ROZMOWĘ oraz NOWĄ WIADOMOŚĆ UŻYTKOWNICZKI.
+- NIGDY nie gub warunków podanych przez użytkowniczkę we wcześniejszych wiadomościach ani w filtrach (np. wykluczonych składników „bez X”, wymaganych składników, pory posiłku, limitu czasu, ostrości, sprzętu, liczby porcji), dopóki użytkowniczka sama ich nie odwoła!
+- Domyślne podejście do składników (o ile użytkowniczka nie napisała w wiadomości inaczej): ${buildIngredientSourceInstruction(ingredientSource)}
 
 Zwróć WYŁĄCZNIE poprawny JSON o następującej strukturze:
 {
@@ -1113,7 +1224,7 @@ Zwróć WYŁĄCZNIE poprawny JSON o następującej strukturze:
 }
 
 KIEDY WYPEŁNIAĆ DODATKOWE POLA JSON (BARDZO WAŻNE!):
-1. "ideas" (BURZA MÓZGÓW / SZUKANIE POMYSŁÓW): Wypełnij tablicą 4 RÓŻNORODNYCH pomysłów ZAWSZE, gdy:
+1. "ideas" (BURZA MÓZGÓW / SZUKANIE POMYSŁÓW): Wypełnij tablicą 4 RÓŻNORODNYCH, CAŁKIEM NOWYCH pomysłów ZAWSZE, gdy:
    - użytkowniczka pyta otwarcie o pomysły / inspiracje (np. "co mogę zrobić z kurczaka?", "jakieś fajne pomysły na szybki obiad?", "mam otwartą śmietankę, podpowiedz coś", "chcę coś kremowego na kolację", "daj inne pomysły", "coś bardziej pikantnego"),
    - użytkowniczka szuka kierunku i jeszcze NIE wybrała jednego konkretnego dania.
    Wtedy zostaw "recipe": null, żeby użytkowniczka mogła spokojnie wybrać jeden z 4 pomysłów albo dopytać!
@@ -1122,7 +1233,7 @@ KIEDY WYPEŁNIAĆ DODATKOWE POLA JSON (BARDZO WAŻNE!):
 
 2. "recipe" (PEŁNY PRZEPIS): Wypełnij pełnym, dopracowanym obiektem przepisu (i zostaw "ideas": null) TYLKO wtedy, gdy:
    - użytkowniczka prosi o konkretne danie po nazwie (np. "daj przepis na szakszukę", "zrób przepis na pad thai z kurczakiem"),
-   - użytkowniczka wybiera / łączy wcześniejsze pomysły z rozmowy (np. "rozpisz nr 2", "wybieram ten z piekarnika", "połącz pomysł 1 z 3 w przepis"),
+   - użytkowniczka wybiera / łączy wcześniejsze pomysły z rozmowy (np. "rozpisz nr 2", "wybieram ten z piekarnika", "połącz pomysł 1 z 3 w przepis") — zachowaj wtedy styl diety (Klasyczny vs Keto) wybranego pomysłu oraz wszystkie warunki z rozmowy!,
    - użytkowniczka prosi o modyfikację poprzedniego przepisu z rozmowy (np. "zamień kurczaka na indyka", "zrób na 4 porcje", "dodaj boczek", "przerób to na keto") — zwróć zaktualizowany kompletny obiekt "recipe",
    - użytkowniczka prosi o przerobienie jej zapisanego przepisu z bazy — wypełnij "recipe" ORAZ wpisz ID tego oryginalnego przepisu w "targetExistingRecipeId" (np. "r_123").
    Gdy wypełniasz "recipe", jego struktura MUSI być zgodna z:
@@ -1139,8 +1250,8 @@ KIEDY WYPEŁNIAĆ DODATKOWE POLA JSON (BARDZO WAŻNE!):
    - Dodanie pojedynczego posiłku do Kalendarza posiłków:
      { "type": "add_calendar", "label": "Dodaj do Kalendarza na Środę (Kolacja): Kurczak keto", "dateStr": "YYYY-MM-DD", "slot": "obiad", "title": "Nazwa dania", "recipeId": null, "prepNote": "" }
      (Uwaga: pole "slot" MUSI mieć wartość z ["sniadanie", "obiad", "kolacja", "przekaska"] dopasowaną do pory posiłku z rozmowy — np. śniadanie -> "sniadanie", obiad/zupa -> "obiad", kolacja -> "kolacja", przekąska/deser/lunchbox -> "przekaska").
-
-SZCZEGÓŁY PASUJĄCYCH ZAPISANYCH PRZEPISÓW Z BAZY (do ewentualnych przeróbek):
+${filtersBlock}${bannedBlock}
+SZCZEGÓŁY PASUJĄCYCH ZAPISANYCH PRZEPISÓW Z BAZY (wyłącznie gdy użytkowniczka o nie pyta lub chce je przerobić):
 ${detailedRecipes.length ? JSON.stringify(detailedRecipes, null, 2) : "brak"}
 
 DANE DOMU:
@@ -1149,15 +1260,15 @@ ${ctx}
 DOTYCHCZASOWA ROZMOWA:
 ${recentTurns.length ? recentTurns.join("\n\n") : "(początek rozmowy)"}
 
-NOWA WIADOMOŚĆ UŻYTKOWNICZKI:
+NOWA WIADOMOŚĆ UŻYTKOWNICZKI (SPEŁNIJ WSZYSTKIE ZAWARTE W NIEJ PROŚBY!):
 ${userMessage}`;
 
   return callGeminiUnified(apiKey, [{ text: prompt }], {
     expectJson: true,
-    temperature: 0.55,
+    temperature: 0.6,
     fast: false,
-    thinkingBudget: 512,
-    timeoutMs: 55000
+    thinkingBudget: 1024,
+    timeoutMs: 65000
   });
 }
 
@@ -1328,10 +1439,10 @@ ${ctx}`;
 
   const result = await callGeminiUnified(apiKey, [{ text: prompt }], {
     expectJson: true,
-    temperature: 0.45,
-    fast: true,
-    thinkingBudget: 0,
-    timeoutMs: isWeekScope ? 90000 : 55000
+    temperature: 0.5,
+    fast: false,
+    thinkingBudget: 512,
+    timeoutMs: isWeekScope ? 95000 : 65000
   });
 
   if (result && Array.isArray(result.days) && expectedDays.length > 0) {

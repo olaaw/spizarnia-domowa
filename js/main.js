@@ -1,4 +1,5 @@
 import {
+  AI_RECENT_SUGGESTIONS_STORAGE,
   CATEGORY_ORDER,
   COMMON_KITCHEN_SPICES,
   DEDUCT_ORDER,
@@ -141,11 +142,22 @@ window.__SPIZARNIA_BOOTED__ = true;
   const callGeminiGenerateMealPlan = (apiKey, opts) =>
     Gemini.callGeminiGenerateMealPlan(state, apiKey, opts);
   const callGeminiAuditPantry = (apiKey) =>
-    Gemini.callGeminiAuditPantry(state, apiKey, getAiAudienceInstruction());
-  const callGeminiAssistantChat = (apiKey, history, userMsg) =>
-    Gemini.callGeminiAssistantChat(state, apiKey, history, userMsg, getAiAudienceInstruction());
+    Gemini.callGeminiAuditPantry(state, apiKey, getAiAudienceInstruction(null, { mode: "single" }));
+  const callGeminiAssistantChat = (apiKey, history, userMsg, extraOpts = {}) =>
+    Gemini.callGeminiAssistantChat(state, apiKey, history, userMsg, getAiAudienceInstruction(), {
+      activeFiltersSummary: buildActiveAiBuilderFiltersSummary(),
+      ingredientSource: aiFilterSource,
+      rejectedNames: getCombinedRejectedAiNames(rejectedAiRecipeNames),
+      ...extraOpts
+    });
   const callGeminiModifyRecipe = (apiKey, currentRecipeObj, instruction) =>
-    Gemini.callGeminiModifyRecipe(state, apiKey, currentRecipeObj, instruction, getAiAudienceInstruction());
+    Gemini.callGeminiModifyRecipe(
+      state,
+      apiKey,
+      currentRecipeObj,
+      instruction,
+      getAiAudienceInstruction(null, { mode: "modify" })
+    );
   const callGeminiKidsSideSuggestion = (apiKey, recipe, kids) =>
     Gemini.callGeminiKidsSideSuggestion(state, apiKey, recipe, kids);
   const callGeminiCookingStepHelp = (apiKey, recipe, stepIdx, stepText, question) =>
@@ -156,7 +168,8 @@ window.__SPIZARNIA_BOOTED__ = true;
     Gemini.callGeminiReceipt(state, apiKey, dataUrls);
   const callGeminiReceiptVoiceEdit = (apiKey, rows, cmd) =>
     Gemini.callGeminiReceiptVoiceEdit(apiKey, rows, cmd);
-  const buildAiContextSummary = () => Gemini.buildAiContextSummary(state, getAiAudienceInstruction());
+  const buildAiContextSummary = (audInstr = null) =>
+    Gemini.buildAiContextSummary(state, audInstr || getAiAudienceInstruction(null, { mode: "single" }));
 
   function archiveShoppingItem(item, reason = "removed") {
     if (!item || !item.name) return;
@@ -2738,8 +2751,8 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     ].join("");
 
     const sourceChipsHtml = [
-      { id: "home", label: "🏠 Głównie z domu" },
-      { id: "mixed", label: "🛒 Zapasy + zakupy" },
+      { id: "home", label: "🏠 Z tego co mam" },
+      { id: "mixed", label: "🛒 Zapasy + małe zakupy" },
       { id: "free", label: "✨ Pełna swoboda" }
     ]
       .map(
@@ -7042,7 +7055,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     let switchedSession = false;
     try {
       const parsed = await callGeminiGenerateFilteredRecipe(apiKey, {
-        audienceInstruction: getAiAudienceInstruction(),
+        audienceInstruction: getAiAudienceInstruction(null, { mode: "single" }),
         mealCategory: document.getElementById("rec-category")?.value || "Obiady",
         customCraving: `Rozpisz dokładny przepis na danie: „${title}”`
       });
@@ -7301,16 +7314,16 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
         cookedItemsToUse,
         ignoreCookedFridge,
         customCraving: decideCravingText,
-        rejectedNames: decideRejectedNames
+        rejectedNames: getCombinedRejectedAiNames(decideRejectedNames)
       });
       const ideas = Array.isArray(res?.ideas) ? res.ideas.filter((it) => it && it.title) : [];
       if (ideas.length === 0) {
         throw new Error("AI nie zwróciło listy pomysłów — spróbuj ponownie");
       }
       decideAiIdeas = ideas;
-      ideas.forEach((it) => {
-        if (it?.title) decideRejectedNames.push(it.title);
-      });
+      const newTitles = ideas.map((it) => it?.title).filter(Boolean);
+      newTitles.forEach((t) => decideRejectedNames.push(t));
+      rememberAiSuggestedNames(newTitles);
       ok = true;
     } catch (err) {
       showToast(`⚠️ ${err.message || "Nie udało się wygenerować propozycji"}`);
@@ -7389,7 +7402,6 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       decideVibeId = "";
       decideAiIdeas = [];
       decideAiDraft = null;
-      decideCravingText = "";
       renderDecideMeal();
       return;
     }
@@ -9539,16 +9551,27 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     btn.disabled = true;
     btn.textContent = `⏳ AI szuka pomysłu na ${slotMeta.label.toLowerCase()}...`;
     try {
-      const ctx = buildAiContextSummary();
-      const prompt = `Zaproponuj 1 konkretny, prosty i smaczny pomysł na domowy posiłek (${slotMeta.label}) z poniższych zapasów (uwzględniając otwarte opakowania, krótkie terminy, dietę i REGUŁY KUCHNI).
+      const selectedMemberName = (document.getElementById("plan-member")?.value || "").trim();
+      const matchedMember = selectedMemberName
+        ? (state.familyMembers || []).find((m) => m.name === selectedMemberName)
+        : null;
+      const audInstr = getAiAudienceInstruction(matchedMember ? matchedMember.id : "all", { mode: "single" });
+      const ctx = buildAiContextSummary(audInstr);
+      const recentBan = getCombinedRejectedAiNames();
+      const banLine = recentBan.length
+        ? `\nNIE POWTARZAJ żadnego z ostatnio proponowanych ani już zapisanych w przepiśniku dań: [${recentBan.slice(-24).join(" | ")}].`
+        : "";
+      const prompt = `Zaproponuj 1 konkretny, świeży i smaczny pomysł na domowy posiłek (${slotMeta.label}) z poniższych zapasów (uwzględniając otwarte opakowania, krótkie terminy, dietę i REGUŁY KUCHNI).${banLine}
 Zwróć WYŁĄCZNIE poprawny JSON:
 { "title": "Krótka czytelna nazwa dania", "prepNote": "Opcjonalne krótkie przypomnienie do kuchni lub pusty string" }
 
 DANE DOMU:
 ${ctx}`;
-      const res = await callGeminiTextOrJson(apiKey, prompt, true, 0.55);
+      const res = await callGeminiTextOrJson(apiKey, prompt, true, 0.65);
       if (res?.title) {
-        document.getElementById("plan-custom-title").value = String(res.title).trim();
+        const cleanTitle = String(res.title).trim();
+        rememberAiSuggestedNames([cleanTitle]);
+        document.getElementById("plan-custom-title").value = cleanTitle;
         if (res.prepNote && !document.getElementById("plan-note").value.trim()) {
           document.getElementById("plan-note").value = String(res.prepNote).trim();
         }
@@ -10582,14 +10605,121 @@ ${ctx}`;
   // =========================================================================
   // Conversational AI Assistant (✨ Asystent AI) with Memory, Filters, Voice & Actions
   // =========================================================================
-  let aiChatHistory = []; // [{ id, role: "user"|"assistant", text, recipe?, targetExistingRecipeId?, plan?, audit?, proposedActions?, loading? }]
+  let aiChatHistory = []; // [{ id, role: "user"|"assistant", text, recipe?, targetExistingRecipeId?, plan?, audit?, proposedActions?, filterSnapshot?, loading? }]
   let rejectedAiRecipeNames = [];
   let aiFilterMealCat = "any";
   let aiFilterVibeId = "";
   let aiFilterMaxTime = "";
-  let aiFilterSource = "mixed";
+  let aiFilterSource = "home";
   let aiFilterStyle = "";
   const aiSelectedPriorityIngs = new Set();
+
+  const RECENT_AI_SUGGESTIONS_TTL_MS = 36 * 60 * 60 * 1000;
+  const RECENT_AI_SUGGESTIONS_MAX = 28;
+
+  function loadPersistedAiSuggestedEntries() {
+    try {
+      const raw = localStorage.getItem(AI_RECENT_SUGGESTIONS_STORAGE);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      const now = Date.now();
+      return parsed.filter(
+        (it) =>
+          it &&
+          typeof it.title === "string" &&
+          it.title.trim() &&
+          typeof it.ts === "number" &&
+          now - it.ts <= RECENT_AI_SUGGESTIONS_TTL_MS
+      );
+    } catch {
+      return [];
+    }
+  }
+
+  function rememberAiSuggestedNames(names = []) {
+    const incoming = (Array.isArray(names) ? names : [names])
+      .map((n) => String(n || "").trim())
+      .filter(Boolean);
+    if (incoming.length === 0) return;
+    const now = Date.now();
+    const existing = loadPersistedAiSuggestedEntries();
+    const byKey = new Map();
+    existing.forEach((it) => {
+      const k = normSimple(it.title);
+      if (k) byKey.set(k, it);
+    });
+    incoming.forEach((title) => {
+      const k = normSimple(title);
+      if (k) byKey.set(k, { title, ts: now });
+    });
+    const trimmed = [...byKey.values()]
+      .sort((a, b) => a.ts - b.ts)
+      .slice(-RECENT_AI_SUGGESTIONS_MAX);
+    try {
+      localStorage.setItem(AI_RECENT_SUGGESTIONS_STORAGE, JSON.stringify(trimmed));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+
+  function getCombinedRejectedAiNames(sessionList = []) {
+    const seen = new Set();
+    const out = [];
+    const add = (raw) => {
+      const clean = String(raw || "").trim();
+      const k = normSimple(clean);
+      if (!clean || !k || seen.has(k)) return;
+      seen.add(k);
+      out.push(clean);
+    };
+    loadPersistedAiSuggestedEntries().forEach((it) => add(it.title));
+    (Array.isArray(sessionList) ? sessionList : []).forEach(add);
+    return out;
+  }
+
+  function captureCurrentAiBuilderSnapshot() {
+    const craving = (document.getElementById("ai-builder-craving")?.value || "").trim();
+    const prioList = [...aiSelectedPriorityIngs];
+    const slotKey = getAiBuilderSlotForCat(aiFilterMealCat);
+    const vibeMeta = slotKey ? getVibeMetaForSlot(slotKey, aiFilterVibeId) : null;
+    const effectiveMealCat = vibeMeta?.overrideCategory || aiFilterMealCat;
+    return {
+      mealSlot: slotKey,
+      mealCategory: effectiveMealCat,
+      vibeLabel: vibeMeta?.label || "",
+      vibePrompt: vibeMeta?.prompt || "",
+      maxTime: aiFilterMaxTime,
+      styleHint: aiFilterStyle,
+      ingredientSource: aiFilterSource,
+      mustUseIngredients: prioList,
+      customCraving: craving
+    };
+  }
+
+  function buildActiveAiBuilderFiltersSummary() {
+    const snap = captureCurrentAiBuilderSnapshot();
+    const lines = [];
+    if (snap.mealCategory && snap.mealCategory !== "any") {
+      lines.push(`- Wybrana pora / kategoria posiłku: ${snap.mealCategory}`);
+    }
+    if (snap.vibePrompt) {
+      lines.push(`- Wybrany klimat posiłku: ${snap.vibePrompt}`);
+    }
+    if (snap.maxTime) {
+      lines.push(`- Maksymalny czas przygotowania: do ${snap.maxTime} minut`);
+    }
+    if (snap.styleHint) {
+      lines.push(`- Sprzęt / styl przygotowania: ${snap.styleHint}`);
+    }
+    if (snap.mustUseIngredients.length > 0) {
+      lines.push(`- Składniki zaznaczone do priorytetowego zużycia: ${snap.mustUseIngredients.join(", ")}`);
+    }
+    if (snap.customCraving) {
+      lines.push(`- Dodatkowa zachcianka wpisana w filtrach: ${snap.customCraving}`);
+    }
+    return lines.join("\n");
+  }
 
   function getAiBuilderSlotForCat(catKey) {
     if (catKey === "Śniadania") return "sniadanie";
@@ -10666,6 +10796,12 @@ ${ctx}`;
         ? "TRYB DIETY DLA WYBRANEGO POMYSŁU — KETO: Użytkowniczka wybrała z listy wariant KETO (isKeto: true) — rozpisz go w 100% jako danie Keto (tag 'keto', <= 10–12 g węgli netto/porcję)."
         : "TRYB DIETY DLA WYBRANEGO POMYSŁU — KLASYCZNY / ZWYKŁY (BEZ KETO): Użytkowniczka wybrała z listy klasyczne, normalne danie (isKeto: false) — rozpisz je normalnie z tradycyjnymi składnikami, BEZ przerabiania na Keto!";
     }
+    if (mode === "modify") {
+      return "TRYB DIETY PRZY MODYFIKACJI PRZEPISU: Zachowaj obecny charakter dietetyczny modyfikowanego przepisu (Klasyczny lub Keto), chyba że w PROŚBIE użytkowniczka wyraźnie prosi o zmianę stylu diety (np. przerobienie na Keto).";
+    }
+    if (mode === "single") {
+      return "TRYB DIETY — SWOBODNY DOMOWY (BEZ NARZUCANIA KETO): Dopasuj przepis naturalnie do nazwy i charakteru dania (nie narzucaj restrykcji Keto z sekcji RODZINA ani keto-zamienników, chyba że nazwa dania wprost mówi o wersji Keto).";
+    }
     if (mode === "menu") {
       return "TRYB DIETY — ZRÓŻNICOWANY DOMOWY JADŁOSPIS (BEZ NARZUCANIA KETO!): Ułóż naturalny, urozmaicony domowy jadłospis dopasowany do każdej pory dnia (normalne śniadania, obiady i kolacje — z pieczywem, kaszami, makaronem, owsianką, nabiałem, warzywami i mięsem/rybami; nie narzucaj restrykcji Keto z sekcji RODZINA, ustaw isKeto: true wyłącznie gdy danie naturalnie ma <= 12 g węgli netto).";
     }
@@ -10741,15 +10877,20 @@ ${ctx}`;
       const matched = findMatchingProduct(name);
       const isStaple = Boolean(findMatchingStaple(name));
       let hasStock = false;
+      let isOnlyFrozen = false;
       if (matched) {
-        hasStock =
-          matched.mode === "status"
-            ? matched.status !== "out" || (Number(matched.pantrySpareCount) || 0) > 0
-            : getTotalStock(matched) > 0;
+        if (matched.mode === "status") {
+          hasStock = matched.status !== "out" || (Number(matched.pantrySpareCount) || 0) > 0;
+        } else {
+          const total = getTotalStock(matched);
+          hasStock = total > 0;
+          const frozenAmt = Number(matched.stock?.zamrazarka) || 0;
+          isOnlyFrozen = total > 0 && frozenAmt >= total - 0.0001;
+        }
       } else if (isStaple) {
         hasStock = true;
       }
-      return { name: matched ? matched.name : name, hasStock };
+      return { name: matched ? matched.name : name, hasStock, isOnlyFrozen };
     });
 
     const missingSet = new Set();
@@ -10788,7 +10929,9 @@ ${ctx}`;
       .slice(0, 6)
       .map(
         (c) =>
-          `<span class="ai-idea-ing-chip ${c.hasStock ? "has-stock" : "is-missing"}">${c.hasStock ? "✓" : "+"} ${escapeHtml(c.name)}</span>`
+          `<span class="ai-idea-ing-chip ${c.hasStock ? "has-stock" : "is-missing"}"${
+            c.isOnlyFrozen ? ' title="Ten składnik jest obecnie w Zamrażarce"' : ""
+          }>${c.hasStock ? (c.isOnlyFrozen ? "✓ 🧊" : "✓") : "+"} ${escapeHtml(c.name)}</span>`
       )
       .join("");
 
@@ -11271,10 +11414,27 @@ ${ctx}`;
       const cleanIdeas = rawIdeas.filter((it) => it && typeof it === "object" && it.title);
       botMsg.ideas = cleanIdeas.length > 0 ? cleanIdeas : null;
       botMsg.fromBuilder = Boolean(payload?.fromBuilder);
+      botMsg.filterSnapshot = payload?.filterSnapshot || null;
+      const suggestedNow = [];
       if (botMsg.ideas) {
         botMsg.ideas.forEach((it) => {
-          if (it?.title) rejectedAiRecipeNames.push(it.title);
+          if (it?.title) {
+            rejectedAiRecipeNames.push(it.title);
+            suggestedNow.push(it.title);
+          }
         });
+      }
+      if (payload?.recipe?.name) {
+        rejectedAiRecipeNames.push(payload.recipe.name);
+        suggestedNow.push(payload.recipe.name);
+      }
+      if (Array.isArray(payload?.plan?.days)) {
+        payload.plan.days.forEach((d) => {
+          if (d?.mealName) suggestedNow.push(d.mealName);
+        });
+      }
+      if (suggestedNow.length > 0) {
+        rememberAiSuggestedNames(suggestedNow);
       }
       botMsg.recipe = payload.recipe || null;
       botMsg.targetExistingRecipeId = payload.targetExistingRecipeId || null;
@@ -11300,41 +11460,39 @@ ${ctx}`;
   }
 
   async function triggerAiFilteredRecipeGeneration() {
-    const craving = (document.getElementById("ai-builder-craving")?.value || "").trim();
-    const prioList = [...aiSelectedPriorityIngs];
-    const slotKey = getAiBuilderSlotForCat(aiFilterMealCat);
-    const vibeMeta = slotKey ? getVibeMetaForSlot(slotKey, aiFilterVibeId) : null;
-    const effectiveMealCat = vibeMeta?.overrideCategory || aiFilterMealCat;
+    const snap = captureCurrentAiBuilderSnapshot();
 
     const summaryParts = ["💡 4 pomysły"];
-    if (aiFilterSource === "home") summaryParts.push("głównie z domu");
-    else if (aiFilterSource === "free") summaryParts.push("pełna swoboda");
-    else summaryParts.push("zapasy + zakupy");
-    if (effectiveMealCat !== "any") summaryParts.push(effectiveMealCat);
-    if (vibeMeta?.label) summaryParts.push(vibeMeta.label);
-    if (aiFilterMaxTime) summaryParts.push(`do ${aiFilterMaxTime} min`);
-    if (aiFilterStyle) summaryParts.push(aiFilterStyle);
-    if (prioList.length) summaryParts.push(`zużyj: ${prioList.join(", ")}`);
-    if (craving) summaryParts.push(`„${craving}”`);
+    if (snap.ingredientSource === "home") summaryParts.push("z tego co mam");
+    else if (snap.ingredientSource === "free") summaryParts.push("pełna swoboda");
+    else summaryParts.push("zapasy + małe zakupy");
+    if (snap.mealCategory !== "any") summaryParts.push(snap.mealCategory);
+    if (snap.vibeLabel) summaryParts.push(snap.vibeLabel);
+    if (snap.maxTime) summaryParts.push(`do ${snap.maxTime} min`);
+    if (snap.styleHint) summaryParts.push(snap.styleHint);
+    if (snap.mustUseIngredients.length) summaryParts.push(`zużyj: ${snap.mustUseIngredients.join(", ")}`);
+    if (snap.customCraving) summaryParts.push(`„${snap.customCraving}”`);
 
-    await sendAiUserTurn(summaryParts.join(" · "), async (apiKey) => {
+    await sendAiUserTurn(summaryParts.join(" · "), async (apiKey, prevHistory) => {
       const res = await callGeminiGenerateMealIdeas(apiKey, {
         audienceInstruction: getAiAudienceInstruction(null, { mode: "ideas" }),
-        mealSlot: slotKey,
-        mealCategory: effectiveMealCat,
-        vibePrompt: vibeMeta?.prompt || "",
-        maxTime: aiFilterMaxTime,
-        styleHint: aiFilterStyle,
-        ingredientSource: aiFilterSource,
-        mustUseIngredients: prioList,
-        customCraving: craving,
-        rejectedNames: rejectedAiRecipeNames
+        mealSlot: snap.mealSlot,
+        mealCategory: snap.mealCategory,
+        vibePrompt: snap.vibePrompt,
+        maxTime: snap.maxTime,
+        styleHint: snap.styleHint,
+        ingredientSource: snap.ingredientSource,
+        mustUseIngredients: snap.mustUseIngredients,
+        customCraving: snap.customCraving,
+        rejectedNames: getCombinedRejectedAiNames(rejectedAiRecipeNames),
+        chatHistory: prevHistory
       });
       const ideas = Array.isArray(res?.ideas) ? res.ideas.filter((it) => it && it.title) : [];
       return {
         reply: res?.intro || "Oto 4 różnorodne pomysły — kliknij „📖 Rozpisz przepis” na tym, który najbardziej Ci pasuje, albo napisz, w którą stronę pójść:",
         ideas,
-        fromBuilder: true
+        fromBuilder: true,
+        filterSnapshot: snap
       };
     });
   }
@@ -11890,7 +12048,7 @@ ${ctx}`;
   document.getElementById("ai-filter-source")?.addEventListener("click", (e) => {
     const chip = e.target.closest("[data-ai-source]");
     if (!chip) return;
-    aiFilterSource = chip.dataset.aiSource || "mixed";
+    aiFilterSource = chip.dataset.aiSource || "home";
     document.querySelectorAll("#ai-filter-source .chip").forEach((c) => {
       c.classList.toggle("active", c.dataset.aiSource === aiFilterSource);
     });
@@ -11925,7 +12083,8 @@ ${ctx}`;
         sendAiUserTurn("📅 Ułóż plan obiadów na 4 dni (zero marnowania)", async (apiKey) => {
           const plan = await callGeminiGenerateMealPlan(apiKey, {
             audienceInstruction: getAiAudienceInstruction(null, { mode: "menu" }),
-            daysCount: 4
+            daysCount: 4,
+            rejectedNames: getCombinedRejectedAiNames(rejectedAiRecipeNames)
           });
           return { reply: plan?.summary || "Oto plan obiadów na najbliższe 4 dni:", plan };
         });
@@ -11976,14 +12135,17 @@ ${ctx}`;
       const idx = Number(btn.dataset.ideaIdx);
       const idea = msgObj.ideas[idx];
       if (!idea) return;
-      const slotKey = getAiBuilderSlotForCat(aiFilterMealCat);
-      const vibeMeta = slotKey ? getVibeMetaForSlot(slotKey, aiFilterVibeId) : null;
-      sendAiUserTurn(`📖 Rozpisz przepis: ${idea.title}`, async (apiKey) => {
+      const snap = msgObj.filterSnapshot || captureCurrentAiBuilderSnapshot();
+      sendAiUserTurn(`📖 Rozpisz przepis: ${idea.title}`, async (apiKey, prevHistory) => {
         const rec = await callGeminiExpandIdeaToRecipe(apiKey, idea, {
           audienceInstruction: getAiAudienceInstruction(null, { mode: "expand", selectedIdea: idea }),
-          styleHint: aiFilterStyle,
-          vibePrompt: vibeMeta?.prompt || "",
-          ingredientSource: aiFilterSource
+          styleHint: snap.styleHint,
+          vibePrompt: snap.vibePrompt,
+          maxTime: snap.maxTime,
+          ingredientSource: snap.ingredientSource,
+          mustUseIngredients: snap.mustUseIngredients,
+          customCraving: snap.customCraving,
+          chatHistory: prevHistory
         });
         return {
           reply: rec?.whyItFits ? "" : `Oto pełny, dopracowany przepis na „${idea.title}”:`,
@@ -12012,11 +12174,21 @@ ${ctx}`;
     }
 
     if (act === "more-ideas") {
-      if (msgObj?.fromBuilder) {
+      if (Array.isArray(msgObj?.ideas)) {
+        const prevTitles = msgObj.ideas.map((it) => it?.title).filter(Boolean);
+        prevTitles.forEach((t) => rejectedAiRecipeNames.push(t));
+        rememberAiSuggestedNames(prevTitles);
+      }
+      const msgIdx = msgObj ? aiChatHistory.indexOf(msgObj) : -1;
+      const hasLaterTurns = msgIdx >= 0 && aiChatHistory.slice(msgIdx + 1).some((m) => m.role === "user");
+      if (msgObj?.fromBuilder && !hasLaterTurns) {
         triggerAiFilteredRecipeGeneration();
       } else {
-        const prompt = "Zaproponuj 4 zupełnie inne, świeże pomysły (nie powtarzaj wcześniejszych)";
-        sendAiUserTurn("🔄 Inne 4 pomysły", async (apiKey, prevHistory) => callGeminiAssistantChat(apiKey, prevHistory, prompt));
+        const prompt =
+          "Zaproponuj 4 zupełnie inne, świeże pomysły (nie powtarzaj wcześniejszych propozycji, ale zachowaj wszystkie moje wymagania z rozmowy i filtrów)";
+        sendAiUserTurn("🔄 Inne 4 pomysły", async (apiKey, prevHistory) =>
+          callGeminiAssistantChat(apiKey, prevHistory, prompt)
+        );
       }
       return;
     }
@@ -12146,8 +12318,17 @@ ${ctx}`;
     }
 
     if (act === "reject-rec" && msgObj?.recipe) {
-      if (msgObj.recipe.name) rejectedAiRecipeNames.push(msgObj.recipe.name);
-      triggerAiFilteredRecipeGeneration();
+      const rejectedTitle = String(msgObj.recipe.name || "").trim();
+      if (rejectedTitle) {
+        rejectedAiRecipeNames.push(rejectedTitle);
+        rememberAiSuggestedNames([rejectedTitle]);
+      }
+      const prompt = rejectedTitle
+        ? `Odrzucam propozycję „${rejectedTitle}” — zaproponuj 4 zupełnie inne pomysły z zachowaniem moich wcześniejszych wymagań z rozmowy i filtrów`
+        : "Zaproponuj 4 zupełnie inne pomysły z zachowaniem moich wcześniejszych wymagań z rozmowy i filtrów";
+      sendAiUserTurn("🔄 Inny pomysł", async (apiKey, prevHistory) =>
+        callGeminiAssistantChat(apiKey, prevHistory, prompt)
+      );
       return;
     }
 
