@@ -7900,3 +7900,12 @@ body {
   font-size: 0.79rem;
   cursor: pointer;
 }
+
+.shop-bulk-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-bottom: 10px;
+}

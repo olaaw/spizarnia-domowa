@@ -4442,12 +4442,32 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     const destSummaryText = LOCATIONS.filter((l) => destCounts[l.id] > 0)
       .map((l) => `${l.icon} ${l.label} (${destCounts[l.id]})`)
       .join(" · ");
+
+    const bulkTopBarHtml =
+      checked.length > 0 || unchecked.length > 1
+        ? `
+          <div class="shop-bulk-toolbar">
+            ${
+              checked.length > 0
+                ? `<button type="button" class="btn btn-sm btn-secondary" data-action="clear-checked-shop" title="Usuń wszystkie kupione pozycje z listy bez ponownego dodawania ich do Spiżarni (np. po dodaniu paragonu)">🗑️ Usuń wszystkie kupione (${checked.length})</button>`
+                : ""
+            }
+            ${
+              unchecked.length > 1
+                ? `<button type="button" class="btn btn-sm btn-ghost" data-action="clear-unchecked-shop" title="Przenieś wszystkie pozostałe pozycje z tej listy do kosza / Historii">🗑️ Wyczyść listę (${unchecked.length})</button>`
+                : ""
+            }
+          </div>
+        `
+        : "";
+
     const checkedHtml =
       checked.length > 0
         ? `
           <div class="shop-group collapsible-section ${checkedCollapsed ? "is-collapsed" : ""}" data-collapse-key="${checkedSecKey}">
             <div class="collapsible-header shop-group-title checked-title" data-action="toggle-collapse" data-collapse-key="${checkedSecKey}">
               <span class="collapsible-title-left"><span class="collapse-chevron">▾</span> ✅ Kupione (${checked.length})</span>
+              <button type="button" class="btn btn-sm btn-secondary" data-action="clear-checked-shop" title="Usuń wszystkie kupione pozycje jednym kliknięciem">🗑️ Usuń wszystkie (${checked.length})</button>
             </div>
             <div class="collapsible-body">
               ${checked.map(renderShopItem).join("")}
@@ -4458,14 +4478,14 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
                     ? `<button type="button" class="btn btn-sm btn-primary" id="btn-restock-all-checked">📥 Dodaj wszystkie kupione do domu (${checkedRestockable.length})</button>`
                     : ""
                 }
-                <button type="button" class="btn btn-sm btn-secondary" id="btn-clear-checked">🗑️ Usuń kupione</button>
+                <button type="button" class="btn btn-sm btn-secondary" id="btn-clear-checked" data-action="clear-checked-shop">🗑️ Usuń kupione (${checked.length})</button>
               </div>
             </div>
           </div>
         `
         : "";
 
-    listEl.innerHTML = groupsHtml + checkedHtml + buildHistoryHtml();
+    listEl.innerHTML = bulkTopBarHtml + groupsHtml + checkedHtml + buildHistoryHtml();
   }
 
   function renderAll() {
@@ -9523,8 +9543,10 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
   // Collapsible toggle on Shopping List
   document.getElementById("shopping-list")?.addEventListener("click", (e) => {
     if (
-      e.target.id === "btn-restock-all-checked" ||
-      e.target.id === "btn-clear-checked" ||
+      e.target.closest("#btn-restock-all-checked") ||
+      e.target.closest("#btn-clear-checked") ||
+      e.target.closest("[data-action='clear-checked-shop']") ||
+      e.target.closest("[data-action='clear-unchecked-shop']") ||
       e.target.closest(".direct-drag-grip")
     ) {
       return;
@@ -9992,14 +10014,66 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       return;
     }
 
-    if (e.target.id === "btn-clear-checked") {
+    if (e.target.closest("[data-action='clear-checked-shop'], #btn-clear-checked")) {
+      e.stopPropagation();
+      const defaultListId = state.shoppingLists[0]?.id || DEFAULT_SHOPPING_LIST.id;
+      const snapshotShopping = JSON.parse(JSON.stringify(state.shoppingList));
+      const snapshotHistory = JSON.parse(JSON.stringify(state.shoppingHistory || []));
       const removedPaths = [];
+      let removedCount = 0;
       state.shoppingList = state.shoppingList.filter((i) => {
         const inActiveView =
-          activeShoppingListId === "all" || (i.listId || DEFAULT_SHOPPING_LIST.id) === activeShoppingListId;
+          activeShoppingListId === "all" || (i.listId || defaultListId) === activeShoppingListId;
         if (inActiveView && i.checked) {
           if (i.imagePath) removedPaths.push(i.imagePath);
           archiveShoppingItem(i, "bought");
+          removedCount++;
+          return false;
+        }
+        return true;
+      });
+      if (removedCount === 0) return;
+      removedPaths.forEach((p) => deleteCloudImageIfUnreferenced(p));
+      saveState();
+      renderAll();
+      showToast(
+        `🗑️ Usunięto ${removedCount} ${pluralizePl(removedCount, "kupioną pozycję", "kupione pozycje", "kupionych pozycji")} (zapisano w Historii)`,
+        () => {
+          state.shoppingList = snapshotShopping;
+          state.shoppingHistory = snapshotHistory;
+          saveState();
+          renderAll();
+          showToast("Cofnięto usunięcie kupionych pozycji");
+        }
+      );
+      return;
+    }
+
+    if (e.target.closest("[data-action='clear-unchecked-shop']")) {
+      e.stopPropagation();
+      const defaultListId = state.shoppingLists[0]?.id || DEFAULT_SHOPPING_LIST.id;
+      const toClear = state.shoppingList.filter((i) => {
+        const inActiveView =
+          activeShoppingListId === "all" || (i.listId || defaultListId) === activeShoppingListId;
+        return inActiveView && !i.checked;
+      });
+      if (toClear.length === 0) return;
+      if (
+        !(await askConfirm(
+          `Przenieść wszystkie pozycje z tej listy (${toClear.length}) do kosza / Historii zakupów?`
+        ))
+      ) {
+        return;
+      }
+      const snapshotShopping = JSON.parse(JSON.stringify(state.shoppingList));
+      const snapshotHistory = JSON.parse(JSON.stringify(state.shoppingHistory || []));
+      const removedPaths = [];
+      state.shoppingList = state.shoppingList.filter((i) => {
+        const inActiveView =
+          activeShoppingListId === "all" || (i.listId || defaultListId) === activeShoppingListId;
+        if (inActiveView && !i.checked) {
+          if (i.imagePath) removedPaths.push(i.imagePath);
+          archiveShoppingItem(i, "removed");
           return false;
         }
         return true;
@@ -10007,7 +10081,16 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       removedPaths.forEach((p) => deleteCloudImageIfUnreferenced(p));
       saveState();
       renderAll();
-      showToast("Wyczyszczono kupione pozycje (zapisano w Historii)");
+      showToast(
+        `🗑️ Wyczyszczono listę (${toClear.length} ${pluralizePl(toClear.length, "pozycja", "pozycje", "pozycji")} w Historii)`,
+        () => {
+          state.shoppingList = snapshotShopping;
+          state.shoppingHistory = snapshotHistory;
+          saveState();
+          renderAll();
+          showToast("Przywrócono wyczyszczoną listę zakupów");
+        }
+      );
       return;
     }
 
@@ -14812,13 +14895,19 @@ ${ctx}`;
   }
 
   function findBestShoppingMatchForReceiptItem(itemName, rawLine, claimedShopIds, preferredListId) {
-    const openItems = (state.shoppingList || []).filter((s) => !s.checked && !claimedShopIds.has(s.id));
-    if (!openItems.length) return null;
+    const defaultListId = state.shoppingLists[0]?.id || DEFAULT_SHOPPING_LIST.id;
+    const availItems = (state.shoppingList || []).filter((s) => !claimedShopIds.has(s.id));
+    if (!availItems.length) return null;
 
-    const candidates = [
-      ...openItems.filter((s) => (s.listId || DEFAULT_SHOPPING_LIST.id) === preferredListId),
-      ...openItems.filter((s) => (s.listId || DEFAULT_SHOPPING_LIST.id) !== preferredListId)
-    ];
+    // Prioritize items already checked off in the store on the preferred list, then unchecked on preferred list, then other lists
+    const candidates = [...availItems].sort((a, b) => {
+      const aPref = (a.listId || defaultListId) === preferredListId ? 1 : 0;
+      const bPref = (b.listId || defaultListId) === preferredListId ? 1 : 0;
+      if (aPref !== bPref) return bPref - aPref;
+      const aChk = a.checked ? 1 : 0;
+      const bChk = b.checked ? 1 : 0;
+      return bChk - aChk;
+    });
 
     for (const shopItem of candidates) {
       if (
@@ -14867,13 +14956,17 @@ ${ctx}`;
 
       let matchedShop = null;
       if (raw?.matchedShoppingId && !claimedShopIds.has(raw.matchedShoppingId)) {
-        const candidate = (state.shoppingList || []).find((s) => s.id === raw.matchedShoppingId && !s.checked);
+        const candidate = (state.shoppingList || []).find((s) => s.id === raw.matchedShoppingId);
         if (candidate) matchedShop = candidate;
       }
       if (!matchedShop && matchedProd) {
-        const byProd = (state.shoppingList || []).find(
-          (s) => !s.checked && !claimedShopIds.has(s.id) && s.productId === matchedProd.id
-        );
+        const byProd =
+          (state.shoppingList || []).find(
+            (s) => s.checked && !claimedShopIds.has(s.id) && s.productId === matchedProd.id
+          ) ||
+          (state.shoppingList || []).find(
+            (s) => !claimedShopIds.has(s.id) && s.productId === matchedProd.id
+          );
         if (byProd) matchedShop = byProd;
       }
       if (!matchedShop) {

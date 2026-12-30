@@ -1513,14 +1513,15 @@ export async function callGeminiReceipt(state, apiKey, dataUrls) {
     })
     .join("\n");
 
-  const openShopping = (state?.shoppingList || [])
-    .filter((i) => !i.checked)
+  const openShopping = [...(state?.shoppingList || [])]
+    .sort((a, b) => Number(Boolean(b?.checked)) - Number(Boolean(a?.checked)))
     .slice(0, 120)
     .map((i) => {
       const listObj = (state?.shoppingLists || []).find((l) => l.id === i.listId);
       const listName = listObj ? listObj.name : "Ogólna";
       const qty = i.amount && i.unit && i.unit !== "status" ? ` (${formatNum(i.amount)} ${i.unit})` : "";
-      return `- shopId:"${i.id}" | "${i.name}"${qty} | lista:"${listName}"`;
+      const st = i.checked ? " [odhaczone w sklepie]" : "";
+      return `- shopId:"${i.id}" | "${i.name}"${qty} | lista:"${listName}"${st}`;
     })
     .join("\n");
 
