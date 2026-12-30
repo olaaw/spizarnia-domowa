@@ -370,6 +370,7 @@ export function buildRecipeExtractInstructions(state) {
 Zasady jakości przepisu:
 - "mealCategory": wybierz jedną z: [${allowedRecCats}].
 - Dozwolone tagi w "tags": tylko z listy ["szybkie", "czasochlonne", "keto", "slodkie"]. Ustaw "keto" jeśli przepis ma <= 12 g węglowodanów netto na porcję, "szybkie" jeśli <= 30 min.
+- "kidsSideNote": wypełnij WYŁĄCZNIE wtedy, gdy obowiązuje tryb Wspólny posiłek (baza Keto + dodatek) — wpisz samą treść klasycznego dodatku (np. "podaj z chrupiącymi grzankami z chleba rustykalnego" lub "dogotuj ryż jaśminowy"), BEZ prefiksu "Dla dzieci:" i BEZ imion domowników! W każdym innym trybie diety zwróć pusty string "".
 - "notes": ZAWSZE zapisuj przygotowanie w czytelnych, ponumerowanych krokach (każdy krok w nowej linii: "1. ...", "2. ...", "3. ..."), podając konkretne techniki, temperatury i czasy w minutach (np. "8 min na średnim ogniu", "15 min w 180°C"), aby w aplikacji zadziałały minutniki.
 - BUDOWANIE SMAKU: nie pisz ogólnikowo „dopraw do smaku” — użyj konkretnych przypraw i ziół (najlepiej z listy DOSTĘPNE PRZYPRAWY użytkowniczki), zadbaj o balans smaku (kwaśność, tłuszcz, aromat, tekstura).
 - REALISTYCZNE ILOŚCI: dopasuj gramatury do realnych zapasów w domu (jeśli w domu jest np. 250 g produktu, nie wpisuj 500 g bez powodu).
@@ -397,7 +398,7 @@ function buildMealIdeasArraySchemaInstructions(state) {
     "mealCategory": "Śniadania",
     "isKeto": false,
     "estimatedCarbs": 32,
-    "kidsSideNote": "wypełnij TYLKO w trybie Wspólny posiłek (baza Keto + dodatek), w przeciwnym razie pusty string",
+    "kidsSideNote": "wypełnij WYŁĄCZNIE w trybie Wspólny posiłek (baza Keto + dodatek) — wpisz samą treść klasycznego dodatku bez prefiksu 'Dla dzieci:' i bez imion domowników; w każdym innym trybie pusty string",
     "keyIngredients": ["Dokładna nazwa produktu z zapasów 1", "Produkt 2", "Produkt 3"],
     "usesPriority": ["Nazwa otwartego, ugotowanego lub z krótkim terminem produktu, który to danie zużywa"],
     "missingIngredients": ["Nazwa brakującego składnika — pusta tablica [] jeśli wszystko jest w domu"]
@@ -1130,7 +1131,7 @@ Zwróć WYŁĄCZNIE poprawny JSON po polsku:
       "mealName": "Konkretna nazwa obiadu",
       "isKeto": false,
       "macrosSummary": "~520 kcal · B: 34g · W netto: 42g",
-      "kidsSide": "wypełnij tylko w trybie Wspólny posiłek (Keto + dodatek), w przeciwnym razie pusty string",
+      "kidsSide": "wypełnij wyłącznie w trybie Wspólny posiłek (Keto + dodatek) — sama treść dodatku bez prefiksu 'Dla dzieci:' i bez imion; w przeciwnym razie pusty string",
       "prepNote": "np. 🧊 Wyjąć mięso z zamrażarki wieczorem (lub pusty string)",
       "usesExpiring": ["Nazwa produktu z krótkim terminem lub otwartego"],
       "missingIngredients": [{ "name": "Brokuł", "amount": 1, "unit": "szt.", "category": "Warzywa" }]
@@ -1649,4 +1650,107 @@ Zwróć WYŁĄCZNIE poprawny JSON po polsku:
 }`;
 
   return callGeminiUnified(apiKey, [{ text: prompt }], { expectJson: true, temperature: 0.15, fast: true });
+}
+
+export async function callGeminiFillMissingDaySlots(state, apiKey, opts = {}) {
+  const {
+    audienceInstruction = "",
+    missingSlots = [], // [{ slot: "kolacja", label: "Kolacja", mealCategory: "Kolacje" }]
+    chosenMeals = [], // [{ slot: "sniadanie", label: "Śniadanie", title: "Jajecznica..." }]
+    ingredientSource = "mixed",
+    cookedItemsToUse = [],
+    ignoreCookedFridge = true,
+    rejectedNames = []
+  } = opts;
+
+  if (!Array.isArray(missingSlots) || missingSlots.length === 0) {
+    return { meals: [] };
+  }
+
+  const allowedRecCats = getAllRecipeCategories(state)
+    .map((c) => `"${c.key}"`)
+    .join(", ");
+
+  const ctx = buildAiContextSummary(state, audienceInstruction, { ignoreCookedFridge });
+  const sourceInstr = buildIngredientSourceInstruction(ingredientSource);
+  const chefSkillBlock = buildChefSkillInstructions({ mode: "ideas", surprise: false });
+
+  const chosenBlock =
+    Array.isArray(chosenMeals) && chosenMeals.length > 0
+      ? `\nPOSIŁKI JUŻ WYBRANE NA TEN SAM DZIEŃ Z PRZEPIŚNIKA UŻYTKOWNICZKI (dobierz brakujące pory dnia tak, aby dzień był smacznie zróżnicowany i NIE powtarzał tych samych dań ani dominujących składników):\n${chosenMeals
+          .map((m) => `- ${m.label} (${m.slot}): ${m.title}`)
+          .join("\n")}\n`
+      : "";
+
+  const cookedLine =
+    Array.isArray(cookedItemsToUse) && cookedItemsToUse.length > 0
+      ? `- Użytkowniczka zaznaczyła, aby w razie dopasowania uwzględnić gotowe ugotowane rzeczy z Lodówki: ${cookedItemsToUse.join(", ")}.`
+      : "- Zaproponuj świeże, apetyczne posiłki (pomiń wcześniej ugotowane dania z Lodówki).";
+
+  const bannedList = collectBannedIdeaNames(state, rejectedNames, []);
+  const bannedBlock =
+    bannedList.length > 0
+      ? `- ZAKAZ POWTARZANIA: nie proponuj dań z listy wcześniej odrzuconych ani już zapisanych w przepiśniku:\n  [${bannedList.join(" | ")}]`
+      : "";
+
+  const slotsRequestLines = missingSlots
+    .map(
+      (s) =>
+        `- slot: "${s.slot}" (${s.label}, kategoria docelowa: "${s.mealCategory}") — ${
+          s.slot === "sniadanie"
+            ? "prawdziwe, apetyczne śniadanie"
+            : s.slot === "obiad"
+              ? "pełnowartościowy, wyrazisty obiad lub sycąca zupa"
+              : s.slot === "kolacja"
+                ? "lżejsza, pyszna kolacja (inna niż obiad!)"
+                : "lekka przekąska, mały deser lub pozycja do lunchboxa"
+        }`
+    )
+    .join("\n");
+
+  const prompt = `Jesteś kreatywnym szefem kuchni aplikacji „Spiżarnia Domowa”.
+Użytkowniczka komponuje posiłki na CAŁY DZIEŃ ze swoich przepisów, ale na poniższe pory dnia nie ma w przepiśniku pasującego przepisu — dopowiedz po DOKŁADNIE JEDNYM dopracowanym pomyśle na każdą brakującą porę dnia:
+${slotsRequestLines}
+${chosenBlock}
+${chefSkillBlock}
+WYMAGANIA:
+${sourceInstr}
+${cookedLine}
+- ŚCIŚLE PRZESTRZEGAJ sekcji OBOWIĄZUJĄCY TRYB DIETY (w trybie Mieszane dopasuj naturalny domowy posiłek lub niskowęglowodanowy tak, by cały dzień był spójny; w trybie Zwykłe ustaw isKeto: false bez keto-zamienników; w trybie Tylko Keto lub Wspólny ustaw isKeto: true i <= 12 g węgli netto/porcję).
+- "kidsSideNote": wypełnij WYŁĄCZNIE w trybie Wspólny posiłek (baza Keto + dodatek) — wpisz samą treść klasycznego dodatku bez prefiksu "Dla dzieci:" i bez imion; w każdym innym trybie pusty string "".
+- W "keyIngredients" podaj główne składniki posiadane w domu (dokładne nazwy ze Spiżarni), a w "missingIngredients" wszystkie kluczowe składniki do dokupienia ([] jeśli wszystko jest w domu w wystarczającej ilości).
+${bannedBlock}
+
+Zwróć WYŁĄCZNIE poprawny JSON po polsku:
+{
+  "meals": [
+    {
+      "slot": "${missingSlots[0].slot}",
+      "title": "Konkretna, apetyczna nazwa posiłku",
+      "styleTag": "np. 🥗 Lekka kolacja / 🍳 Na ciepło / 🍲 Domowy obiad",
+      "pitch": "1–2 apetyczne zdania dlaczego pasuje do pory dnia i zapasów",
+      "prepTime": 15,
+      "portions": 2,
+      "mealCategory": "${missingSlots[0].mealCategory}",
+      "isKeto": false,
+      "estimatedCarbs": 24,
+      "kidsSideNote": "",
+      "keyIngredients": ["Produkt z domu 1", "Produkt 2"],
+      "usesPriority": ["Nazwa otwartego lub z krótkim terminem produktu, jeśli zużywa"],
+      "missingIngredients": []
+    }
+  ]
+}
+(Dozwolone "mealCategory": [${allowedRecCats}]. Zwróć dokładnie ${missingSlots.length} obiekt(y) w "meals" — po jednym dla każdego zamówionego "slot"!)
+
+DANE DOMU:
+${ctx}`;
+
+  return callGeminiUnified(apiKey, [{ text: prompt }], {
+    expectJson: true,
+    temperature: 0.65,
+    fast: false,
+    thinkingBudget: 512,
+    timeoutMs: 60000
+  });
 }

@@ -661,16 +661,21 @@
 
         <!-- STEP B3: LOADING / READING STATUS -->
         <div id="rec-step-loading" class="rec-step-view hidden">
-          <div class="rec-loading-box" id="rec-loading-spinner-box">
-            <div class="rec-loading-spinner">✨</div>
-            <h4 id="rec-loading-title">Odczytuję i układam przepis...</h4>
-            <p class="muted" id="rec-loading-sub">Przeliczam szklanki i łyżki na gramy/ml oraz porządkuję kroki 1. 2. 3. Możesz zaczekać chwilę albo zamknąć okno — AI dokończy w tle.</p>
-            <div class="ai-progress-wrap" role="progressbar" aria-label="Wczytywanie przepisu" aria-busy="true">
-              <div class="ai-progress-track">
-                <div class="ai-progress-bar"></div>
+          <div class="ai-inline-loader-wrap" id="rec-loading-spinner-box">
+            <div class="ai-inline-loader" role="status" aria-live="polite" aria-busy="true">
+              <div class="ai-top-loader-rail ai-inline-loader-rail">
+                <div class="ai-top-loader-fill ai-inline-loader-fill"></div>
               </div>
-              <span class="ai-progress-caption">AI pracuje…</span>
+              <div class="ai-top-loader-badge ai-inline-loader-badge">
+                <span class="ai-top-loader-spark" aria-hidden="true">✦</span>
+                <div class="ai-top-loader-copy">
+                  <span id="rec-loading-title" class="ai-top-loader-label ai-inline-loader-label">Odczytuję i układam przepis...</span>
+                  <span id="rec-loading-sub" class="ai-top-loader-stage ai-inline-loader-stage">Przeliczam miary na g/ml i układam kroki</span>
+                </div>
+                <span class="ai-top-loader-timer ai-inline-loader-timer">1s</span>
+              </div>
             </div>
+            <p class="muted ai-inline-loader-hint">Możesz zaczekać chwilę albo zamknąć okno — AI dokończy pracę w tle.</p>
           </div>
           <div id="rec-loading-error-box" class="ai-error-retry-box hidden">
             <strong>⚠️ Nie udało się odczytać przepisu</strong>
@@ -1650,9 +1655,9 @@
           <div class="filter-drawer-row">
             <span class="filter-drawer-label">Zakres</span>
             <div class="filter-chips" id="menu-scope-chips">
-              <button type="button" class="chip active" data-menu-scope="missing_dinners">🧩 Brakujące obiady w tygodniu</button>
+              <button type="button" class="chip active" data-menu-scope="week">🗓️ Pełny tydzień (7 dni)</button>
               <button type="button" class="chip" data-menu-scope="day">📅 Cały 1 dzień</button>
-              <button type="button" class="chip" data-menu-scope="week">🗓️ Pełny tydzień (7 dni)</button>
+              <button type="button" class="chip" data-menu-scope="missing_dinners">🍲 Tylko brakujące obiady</button>
             </div>
           </div>
           <div class="filter-drawer-row" style="margin-top:8px;">
@@ -1691,16 +1696,21 @@
           </label>
           <button type="button" class="btn btn-primary" id="btn-generate-full-menu" style="width:100%; margin-top:10px;">✨ Wygeneruj gotowy jadłospis</button>
         </div>
-        <div id="menu-gen-loading-box" class="rec-loading-box hidden">
-          <div class="rec-loading-spinner">🗓️</div>
-          <h4 id="menu-gen-loading-title">AI układa gotowy jadłospis...</h4>
-          <p class="muted" id="menu-gen-loading-sub">Dobieram różnorodne posiłki i listę ewentualnych zakupów. Możesz zamknąć okno — AI dokończy w tle.</p>
-          <div class="ai-progress-wrap" role="progressbar" aria-label="Generowanie jadłospisu" aria-busy="true">
-            <div class="ai-progress-track">
-              <div class="ai-progress-bar"></div>
+        <div id="menu-gen-loading-box" class="ai-inline-loader-wrap hidden">
+          <div class="ai-inline-loader" role="status" aria-live="polite" aria-busy="true">
+            <div class="ai-top-loader-rail ai-inline-loader-rail">
+              <div class="ai-top-loader-fill ai-inline-loader-fill"></div>
             </div>
-            <span class="ai-progress-caption">AI pracuje…</span>
+            <div class="ai-top-loader-badge ai-inline-loader-badge">
+              <span class="ai-top-loader-spark" aria-hidden="true">✦</span>
+              <div class="ai-top-loader-copy">
+                <span id="menu-gen-loading-title" class="ai-top-loader-label ai-inline-loader-label">AI układa gotowy jadłospis...</span>
+                <span id="menu-gen-loading-sub" class="ai-top-loader-stage ai-inline-loader-stage">Analizuję zapasy i otwarte produkty</span>
+              </div>
+              <span class="ai-top-loader-timer ai-inline-loader-timer">1s</span>
+            </div>
           </div>
+          <p class="muted ai-inline-loader-hint">Możesz zamknąć okno — AI dokończy układanie w tle.</p>
         </div>
         <div id="menu-gen-result" class="menu-gen-result hidden"></div>
       </div>
@@ -1928,18 +1938,21 @@
 
         <!-- STEP 2: AI LOADING -->
         <div id="receipt-step-loading" class="receipt-step-view hidden">
-          <div class="rec-loading-box">
-            <div class="rec-loading-spinner">🧾</div>
-            <h4 id="receipt-loading-title">Odczytuję produkty z paragonu...</h4>
-            <p class="muted" id="receipt-loading-sub">
-              Tłumaczę skróty sklepowe, przeliczam gramatury i dopasowuję do Twojej Spiżarni oraz listy zakupów. Możesz zaczekać chwilę albo zamknąć okno — AI dokończy w tle.
-            </p>
-            <div class="ai-progress-wrap" role="progressbar" aria-label="Odczytywanie paragonu" aria-busy="true">
-              <div class="ai-progress-track">
-                <div class="ai-progress-bar"></div>
+          <div class="ai-inline-loader-wrap">
+            <div class="ai-inline-loader" role="status" aria-live="polite" aria-busy="true">
+              <div class="ai-top-loader-rail ai-inline-loader-rail">
+                <div class="ai-top-loader-fill ai-inline-loader-fill"></div>
               </div>
-              <span class="ai-progress-caption">AI analizuje paragon…</span>
+              <div class="ai-top-loader-badge ai-inline-loader-badge">
+                <span class="ai-top-loader-spark" aria-hidden="true">✦</span>
+                <div class="ai-top-loader-copy">
+                  <span id="receipt-loading-title" class="ai-top-loader-label ai-inline-loader-label">Odczytuję produkty z paragonu...</span>
+                  <span id="receipt-loading-sub" class="ai-top-loader-stage ai-inline-loader-stage">Rozszyfrowuję skróty sklepowe</span>
+                </div>
+                <span class="ai-top-loader-timer ai-inline-loader-timer">1s</span>
+              </div>
             </div>
+            <p class="muted ai-inline-loader-hint">Możesz zaczekać chwilę albo zamknąć okno — AI dokończy odczyt w tle.</p>
           </div>
         </div>
 
@@ -2046,21 +2059,6 @@
           <button type="submit" class="btn btn-primary" id="btn-leftover-submit">🍲 Odłóż porcje</button>
         </div>
       </form>
-    </div>
-  </div>
-
-  <!-- Global Elegant AI Top Loading Bar -->
-  <div id="ai-top-loader" class="ai-top-loader hidden" role="status" aria-live="polite" aria-busy="false">
-    <div class="ai-top-loader-rail">
-      <div id="ai-top-loader-fill" class="ai-top-loader-fill"></div>
-    </div>
-    <div class="ai-top-loader-badge">
-      <span class="ai-top-loader-spark" aria-hidden="true">✦</span>
-      <div class="ai-top-loader-copy">
-        <span id="ai-top-loader-label" class="ai-top-loader-label">AI szuka przepisu…</span>
-        <span id="ai-top-loader-stage" class="ai-top-loader-stage">Sprawdzam zapasy w Spiżarni</span>
-      </div>
-      <span id="ai-top-loader-timer" class="ai-top-loader-timer">1s</span>
     </div>
   </div>
 

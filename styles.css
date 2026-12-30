@@ -7690,3 +7690,213 @@ body {
   font-weight: 700;
   color: var(--primary, #52b788);
 }
+
+/* Inline Elegant AI Loading Pill + Progress Rail (placed inline on bottom instead of floating top) */
+.ai-inline-loader-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 6px 0 2px;
+}
+
+.ai-inline-loader {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  width: 100%;
+}
+
+.ai-inline-loader-rail {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+  box-shadow: 0 1px 10px rgba(82, 183, 136, 0.2);
+}
+
+.ai-inline-loader-badge {
+  margin-top: 0;
+  width: 100%;
+  max-width: 100%;
+  justify-content: flex-start;
+  padding: 10px 14px 10px 12px;
+  border-radius: 999px;
+  background: rgba(18, 25, 21, 0.95);
+  border: 1px solid rgba(82, 183, 136, 0.48);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.36), 0 0 16px rgba(82, 183, 136, 0.14);
+}
+
+.ai-inline-loader-badge .ai-top-loader-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.ai-inline-loader-badge .ai-top-loader-label,
+.ai-inline-loader-badge .ai-top-loader-stage {
+  max-width: 100%;
+}
+
+.ai-inline-loader-hint {
+  margin: 0;
+  font-size: 0.78rem;
+  text-align: center;
+}
+
+/* 5th tile in „Co zjeść?” — Full Day Composer from User's Recipes */
+.decide-slot-btn-fullday {
+  grid-column: 1 / -1;
+  padding: 12px 14px;
+  background: linear-gradient(135deg, rgba(82, 183, 136, 0.13), rgba(15, 19, 17, 0.96));
+  border-color: rgba(82, 183, 136, 0.36);
+}
+
+.decide-slot-btn-fullday.is-active {
+  background: linear-gradient(135deg, rgba(82, 183, 136, 0.28), rgba(45, 106, 79, 0.32));
+  border-color: var(--primary, #52b788);
+  box-shadow: 0 0 0 1px rgba(82, 183, 136, 0.28);
+}
+
+.chip-cooked-opt {
+  border-style: dashed;
+  border-color: rgba(82, 183, 136, 0.42);
+}
+
+.chip-cooked-opt.active {
+  border-style: solid;
+}
+
+.decide-cooked-active-note {
+  font-size: 0.78rem;
+  color: #95d5b2;
+  margin-top: 2px;
+}
+
+.decide-day-plan-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.decide-day-summary-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 11px 13px;
+  border-radius: 14px;
+  background: rgba(82, 183, 136, 0.1);
+  border: 1px solid rgba(82, 183, 136, 0.34);
+}
+
+.decide-day-target-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.decide-day-date-input {
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface, #0f1311);
+  color: var(--text);
+  font-size: 0.8rem;
+}
+
+.decide-day-save-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+}
+
+.decide-day-slots-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.decide-day-slot-card {
+  padding: 13px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: rgba(18, 24, 21, 0.92);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.decide-day-slot-card.is-ai-slot {
+  border-color: rgba(82, 183, 136, 0.4);
+  background: linear-gradient(180deg, rgba(82, 183, 136, 0.08), rgba(18, 24, 21, 0.95));
+}
+
+.decide-day-slot-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.decide-day-slot-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: #d8f3dc;
+}
+
+.decide-day-source-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  color: #b7e4c7;
+  border: 1px solid rgba(149, 213, 178, 0.25);
+}
+
+.decide-day-source-pill.is-ai {
+  background: rgba(82, 183, 136, 0.16);
+  color: #95d5b2;
+  border-color: rgba(82, 183, 136, 0.42);
+}
+
+.decide-day-meal-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.3;
+}
+
+.decide-day-slot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.decide-day-picker-select {
+  max-width: 100%;
+  padding: 5px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface, #0f1311);
+  color: var(--text);
+  font-size: 0.79rem;
+  cursor: pointer;
+}
