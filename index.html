@@ -281,7 +281,7 @@
 
         <!-- Ilość i miejsce -->
         <div id="prod-quantity-fields">
-          <div class="field-row">
+          <div class="field-row" id="prod-unit-row">
             <label class="field">
               <span>Jednostka</span>
               <select id="prod-unit">
@@ -293,29 +293,29 @@
               </select>
             </label>
           </div>
-          <p class="field-hint">Wpisz, ile jest w każdym miejscu (możesz orientacyjnie, bez ważenia):</p>
-          <div class="stock-inputs-grid">
-            <label class="field">
+          <p class="field-hint" id="prod-stock-hint">Wpisz, ile jest w każdym miejscu (możesz orientacyjnie, bez ważenia):</p>
+          <div class="stock-inputs-grid" id="prod-stock-grid">
+            <label class="field" data-loc-field="lodowka">
               <span>❄️ Lodówka</span>
               <input type="number" id="stock-lodowka" min="0" step="any" value="0" />
             </label>
-            <label class="field">
+            <label class="field" data-loc-field="kuchnia">
               <span>🥣 Kuchnia / Pojemniki</span>
               <input type="number" id="stock-kuchnia" min="0" step="any" value="0" />
             </label>
-            <label class="field">
+            <label class="field" data-loc-field="spizarnia">
               <span>📦 Spiżarnia</span>
               <input type="number" id="stock-spizarnia" min="0" step="any" value="0" />
             </label>
-            <label class="field">
+            <label class="field" data-loc-field="zamrazarka">
               <span>🧊 Zamrażarka</span>
               <input type="number" id="stock-zamrazarka" min="0" step="any" value="0" />
             </label>
-            <label class="field">
+            <label class="field" data-loc-field="lazienka">
               <span>🧺 Łazienka</span>
               <input type="number" id="stock-lazienka" min="0" step="any" value="0" />
             </label>
-            <label class="field">
+            <label class="field" data-loc-field="apteczka">
               <span>💊 Apteczka</span>
               <input type="number" id="stock-apteczka" min="0" step="any" value="0" />
             </label>
@@ -350,8 +350,8 @@
           </div>
         </div>
 
-        <details class="prod-more-options">
-          <summary>⚙️ Więcej opcji (kategoria, alert, opakowanie, węglowodany)</summary>
+        <details class="prod-more-options" id="prod-more-details">
+          <summary id="prod-more-summary">⚙️ Więcej opcji (kategoria, alert, opakowanie, węglowodany)</summary>
         <div class="field-row">
           <label class="field">
             <span style="display:flex; justify-content:space-between; align-items:center;">
@@ -360,7 +360,7 @@
             </span>
             <select id="prod-category"></select>
           </label>
-          <label class="field">
+          <label class="field" id="prod-mode-field">
             <span>Sposób liczenia</span>
             <select id="prod-mode">
               <option value="quantity">Ilościowy (g, ml, szt.)</option>
@@ -391,7 +391,7 @@
               </select>
             </label>
           </div>
-          <div class="field-row">
+          <div class="field-row" id="prod-carbs-row">
             <label class="field">
               <span>🥑 Węglowodany (g, Keto)</span>
               <input type="number" id="prod-carbs" min="0" step="0.1" placeholder="np. 0 lub 4.8" />
@@ -405,7 +405,7 @@
               </select>
             </label>
           </div>
-          <div class="opened-pkg-box">
+          <div class="opened-pkg-box" id="prod-opened-box">
             <label class="tag-check" style="width:fit-content;">
               <input type="checkbox" id="prod-is-opened" /> 🔓 Zaczęte (otwarte) opakowanie
             </label>

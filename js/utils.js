@@ -516,8 +516,22 @@ export function extractJsonFromText(rawText) {
   } catch {
     const firstBrace = stripped.indexOf("{");
     const lastBrace = stripped.lastIndexOf("}");
+    const firstBracket = stripped.indexOf("[");
+    const lastBracket = stripped.lastIndexOf("]");
+    const trySlices = [];
     if (firstBrace !== -1 && lastBrace > firstBrace) {
-      return JSON.parse(stripped.slice(firstBrace, lastBrace + 1));
+      trySlices.push({ start: firstBrace, slice: stripped.slice(firstBrace, lastBrace + 1) });
+    }
+    if (firstBracket !== -1 && lastBracket > firstBracket) {
+      trySlices.push({ start: firstBracket, slice: stripped.slice(firstBracket, lastBracket + 1) });
+    }
+    trySlices.sort((a, b) => a.start - b.start);
+    for (const cand of trySlices) {
+      try {
+        return JSON.parse(cand.slice);
+      } catch {
+        // try next slice
+      }
     }
     throw new Error("Niepoprawny format JSON");
   }

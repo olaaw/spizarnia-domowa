@@ -29,6 +29,7 @@ import {
   getDefaultCarbsBasis,
   getPolishDayName,
   normSimple,
+  parseSingleIngredientInput,
   sleepMs
 } from "./utils.js";
 
@@ -53,8 +54,8 @@ function rankDiscoveredFlashModel(name) {
   const isLite = n.includes("lite") ? 1 : 0;
   const isPreview = n.includes("preview") || n.includes("exp") ? 1 : 0;
   const isLatestAlias = n.endsWith("-latest") ? 1 : 0;
-  // Prefer newer stable versions first, non-preview over preview, concrete over -latest alias
-  return major * 1000 + minor * 50 - isPreview * 40 - isLatestAlias * 20 - isLite * 5;
+  // Prefer stable models over preview/exp first, then newer versions, concrete over -latest alias, full over lite
+  return (isPreview ? 0 : 5000) + major * 1000 + minor * 50 - isLatestAlias * 20 - isLite * 5;
 }
 
 function getCachedDiscoveredModels() {
@@ -142,10 +143,165 @@ function emitAiActivity(delta, label = "") {
   }
 }
 
+export function normalizeAiRecipePayload(raw, { fallbackTitle = "" } = {}) {
+  if (!raw) return null;
+  let obj = raw;
+  for (let depth = 0; depth < 3; depth++) {
+    if (Array.isArray(obj)) {
+      obj = obj.find((el) => el && typeof el === "object" && !Array.isArray(el)) || null;
+      if (!obj) return null;
+      continue;
+    }
+    if (!obj || typeof obj !== "object") return null;
+    if (
+      !obj.name &&
+      !obj.title &&
+      !obj.ingredients &&
+      !obj.skladniki &&
+      obj["0"] &&
+      typeof obj["0"] === "object"
+    ) {
+      obj = obj["0"];
+      continue;
+    }
+    const nested =
+      obj.recipe ||
+      obj.przepis ||
+      obj.meal ||
+      obj.danie ||
+      (!obj.ingredients && !obj.skladniki && !obj.notes && !obj.steps ? obj.data || obj.result : null);
+    if (nested && typeof nested === "object") {
+      obj = nested;
+      continue;
+    }
+    break;
+  }
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
+
+  const rawName = String(
+    obj.name || obj.title || obj.mealName || obj.dishName || obj.recipeName || obj.nazwa || fallbackTitle || ""
+  ).trim();
+
+  const rawIngList = Array.isArray(obj.ingredients)
+    ? obj.ingredients
+    : Array.isArray(obj.skladniki)
+      ? obj.skladniki
+      : Array.isArray(obj.ingredientList)
+        ? obj.ingredientList
+        : Array.isArray(obj.items)
+          ? obj.items
+          : [];
+
+  const normalizedIngs = rawIngList
+    .map((entry) => {
+      if (typeof entry === "string") {
+        const parsed = parseSingleIngredientInput(entry);
+        if (!parsed || !parsed.name) return null;
+        const hasQty = parsed.amount !== null && parsed.amount > 0 && parsed.unit;
+        return {
+          name: parsed.name,
+          mode: hasQty ? "quantity" : "status",
+          amount: hasQty ? parsed.amount : 1,
+          unit: hasQty ? parsed.unit : "status"
+        };
+      }
+      if (!entry || typeof entry !== "object") return null;
+      const eName = String(entry.name || entry.item || entry.ingredient || entry.product || entry.title || entry.nazwa || "").trim();
+      if (!eName) return null;
+      const rawAmt = entry.amount ?? entry.qty ?? entry.quantity ?? entry.ilosc;
+      const rawUnit = entry.unit ?? entry.jednostka ?? "";
+      if ((rawAmt === undefined || rawAmt === null || rawAmt === "") && !rawUnit && /\d/.test(eName)) {
+        const parsed = parseSingleIngredientInput(eName);
+        if (parsed?.name && parsed.amount > 0 && parsed.unit) {
+          return {
+            ...entry,
+            name: parsed.name,
+            mode: entry.mode || "quantity",
+            amount: parsed.amount,
+            unit: parsed.unit
+          };
+        }
+      }
+      return {
+        ...entry,
+        name: eName,
+        mode: entry.mode || (rawUnit === "status" ? "status" : "quantity"),
+        amount: rawAmt ?? 1,
+        unit: rawUnit || (entry.mode === "status" ? "status" : "szt.")
+      };
+    })
+    .filter(Boolean);
+
+  let cleanNotes = "";
+  const rawStepsSource =
+    obj.notes ??
+    obj.steps ??
+    obj.instructions ??
+    obj.preparation ??
+    obj.przygotowanie ??
+    obj.kroki ??
+    obj.opis ??
+    obj.method ??
+    "";
+  if (Array.isArray(rawStepsSource)) {
+    const lines = rawStepsSource
+      .map((s) => {
+        if (typeof s === "string") return s.trim();
+        if (s && typeof s === "object") {
+          return String(s.text || s.step || s.instruction || s.description || s.content || s.opis || "").trim();
+        }
+        return "";
+      })
+      .filter(Boolean)
+      .map((line, i) => (/^\d+[.)]\s/.test(line) ? line : `${i + 1}. ${line}`));
+    cleanNotes = lines.join("\n");
+  } else if (typeof rawStepsSource === "string") {
+    cleanNotes = rawStepsSource.trim();
+  }
+
+  const tags = Array.isArray(obj.tags) ? [...obj.tags] : [];
+  if (obj.isKeto === true && !tags.includes("keto")) {
+    tags.push("keto");
+  }
+
+  return {
+    ...obj,
+    name: rawName,
+    notes: cleanNotes,
+    ingredients: normalizedIngs,
+    tags
+  };
+}
+
+function validateAndNormalizeAiRecipe(raw, { fallbackTitle = "", minIngredients = 1, requireSteps = true } = {}) {
+  const norm = normalizeAiRecipePayload(raw, { fallbackTitle });
+  if (!norm) {
+    throw new Error("Model zwrócił pusty obiekt przepisu");
+  }
+  if (!norm.name || normSimple(norm.name) === "przepis ai") {
+    throw new Error("Brak nazwy przepisu w odpowiedzi AI");
+  }
+  if (!Array.isArray(norm.ingredients) || norm.ingredients.length < minIngredients) {
+    throw new Error("Brak listy składników w odpowiedzi AI");
+  }
+  if (requireSteps && (!norm.notes || norm.notes.trim().length < 10)) {
+    throw new Error("Brak kroków przygotowania w odpowiedzi AI");
+  }
+  return norm;
+}
+
 export async function callGeminiUnified(
   apiKey,
   parts,
-  { expectJson = true, temperature = 0.25, fast = true, thinkingBudget = null, timeoutMs = 45000, loadingLabel = "" } = {}
+  {
+    expectJson = true,
+    temperature = 0.25,
+    fast = true,
+    thinkingBudget = null,
+    timeoutMs = 45000,
+    loadingLabel = "",
+    normalizeResult = null
+  } = {}
 ) {
   emitAiActivity(1, loadingLabel || inferAiLoadingLabelFromParts(parts));
   try {
@@ -158,9 +314,9 @@ export async function callGeminiUnified(
 
   for (let idx = 0; idx < models.length; idx++) {
     const model = models[idx];
-    const supportsThinking = /^gemini-(2\.5|3)/i.test(model);
+    const supportsThinkingBudget = /^gemini-2\.5-/i.test(model);
     let resolvedThinkingBudget = null;
-    if (supportsThinking) {
+    if (supportsThinkingBudget) {
       if (typeof thinkingBudget === "number" && thinkingBudget >= 0) {
         resolvedThinkingBudget = thinkingBudget;
       } else if (fast) {
@@ -251,18 +407,31 @@ export async function callGeminiUnified(
         .trim();
       if (!text) {
         lastError = `Model ${model} zwrócił pustą odpowiedź`;
+        if (attempt === 0) continue;
         failedSummary.push(`${model}: pusta odpowiedź`);
         break;
       }
-      if (!expectJson) return text;
+      if (!expectJson) return typeof normalizeResult === "function" ? normalizeResult(text) : text;
+      let parsedJson;
       try {
-        return extractJsonFromText(text);
+        parsedJson = extractJsonFromText(text);
       } catch {
         lastError = `Nie udało się odczytać JSON z odpowiedzi (${model})`;
         if (attempt === 0) continue;
         failedSummary.push(`${model}: błędny JSON`);
         break;
       }
+      if (typeof normalizeResult === "function") {
+        try {
+          return normalizeResult(parsedJson);
+        } catch (valErr) {
+          lastError = `${valErr?.message || "Niekompletna odpowiedź AI"} (${model})`;
+          if (attempt === 0) continue;
+          failedSummary.push(`${model}: niekompletne dane`);
+          break;
+        }
+      }
+      return parsedJson;
     }
   }
 
@@ -646,7 +815,8 @@ WAŻNE: Zawsze samodzielnie wywnioskuj i uzupełnij WSZYSTKIE pola (nawet jeśli
     temperature: 0.2,
     fast: true,
     thinkingBudget: 0,
-    timeoutMs: 60000
+    timeoutMs: 60000,
+    normalizeResult: (raw) => validateAndNormalizeAiRecipe(raw, { minIngredients: 1, requireSteps: false })
   });
 }
 
@@ -655,7 +825,12 @@ export async function callGeminiFromUrl(state, apiKey, fetchedPage) {
     ? `JSON-LD ze strony:\n${fetchedPage.jsonLd}\n\nFRAGMENT TEKSTU:\n${(fetchedPage.text || "").slice(0, 4500)}`
     : `TYTUŁ: ${fetchedPage.title || ""}\n\nTREŚĆ STRONY:\n${(fetchedPage.text || "").slice(0, 8000)}`;
   const prompt = `Wyodrębnij kompletny przepis kulinarny z poniższej strony internetowej (${fetchedPage.url}).\n${buildRecipeExtractInstructions(state)}\n\n${contentText}`;
-  return callGeminiUnified(apiKey, [{ text: prompt }], { expectJson: true, temperature: 0.2 });
+  return callGeminiUnified(apiKey, [{ text: prompt }], {
+    expectJson: true,
+    temperature: 0.2,
+    normalizeResult: (raw) =>
+      validateAndNormalizeAiRecipe(raw, { fallbackTitle: fetchedPage.title || "", minIngredients: 1, requireSteps: false })
+  });
 }
 
 export async function callGeminiFromPastedText(state, apiKey, rawText) {
@@ -671,7 +846,13 @@ ${buildRecipeExtractInstructions(state)}
 
 TEKST WEJŚCIOWY:
 ${String(rawText || "").slice(0, 9000)}`;
-  return callGeminiUnified(apiKey, [{ text: prompt }], { expectJson: true, temperature: 0.25 });
+  const shortLine = String(rawText || "").trim().split(/\r?\n/)[0]?.slice(0, 90) || "";
+  return callGeminiUnified(apiKey, [{ text: prompt }], {
+    expectJson: true,
+    temperature: 0.25,
+    normalizeResult: (raw) =>
+      validateAndNormalizeAiRecipe(raw, { fallbackTitle: shortLine, minIngredients: 1, requireSteps: true })
+  });
 }
 
 export async function callGeminiModifyRecipe(state, apiKey, currentRecipeObj, instruction, audienceInstruction) {
@@ -692,7 +873,13 @@ ${buildRecipeExtractInstructions(state)}`;
     temperature: 0.35,
     fast: false,
     thinkingBudget: 512,
-    timeoutMs: 55000
+    timeoutMs: 55000,
+    normalizeResult: (raw) =>
+      validateAndNormalizeAiRecipe(raw, {
+        fallbackTitle: currentRecipeObj?.name || "",
+        minIngredients: 1,
+        requireSteps: true
+      })
   });
 }
 
@@ -950,7 +1137,32 @@ ${ctx}`;
     temperature: isSurpriseVibe ? 0.8 : 0.72,
     fast: false,
     thinkingBudget: 1024,
-    timeoutMs: 60000
+    timeoutMs: 60000,
+    normalizeResult: (raw) => {
+      const list = Array.isArray(raw)
+        ? raw
+        : Array.isArray(raw?.ideas)
+          ? raw.ideas
+          : Array.isArray(raw?.proposals)
+            ? raw.proposals
+            : Array.isArray(raw?.meals)
+              ? raw.meals
+              : [];
+      const cleaned = list
+        .filter((it) => it && typeof it === "object")
+        .map((it) => ({
+          ...it,
+          title: String(it.title || it.name || it.mealName || "").trim()
+        }))
+        .filter((it) => Boolean(it.title));
+      if (cleaned.length === 0) {
+        throw new Error("Brak listy pomysłów w odpowiedzi AI");
+      }
+      return {
+        intro: typeof raw?.intro === "string" ? raw.intro : "",
+        ideas: cleaned
+      };
+    }
   });
 }
 
@@ -1036,12 +1248,20 @@ ${buildRecipeExtractInstructions(state)}
 DANE DOMU:
 ${ctx}`;
 
+  const ideaTitleFallback = typeof idea === "string" ? idea : String(idea?.title || idea?.name || "").trim();
+
   return callGeminiUnified(apiKey, [{ text: prompt }], {
     expectJson: true,
     temperature: 0.4,
     fast: false,
     thinkingBudget: 1024,
-    timeoutMs: 60000
+    timeoutMs: 60000,
+    normalizeResult: (raw) =>
+      validateAndNormalizeAiRecipe(raw, {
+        fallbackTitle: ideaTitleFallback,
+        minIngredients: 2,
+        requireSteps: true
+      })
   });
 }
 
@@ -1091,7 +1311,12 @@ ${ctx}`;
     temperature: 0.5,
     fast: false,
     thinkingBudget: 512,
-    timeoutMs: 60000
+    timeoutMs: 60000,
+    normalizeResult: (raw) =>
+      validateAndNormalizeAiRecipe(raw, {
+        minIngredients: 2,
+        requireSteps: true
+      })
   });
 }
 
@@ -1305,7 +1530,39 @@ ${userMessage}`;
     temperature: 0.6,
     fast: false,
     thinkingBudget: 1024,
-    timeoutMs: 65000
+    timeoutMs: 65000,
+    normalizeResult: (raw) => {
+      const obj = Array.isArray(raw) ? raw.find((el) => el && typeof el === "object") : raw;
+      if (!obj || typeof obj !== "object") {
+        throw new Error("Niepoprawna odpowiedź czatu AI");
+      }
+      let normRecipe = null;
+      if (obj.recipe && typeof obj.recipe === "object") {
+        normRecipe = validateAndNormalizeAiRecipe(obj.recipe, { minIngredients: 1, requireSteps: true });
+      }
+      const rawIdeas = Array.isArray(obj.ideas)
+        ? obj.ideas
+        : Array.isArray(obj.ideas?.ideas)
+          ? obj.ideas.ideas
+          : null;
+      const normIdeas = rawIdeas
+        ? rawIdeas
+            .filter((it) => it && typeof it === "object")
+            .map((it) => ({ ...it, title: String(it.title || it.name || it.mealName || "").trim() }))
+            .filter((it) => Boolean(it.title))
+        : null;
+      const asksExplicitRecipe =
+        /\b(przepis\s+na|daj\s+przepis|wyszukaj\s+przepis|znajdz\s+przepis|uloz\s+przepis|rozpisz)\b/.test(msgNorm);
+      if (asksExplicitRecipe && !normRecipe && (!normIdeas || normIdeas.length === 0) && !obj.plan) {
+        throw new Error("AI nie dołączyło przepisu do odpowiedzi");
+      }
+      return {
+        ...obj,
+        reply: String(obj.reply || obj.text || obj.message || "").trim(),
+        ideas: normIdeas && normIdeas.length > 0 ? normIdeas : null,
+        recipe: normRecipe
+      };
+    }
   });
 }
 
