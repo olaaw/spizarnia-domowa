@@ -266,12 +266,42 @@
         <div id="prod-back-spice-bar" class="prod-back-spice-bar hidden">
           <button type="button" class="btn btn-sm btn-secondary" id="btn-back-to-spice-rack">← Wróć do Szybkiego Przyprawnika (dodaj wiele)</button>
         </div>
+
+        <div class="prod-kind-top-switch" id="prod-kind-top-switch" role="group" aria-label="Rodzaj dodawanego produktu">
+          <button type="button" class="prod-kind-btn active" data-prod-kind="food">🍎 Jedzenie</button>
+          <button type="button" class="prod-kind-btn" data-prod-kind="household">🧴 Chemia</button>
+          <button type="button" class="prod-kind-btn" data-prod-kind="medicine">💊 Apteczka</button>
+        </div>
+
         <div class="field-row" style="align-items:flex-end;">
           <label class="field" style="flex:1">
-            <span>Nazwa produktu</span>
+            <span id="prod-name-label">Nazwa produktu</span>
             <input type="text" id="prod-name" required placeholder="np. Mleko 3,2%, Mąka pszenna, Papryka słodka" />
           </label>
-          <button type="button" class="btn btn-sm btn-secondary" id="btn-prod-scan-barcode" title="Zeskanuj kod kreskowy aparatem" style="margin-bottom:2px">📷 Skanuj kod</button>
+          <button type="button" class="btn btn-sm btn-secondary" id="btn-prod-voice-name" title="Podyktuj nazwę głosem" style="margin-bottom:2px">🎤</button>
+          <button type="button" class="btn btn-sm btn-secondary" id="btn-prod-scan-barcode" title="Zeskanuj kod kreskowy aparatem" style="margin-bottom:2px">📷 Skanuj</button>
+        </div>
+
+        <!-- Prosty panel dla Chemii i Apteczki -->
+        <div id="prod-household-panel" class="prod-simple-panel hidden">
+          <div class="field" id="chem-loc-field">
+            <span>Gdzie stoi zapas?</span>
+            <div class="chem-loc-switch" id="chem-loc-switch" role="group" aria-label="Miejsce przechowywania chemii">
+              <button type="button" class="chem-loc-btn active" data-chem-loc="spizarnia">📦 Spiżarnia</button>
+              <button type="button" class="chem-loc-btn" data-chem-loc="lazienka">🧺 Łazienka</button>
+            </div>
+          </div>
+          <div class="field">
+            <span id="chem-qty-label">Ile zamkniętych sztuk?</span>
+            <div class="chem-stepper-box">
+              <button type="button" class="chem-step-btn" data-chem-step="-1" aria-label="Odejmij 1">−</button>
+              <div class="chem-step-input-wrap">
+                <input type="number" id="chem-qty-input" min="0" step="1" value="1" inputmode="numeric" />
+                <span id="chem-qty-unit-label">szt.</span>
+              </div>
+              <button type="button" class="chem-step-btn" data-chem-step="1" aria-label="Dodaj 1">+</button>
+            </div>
+          </div>
         </div>
 
         <div class="prod-mode-top-switch" id="prod-mode-top-switch" role="group" aria-label="Sposób liczenia produktu">
@@ -488,7 +518,7 @@
           </div>
         </div>
 
-        <div class="field">
+        <div class="field" id="prod-photo-field">
           <span>📷 Zdjęcie produktu (zapisywane w chmurze Supabase, nie zapycha dysku)</span>
           <label class="btn btn-sm btn-secondary file-btn">
             📷 Zrób / dodaj zdjęcie

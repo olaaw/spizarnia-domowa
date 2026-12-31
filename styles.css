@@ -6311,6 +6311,217 @@ body {
   margin-bottom: 6px;
 }
 
+.prod-kind-top-switch {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 4px;
+  border-radius: 12px;
+  background: #101613;
+  border: 1px solid #26332c;
+  margin-bottom: 4px;
+}
+
+.prod-kind-btn {
+  padding: 9px 6px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 0.83rem;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: center;
+  white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.prod-kind-btn:hover {
+  color: var(--text);
+}
+
+.prod-kind-btn.active {
+  background: rgba(82, 183, 136, 0.2);
+  border-color: rgba(82, 183, 136, 0.52);
+  color: #d6f9e6;
+}
+
+.prod-simple-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 12px;
+  border-radius: 13px;
+  background: #131a16;
+  border: 1px solid #25322b;
+}
+
+.chem-loc-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.chem-loc-btn {
+  padding: 11px 10px;
+  border-radius: 11px;
+  border: 1px solid #2a3730;
+  background: #17201b;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.chem-loc-btn.active {
+  background: rgba(82, 183, 136, 0.18);
+  border-color: rgba(82, 183, 136, 0.55);
+  color: #d6f9e6;
+}
+
+.chem-stepper-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 12px;
+  background: #0f1412;
+  border: 1px solid #28352e;
+}
+
+.chem-step-btn {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  border: 1px solid #2d3d35;
+  background: #19231e;
+  color: var(--text);
+  font-size: 1.35rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.chem-step-btn:active {
+  background: rgba(82, 183, 136, 0.22);
+  border-color: rgba(82, 183, 136, 0.5);
+}
+
+.chem-step-input-wrap {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.chem-step-input-wrap input {
+  width: 76px;
+  text-align: center;
+  font-size: 1.25rem;
+  font-weight: 700;
+  padding: 6px 4px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+}
+
+.chem-step-input-wrap input:focus {
+  border-color: var(--primary);
+  background: #141c18;
+  outline: none;
+}
+
+.chem-step-input-wrap span {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.cards-grid > .household-item-row {
+  grid-column: 1 / -1;
+}
+
+.household-item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid #25312b;
+  background: #151c18;
+  transition: opacity 0.15s ease, border-color 0.15s ease;
+}
+
+.household-item-row.is-out {
+  opacity: 0.68;
+  border-color: rgba(239, 68, 68, 0.35);
+  background: rgba(239, 68, 68, 0.04);
+}
+
+.household-item-info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.household-item-name {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--text);
+  word-break: break-word;
+}
+
+.household-item-row.is-out .household-item-name {
+  color: var(--muted);
+}
+
+.household-on-shop-pill {
+  font-size: 0.72rem;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(82, 183, 136, 0.14);
+  border: 1px solid rgba(82, 183, 136, 0.35);
+  color: #b7efd2;
+  white-space: nowrap;
+}
+
+.household-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.household-qty-val {
+  min-width: 44px;
+  text-align: center;
+  font-size: 0.9rem;
+}
+
+.household-qty-val.is-zero {
+  color: #f87171;
+}
+
+.household-shop-btn,
+.household-edit-btn {
+  padding: 5px 8px;
+}
+
 .prod-mode-top-switch {
   display: grid;
   grid-template-columns: 1fr 1fr;

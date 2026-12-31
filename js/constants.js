@@ -131,7 +131,7 @@ export const DEFAULT_ZONE_SECTIONS = {
     { id: "sec_spi_napoje", name: "Napoje", icon: "🥤" },
     { id: "sec_spi_slodycze", name: "Słodycze i przekąski", icon: "🍫" },
     { id: "sec_spi_warzywa", name: "Warzywa i owoce", icon: "🥔" },
-    { id: "sec_spi_dom", name: "Dom i czystość", icon: "🧴" },
+    { id: "sec_spi_dom", name: "Chemia", icon: "🧴" },
     { id: "sec_spi_inne", name: "Inne", icon: "📦" }
   ],
   zamrazarka: [
@@ -338,15 +338,19 @@ export const CATEGORY_KEYWORDS = {
   Chemia: [
     "plyn do naczyn", "plyn do prania", "plyn do pluk", "plyn do podlog", "plyn do szyb",
     "plyn do wc", "plyn do mycia", "plyn micelar", "plyn do kapieli", "plyn do lazienk",
+    "do plukania", "do bialego", "do koloru", "do czarnego", "do tkanin",
     "proszek do prania", "proszek do czysz", "proszek do zmywark", "proszek pior",
-    "zel do prania", "chusteczki do prania", "maszynka do gol", "pianka do gol", "nic dentyst",
+    "zel do prania", "zel do wc", "zel do toal", "chusteczki do prania", "maszynka do gol", "pianka do gol", "nic dentyst",
     "kapsulk", "papier toalet", "recznik papier", "mydlo", "szampon",
     "odzywka do wlos", "pasta do zeb", "szczoteczk", "zel pod prysznic", "domestos", "kostka wc",
     "gabk", "zmywak", "worki na smieci", "folia alumini", "folia spozyw", "papier do piecz",
     "chusteczk", "pieluch", "pampers", "dezodorant", "antyperspir",
     "krem do rak", "krem do twarz", "krem do cial", "krem do stop", "krem nawilz", "krem z filtrem",
     "balsam", "odplamiacz", "wybielacz", "tabletki do zmywark", "sol do zmywark", "nablys", "cif", "ajax",
-    "mleczko do czysz", "odswiezacz", "wacik", "patyczki higien", "podpask", "tampon", "wkladki higien", "chemia"
+    "mleczko do czysz", "odswiezacz", "wacik", "patyczki higien", "podpask", "tampon", "wkladki higien", "chemia",
+    "coccolino", "lenor", "persil", "ariel", "vizir", "perwoll", "woolite", "vanish", "calgon",
+    "ludwik", "fairy", "finish", "somat", "bref", "harpic", "cillit", "pronto", "sidolux",
+    "dove", "nivea", "pantene", "garnier", "colgate", "elmex", "sensodyne", "listerine"
   ],
   Pieczywo: [
     "chleb", "bulki", "bulka", "buleczk", "bagietk", "kajzerk", "grahamk", "ciabatt", "focacci",

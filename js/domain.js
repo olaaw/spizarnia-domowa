@@ -1157,6 +1157,33 @@ export function normalizeState(raw) {
   if (!Array.isArray(s.kitchenCabinets)) s.kitchenCabinets = [];
   if (!s.zoneSectionOverrides || typeof s.zoneSectionOverrides !== "object") s.zoneSectionOverrides = {};
   if (!s.zoneSectionOrders || typeof s.zoneSectionOrders !== "object") s.zoneSectionOrders = {};
+
+  // Consolidate built-in "sec_spi_dom" ("🧴 Chemia") with any duplicate custom "Chemia" / "Dom i czystość" shelf in Spiżarnia
+  if (
+    s.zoneSectionOverrides?.spizarnia?.sec_spi_dom &&
+    normSimple(s.zoneSectionOverrides.spizarnia.sec_spi_dom.name) === "dom i czystosc"
+  ) {
+    delete s.zoneSectionOverrides.spizarnia.sec_spi_dom;
+  }
+  const mergedChemShelfIds = new Set();
+  s.shelves = s.shelves.filter((sh) => {
+    if (!sh || typeof sh !== "object") return false;
+    const loc = sh.location || "spizarnia";
+    const shNorm = normSimple(sh.name || "");
+    if (loc === "spizarnia" && (shNorm === "chemia" || shNorm === "dom i czystosc")) {
+      if (sh.id) mergedChemShelfIds.add(sh.id);
+      return false;
+    }
+    return true;
+  });
+  if (mergedChemShelfIds.size > 0 && Array.isArray(s.zoneSectionOrders?.spizarnia)) {
+    const updatedOrder = [];
+    s.zoneSectionOrders.spizarnia.forEach((secId) => {
+      const mapped = mergedChemShelfIds.has(secId) ? "sec_spi_dom" : secId;
+      if (!updatedOrder.includes(mapped)) updatedOrder.push(mapped);
+    });
+    s.zoneSectionOrders.spizarnia = updatedOrder;
+  }
   if (!Array.isArray(s.customSpiceGroups)) s.customSpiceGroups = [];
   if (!s.spiceGroupOverrides || typeof s.spiceGroupOverrides !== "object") s.spiceGroupOverrides = {};
   if (!Array.isArray(s.spiceGroupOrder)) s.spiceGroupOrder = [];
@@ -1215,6 +1242,33 @@ export function normalizeState(raw) {
     } else if (!validCats.has(p.category)) {
       p.category = "Inne";
     }
+    const sitsOnChemShelf =
+      p.shelfId === "sec_spi_dom" ||
+      mergedChemShelfIds.has(p.shelfId) ||
+      p.zoneShelves?.spizarnia === "sec_spi_dom" ||
+      mergedChemShelfIds.has(p.zoneShelves?.spizarnia);
+    if (sitsOnChemShelf && !p.isPreparedMeal) {
+      p.category = "Chemia";
+      p.shelfId = "sec_spi_dom";
+      if (!p.zoneShelves || typeof p.zoneShelves !== "object") p.zoneShelves = {};
+      p.zoneShelves.spizarnia = "sec_spi_dom";
+    }
+    if (p.category === "Chemia") {
+      p.mode = "quantity";
+      if (!p.unit || p.unit === "status") p.unit = "szt.";
+      p.shelfId = "sec_spi_dom";
+      if (!p.zoneShelves || typeof p.zoneShelves !== "object") p.zoneShelves = {};
+      p.zoneShelves.spizarnia = "sec_spi_dom";
+      p.isOpened = false;
+      delete p.packageAmount;
+      delete p.packageUnit;
+      delete p.carbsPerBase;
+      delete p.carbsBasis;
+      if (!p.chemZeroThresholdMigrated) {
+        p.minThreshold = 0;
+        p.chemZeroThresholdMigrated = true;
+      }
+    }
     if (typeof p.spiceGroup !== "string") p.spiceGroup = "";
     if (p.mode === "status") {
       if (!LOCATIONS.some((l) => l.id === p.location)) p.location = "kuchnia";
@@ -1229,7 +1283,17 @@ export function normalizeState(raw) {
           p.stock[loc.id] = Math.max(0, Number(p.stock[loc.id]) || 0);
         });
       }
-      if (p.unit === "szt." && !(Number(p.packageAmount) > 0) && !p.isPreparedMeal) {
+      if (p.category === "Chemia") {
+        const lazAmt = Number(p.stock?.lazienka) || 0;
+        const spiAmt = Number(p.stock?.spizarnia) || 0;
+        if (lazAmt > 0 && spiAmt <= 0) {
+          p.homeLocation = "lazienka";
+        } else if (spiAmt > 0) {
+          p.homeLocation = "spizarnia";
+        } else if (p.homeLocation !== "lazienka" && p.homeLocation !== "spizarnia") {
+          p.homeLocation = "spizarnia";
+        }
+      } else if (p.unit === "szt." && !(Number(p.packageAmount) > 0) && !p.isPreparedMeal) {
         const guessedPkg = guessDefaultPackageSize(p.name, p.category);
         if (guessedPkg) {
           p.packageAmount = guessedPkg.amount;
@@ -1461,6 +1525,9 @@ export function getPreferredLocation(prod) {
     return best;
   }, null);
   if (bestLoc && bestLoc.val > 0) return bestLoc.id;
+  if (prod.homeLocation && LOCATIONS.some((l) => l.id === prod.homeLocation)) {
+    return prod.homeLocation;
+  }
   return getDefaultLocationForCategory(prod.category, prod.name);
 }
 
@@ -1500,6 +1567,7 @@ export function findEmptyZeroStockProducts(state) {
   const products = Array.isArray(state?.products) ? state.products : [];
   return products.filter((p) => {
     if (!p) return false;
+    if (p.category === "Chemia") return false;
     if (typeof p.spiceGroup !== "string") p.spiceGroup = "";
     if (p.mode === "status") {
       return p.status === "out" && !p.explicitOut;
@@ -2229,6 +2297,14 @@ export function getOnePackageInProductUnit(prod) {
 
 export function canOpenOneFromPantryToFridge(state, prod) {
   if (!prod || prod.mode !== "quantity" || prod.isPreparedMeal) return false;
+  if (
+    prod.category === "Chemia" ||
+    prod.category === "Apteczka" ||
+    prod.shelfId === "sec_spi_dom" ||
+    prod.zoneShelves?.spizarnia === "sec_spi_dom"
+  ) {
+    return false;
+  }
   if (!isCategoryIncludedInRecipes(state, prod.category)) return false;
   const spizStock = Number(prod.stock?.spizarnia) || 0;
   if (spizStock <= 0) return false;

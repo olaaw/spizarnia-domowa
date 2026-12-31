@@ -201,10 +201,7 @@ export function getDefaultLocationForCategory(category, itemName = "") {
   }
   if (category === "Przyprawy") return "kuchnia";
   if (category === "Apteczka") return "apteczka";
-  if (category === "Chemia") {
-    if (isKitchenHouseholdItem(itemName)) return "spizarnia";
-    return "lazienka";
-  }
+  if (category === "Chemia") return "spizarnia";
   return "spizarnia";
 }
 

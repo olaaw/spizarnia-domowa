@@ -291,6 +291,8 @@ window.__SPIZARNIA_BOOTED__ = true;
   let productModalManualCatLock = false;
   let productModalManualStockTouched = false;
   let productModalOriginLocation = "";
+  let productModalActiveKind = "food"; // "food" | "household" | "medicine"
+  let productModalChemLoc = "spizarnia"; // "spizarnia" | "lazienka"
   let entityEditContext = null;
   const preppedIngsByRecipe = {}; // recipeId -> Set<number>
   const doneStepsByRecipe = {}; // recipeId -> Set<number>
@@ -1758,7 +1760,55 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     const getRecipeCountForProduct = (prodId) =>
       state.recipes.filter((r) => (r.ingredients || []).some((i) => resolveIngredientProd(i)?.id === prodId)).length;
 
+    function renderHouseholdProductRow(p, viewZone = "") {
+      const spizAmt = Number(p.stock?.spizarnia) || 0;
+      const lazAmt = Number(p.stock?.lazienka) || 0;
+      let targetLoc = "spizarnia";
+      if (viewZone === "lazienka" || viewZone === "spizarnia") {
+        targetLoc = viewZone;
+      } else if (lazAmt > 0 && spizAmt <= 0) {
+        targetLoc = "lazienka";
+      } else if (spizAmt <= 0 && lazAmt <= 0 && p.homeLocation === "lazienka") {
+        targetLoc = "lazienka";
+      }
+      const qty = Number(p.stock?.[targetLoc]) || 0;
+      const total = getTotalStock(p);
+      const isZero = total <= 0;
+      const onShopList = state.shoppingList.some(
+        (s) => !s.checked && (s.productId === p.id || normSimple(s.name) === normSimple(p.name))
+      );
+      const otherLocHint =
+        !viewZone && spizAmt > 0 && lazAmt > 0
+          ? `<span class="muted" style="font-size:0.75rem;">(📦 ${formatNum(spizAmt)} · 🧺 ${formatNum(lazAmt)})</span>`
+          : !viewZone
+            ? `<span class="muted" style="font-size:0.75rem;">${targetLoc === "lazienka" ? "🧺 Łazienka" : "📦 Spiżarnia"}</span>`
+            : "";
+
+      return `
+        <div class="household-item-row product-card-ref ${isZero ? "is-out" : ""}" data-id="${p.id}">
+          <div class="household-item-info">
+            <strong class="household-item-name">${escapeHtml(p.name)}</strong>
+            ${otherLocHint}
+            ${isZero ? `<span class="alert-pill danger">Brak</span>` : ""}
+            ${onShopList ? `<span class="household-on-shop-pill" title="Produkt jest już na liście zakupów">🛒 na liście</span>` : ""}
+          </div>
+          <div class="household-item-actions">
+            <div class="loc-qty-controls">
+              <button type="button" class="qty-btn" data-action="adj-stock" data-loc="${targetLoc}" data-delta="-1" ${qty <= 0 ? "disabled" : ""} title="Odejmij 1 szt.">−</button>
+              <strong class="household-qty-val ${qty <= 0 ? "is-zero" : ""}">${formatNum(qty)} ${escapeHtml(p.unit || "szt.")}</strong>
+              <button type="button" class="qty-btn" data-action="adj-stock" data-loc="${targetLoc}" data-delta="1" title="Dodaj 1 szt.">+</button>
+            </div>
+            <button type="button" class="btn btn-sm ${isZero && !onShopList ? "btn-primary" : "btn-ghost"} household-shop-btn" data-action="add-to-shop" title="Dopisz na zakupy">${isZero && !onShopList ? "+ 🛒" : "🛒"}</button>
+            <button type="button" class="btn btn-sm btn-ghost household-edit-btn" data-action="edit-product" title="Edytuj lub usuń">✏️</button>
+          </div>
+        </div>
+      `;
+    }
+
     const renderProductCard = (p) => {
+        if (p.category === "Chemia") {
+          return renderHouseholdProductRow(p, effectiveZone || "");
+        }
         const low = isProductLow(p);
         const out = isProductOut(p);
         const cardClass = out ? "is-out" : low ? "is-low" : "";
@@ -2096,6 +2146,9 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     };
 
     const renderCompactProductRow = (p) => {
+      if (p.category === "Chemia") {
+        return renderHouseholdProductRow(p, effectiveZone || "");
+      }
       if (p.mode === "status") {
         return renderSpiceJarRow(p, effectiveZone || p.location || "kuchnia");
       }
@@ -2184,16 +2237,24 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
             if (loc.id === "spizarnia" && (Number(p.pantrySpareCount) || 0) > 0) return true;
             return false;
           }
+          if (p.category === "Chemia") {
+            const locAmt = Number(p.stock?.[loc.id]) || 0;
+            if (locAmt > 0) return true;
+            if (getTotalStock(p) <= 0 && (p.homeLocation || "spizarnia") === loc.id) return true;
+            return false;
+          }
           return (Number(p.stock?.[loc.id]) || 0) > 0;
         });
         zoneItemsMap[loc.id] = items;
         zoneStats[loc.id] = {
-          count: items.length,
+          count: items.filter((p) => (p.category === "Chemia" ? getTotalStock(p) > 0 : true)).length,
           opened: items.filter((p) => p.isOpened).length,
           low: items.filter((p) =>
             p.mode === "status"
               ? (p.location || "kuchnia") === loc.id && isStatusJarLow(p)
-              : isProductLow(p)
+              : p.category === "Chemia"
+                ? getTotalStock(p) <= 0
+                : isProductLow(p)
           ).length,
           expiring: items.filter((p) => Boolean(getExpiryStatus(p)?.urgent)).length
         };
@@ -2225,6 +2286,9 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
             const sa = sectionOrderIdx.get(resolveProductZoneSectionId(a, active3DZone)) ?? 999;
             const sb = sectionOrderIdx.get(resolveProductZoneSectionId(b, active3DZone)) ?? 999;
             if (sa !== sb) return sa - sb;
+            const aZero = a.category === "Chemia" && getTotalStock(a) <= 0 ? 1 : 0;
+            const bZero = b.category === "Chemia" && getTotalStock(b) <= 0 ? 1 : 0;
+            if (aZero !== bZero) return aZero - bZero;
             return String(a.name || "").localeCompare(String(b.name || ""), "pl", { sensitivity: "base" });
           });
 
@@ -2236,11 +2300,15 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
           const isExpanded = expandedKitchenGroups.has(collapseKey);
           const emptyCls = items.length === 0 ? "is-empty-group" : "";
           const expCnt = items.filter((p) => p.mode !== "status" && Boolean(getExpiryStatus(p)?.urgent)).length;
+          const outChemCnt = items.filter((p) => p.category === "Chemia" && getTotalStock(p) <= 0).length;
           const lowCnt = items.filter((p) =>
-            p.mode === "status" ? (p.location || "kuchnia") === zoneId && isStatusJarLow(p) : isProductLow(p)
+            p.mode === "status"
+              ? (p.location || "kuchnia") === zoneId && isStatusJarLow(p)
+              : p.category !== "Chemia" && isProductLow(p)
           ).length;
           const openCnt = items.filter((p) => Boolean(p.isOpened)).length;
           const alertsHtml = [
+            outChemCnt > 0 ? `<span class="spice-group-alert is-out" title="Brak w zapasie: ${outChemCnt}">🔴 ${outChemCnt}</span>` : "",
             expCnt > 0 ? `<span class="spice-group-alert is-out" title="Krótki termin: ${expCnt}">⏰ ${expCnt}</span>` : "",
             lowCnt > 0 ? `<span class="spice-group-alert is-low" title="Kończy się: ${lowCnt}">⚠️ ${lowCnt}</span>` : "",
             openCnt > 0 ? `<span class="spice-group-alert is-open" title="Otwarte: ${openCnt}">🔓 ${openCnt}</span>` : ""
@@ -2335,9 +2403,12 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
 
           trayBody = `${spiceHeaderHtml}${otherCabinetsHtml}`;
         } else if (isFlatZone(active3DZone)) {
-          const sortedFlat = [...zItems].sort((a, b) =>
-            String(a.name || "").localeCompare(String(b.name || ""), "pl", { sensitivity: "base" })
-          );
+          const sortedFlat = [...zItems].sort((a, b) => {
+            const aZero = a.category === "Chemia" && getTotalStock(a) <= 0 ? 1 : 0;
+            const bZero = b.category === "Chemia" && getTotalStock(b) <= 0 ? 1 : 0;
+            if (aZero !== bZero) return aZero - bZero;
+            return String(a.name || "").localeCompare(String(b.name || ""), "pl", { sensitivity: "base" });
+          });
           showInnerViewToggle = sortedFlat.some((p) => p.mode !== "status");
           const emptyHint =
             active3DZone === "lazienka"
@@ -4583,22 +4654,23 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
   }
 
   function getProductFormProfile() {
+    if (productModalActiveKind === "household") return "household";
+    if (productModalActiveKind === "medicine") return "medicine";
     const mode = document.getElementById("prod-mode")?.value || "quantity";
     if (mode === "status") return "spice";
-    const isEditing = Boolean(document.getElementById("prod-id")?.value);
-    const cat = document.getElementById("prod-category")?.value || "";
-    const shelfVal = document.getElementById("prod-shelf")?.value || "";
-    if (cat === "Apteczka" || (!isEditing && !productModalManualCatLock && isMedicineShelfId(shelfVal))) {
-      return "medicine";
-    }
-    if (
-      cat === "Chemia" ||
-      (cat && !isCategoryIncludedInRecipes(cat) && cat !== "Apteczka") ||
-      (!isEditing && !productModalManualCatLock && isHouseholdShelfId(shelfVal))
-    ) {
-      return "household";
-    }
     return "food";
+  }
+
+  function syncChemLocButtonsUI() {
+    document.querySelectorAll("#chem-loc-switch [data-chem-loc]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.chemLoc === productModalChemLoc);
+    });
+  }
+
+  function syncKindTopSwitchUI() {
+    document.querySelectorAll("#prod-kind-top-switch [data-prod-kind]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.prodKind === productModalActiveKind);
+    });
   }
 
   function setSingleDefaultLocationStock(targetLocId) {
@@ -4637,6 +4709,11 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     productModalManualCatLock = false;
     productModalManualStockTouched = false;
     productModalOriginLocation = prefill?.location || "";
+    productModalActiveKind = "food";
+    productModalChemLoc = "spizarnia";
+    if (document.getElementById("chem-qty-input")) {
+      document.getElementById("chem-qty-input").value = 1;
+    }
 
     if (productId) {
       const p = getProductById(productId);
@@ -4648,11 +4725,30 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
         p.mode === "status" || p.category === "Przyprawy" || p.kitchenCabinetId === "cab_przyprawy"
       );
       pendingProductEan = p.ean || "";
+      const normCat = migrateCategoryName(p.category, p.name);
+      if (normCat === "Chemia" || isHouseholdShelfId(p.shelfId) || isHouseholdShelfId(p.zoneShelves?.spizarnia)) {
+        productModalActiveKind = "household";
+        const lazAmt = Number(p.stock?.lazienka) || 0;
+        const spiAmt = Number(p.stock?.spizarnia) || 0;
+        productModalChemLoc =
+          (lazAmt > 0 && spiAmt <= 0) || (lazAmt <= 0 && spiAmt <= 0 && p.homeLocation === "lazienka")
+            ? "lazienka"
+            : "spizarnia";
+        if (document.getElementById("chem-qty-input")) {
+          document.getElementById("chem-qty-input").value = Math.max(0, Math.round(spiAmt + lazAmt));
+        }
+      } else if (normCat === "Apteczka") {
+        productModalActiveKind = "medicine";
+        if (document.getElementById("chem-qty-input")) {
+          document.getElementById("chem-qty-input").value = Math.max(0, Math.round(getTotalStock(p)));
+        }
+      }
       document.getElementById("modal-product-title").textContent = "Edytuj produkt";
       document.getElementById("prod-id").value = p.id;
       document.getElementById("prod-name").value = p.name;
-      document.getElementById("prod-category").value = migrateCategoryName(p.category, p.name);
-      document.getElementById("prod-mode").value = p.mode;
+      document.getElementById("prod-category").value =
+        productModalActiveKind === "household" ? "Chemia" : productModalActiveKind === "medicine" ? "Apteczka" : normCat;
+      document.getElementById("prod-mode").value = productModalActiveKind === "food" ? p.mode : "quantity";
       if (document.getElementById("prod-shelf")) {
         document.getElementById("prod-shelf").value = p.shelfId || "";
       }
@@ -4665,7 +4761,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       if (existingImg || p.imagePath) {
         pendingProductImage = p.imageDataUrl || "";
         pendingProductImagePath = p.imagePath || "";
-        if (existingImg && imgWrap) {
+        if (existingImg && imgWrap && productModalActiveKind === "food") {
           document.getElementById("prod-image-preview").src = existingImg;
           imgWrap.classList.remove("hidden");
         }
@@ -4736,11 +4832,11 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
           prefill.kitchenCabinetId === "cab_przyprawy" ||
           prefill.category === "Przyprawy" ||
           prefill.mode === "status" ||
-          prefill.shelfId === "sec_spi_przyprawy" ||
           Boolean(prefill.spiceGroup);
-        if (isSpicePrefill && prefill.shelfId !== "sec_spi_przyprawy") {
+        if (isSpicePrefill) {
           productModalSpiceOrigin = true;
           productModalManualModeLock = true;
+          productModalActiveKind = "food";
           document.getElementById("prod-category").value = "Przyprawy";
           document.getElementById("prod-mode").value = "status";
           if (document.getElementById("prod-kitchen-cabinet")) {
@@ -4752,12 +4848,23 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
           if (prefill.spiceGroup && document.getElementById("prod-spice-group")) {
             document.getElementById("prod-spice-group").value = prefill.spiceGroup;
           }
+        } else if (
+          prefill.category === "Chemia" ||
+          prefill.location === "lazienka" ||
+          isHouseholdShelfId(prefill.shelfId)
+        ) {
+          productModalActiveKind = "household";
+          productModalChemLoc = prefill.location === "lazienka" ? "lazienka" : "spizarnia";
+          document.getElementById("prod-category").value = "Chemia";
+        } else if (
+          prefill.category === "Apteczka" ||
+          prefill.location === "apteczka" ||
+          isMedicineShelfId(prefill.shelfId)
+        ) {
+          productModalActiveKind = "medicine";
+          document.getElementById("prod-category").value = "Apteczka";
         } else if (prefill.category) {
           document.getElementById("prod-category").value = migrateCategoryName(prefill.category, prefill.name);
-        } else if (prefill.location === "lazienka" || isHouseholdShelfId(prefill.shelfId)) {
-          document.getElementById("prod-category").value = "Chemia";
-        } else if (prefill.location === "apteczka" || isMedicineShelfId(prefill.shelfId)) {
-          document.getElementById("prod-category").value = "Apteczka";
         } else if (prefill.shelfId) {
           const inferredShelfCat = inferFoodCategoryFromShelfId(prefill.shelfId);
           if (inferredShelfCat) {
@@ -4797,6 +4904,8 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     if (backSpiceBar) {
       backSpiceBar.classList.toggle("hidden", Boolean(productId) || !productModalSpiceOrigin);
     }
+    syncKindTopSwitchUI();
+    syncChemLocButtonsUI();
     toggleProductModeFields();
     openModal("modal-product");
     if (focusCarbs) {
@@ -4825,13 +4934,60 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     const profile = getProductFormProfile();
     const isHousehold = profile === "household";
     const isMedicine = profile === "medicine";
-    const isNonCulinary = isHousehold || isMedicine;
+    const isSimpleKind = isHousehold || isMedicine;
+
+    syncKindTopSwitchUI();
+    syncChemLocButtonsUI();
+
+    document.getElementById("prod-household-panel")?.classList.toggle("hidden", !isSimpleKind);
+    document.getElementById("chem-loc-field")?.classList.toggle("hidden", !isHousehold);
+    const qtyLbl = document.getElementById("chem-qty-label");
+    if (qtyLbl) {
+      qtyLbl.textContent = isMedicine ? "Ile opakowań w Apteczce?" : "Ile zamkniętych sztuk?";
+    }
+    const qtyUnitLbl = document.getElementById("chem-qty-unit-label");
+    if (qtyUnitLbl) {
+      qtyUnitLbl.textContent = isMedicine ? "op." : "szt.";
+    }
+
+    const nameLabel = document.getElementById("prod-name-label");
+    if (nameLabel) {
+      nameLabel.textContent = isHousehold ? "Nazwa chemii / kosmetyku" : isMedicine ? "Nazwa leku / produktu" : "Nazwa produktu";
+    }
+    const nameInput = document.getElementById("prod-name");
+    if (nameInput) {
+      if (isHousehold) {
+        nameInput.placeholder = "np. Coccolino, Żel pod prysznic, Płyn do naczyń";
+      } else if (isMedicine) {
+        nameInput.placeholder = "np. Ibuprom, Witamina D, Plastry";
+      } else if (profile === "spice") {
+        nameInput.placeholder = "np. Papryka wędzona, Oregano, Kurkuma";
+      } else {
+        nameInput.placeholder = "np. Mleko 3,2%, Mąka pszenna, Pierś z kurczaka";
+      }
+    }
+
+    // Hide all culinary panels when Chemia or Apteczka is active
+    document.getElementById("prod-mode-top-switch")?.classList.toggle("hidden", isSimpleKind);
+    document.getElementById("prod-quantity-fields")?.classList.toggle("hidden", isSimpleKind || mode !== "quantity");
+    document.getElementById("prod-status-fields")?.classList.toggle("hidden", isSimpleKind || mode !== "status");
+    document.getElementById("prod-more-details")?.classList.toggle("hidden", isSimpleKind);
+    document.getElementById("prod-photo-field")?.classList.toggle("hidden", isHousehold);
+    if (isHousehold) {
+      document.getElementById("prod-image-preview-wrap")?.classList.add("hidden");
+    }
+
+    if (isSimpleKind) {
+      shelvesRow?.classList.add("hidden");
+      if (expiryWrap) {
+        expiryWrap.classList.toggle("hidden", isHousehold);
+      }
+      return;
+    }
 
     let kitchen = false;
     let otherWithShelves = false;
     let flatZoneStock = false;
-    let bathroomStock = 0;
-    let nonBathroomStock = 0;
     const stockValues = {};
     LOCATIONS.forEach((l) => {
       stockValues[l.id] = Number(document.getElementById(`stock-${l.id}`)?.value) || 0;
@@ -4846,8 +5002,6 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       LOCATIONS.forEach((l) => {
         const v = stockValues[l.id];
         if (v > 0) {
-          if (l.id === "lazienka") bathroomStock += v;
-          else nonBathroomStock += v;
           if (l.id === "kuchnia") kitchen = true;
           else if (isFlatZone(l.id)) flatZoneStock = true;
           else otherWithShelves = true;
@@ -4855,86 +5009,33 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       });
     }
     if (!kitchen && !otherWithShelves && !flatZoneStock) {
-      if (isHousehold) {
-        otherWithShelves = productModalOriginLocation !== "lazienka";
-      } else if (!isMedicine) {
-        kitchen = true;
-        otherWithShelves = true;
-      }
+      kitchen = true;
+      otherWithShelves = true;
     }
     cabField.classList.toggle("hidden", !kitchen);
     shField.classList.toggle("hidden", !otherWithShelves);
     shelvesRow?.classList.toggle("hidden", !kitchen && !otherWithShelves);
 
-    // Filter location inputs to only relevant places for the product profile (never hiding a non-zero stock)
     document.querySelectorAll("#prod-stock-grid [data-loc-field]").forEach((el) => {
       const locId = el.dataset.locField;
       const hasStock = (stockValues[locId] || 0) > 0;
-      let show = true;
-      if (isHousehold) {
-        show = locId === "spizarnia" || locId === "lazienka" || hasStock;
-      } else if (isMedicine) {
-        show = locId === "apteczka" || locId === "spizarnia" || hasStock;
-      } else {
-        show = (locId !== "lazienka" && locId !== "apteczka") || hasStock;
-      }
+      const show = (locId !== "lazienka" && locId !== "apteczka") || hasStock;
       el.classList.toggle("hidden", !show);
     });
 
-    const nameInput = document.getElementById("prod-name");
-    if (nameInput) {
-      if (profile === "household") {
-        nameInput.placeholder = "np. Płyn do naczyń, Ręcznik papierowy, Kapsułki do prania";
-      } else if (profile === "medicine") {
-        nameInput.placeholder = "np. Ibuprom, Witamina D, Plastry";
-      } else if (profile === "spice") {
-        nameInput.placeholder = "np. Papryka wędzona, Oregano, Kurkuma";
-      } else {
-        nameInput.placeholder = "np. Mleko 3,2%, Mąka pszenna, Pierś z kurczaka";
-      }
-    }
-
-    const stockHint = document.getElementById("prod-stock-hint");
-    if (stockHint) {
-      stockHint.textContent = isHousehold
-        ? "Ile sztuk / opakowań masz w domu:"
-        : isMedicine
-          ? "Ile opakowań masz w domu:"
-          : "Wpisz, ile jest w każdym miejscu (możesz orientacyjnie, bez ważenia):";
-    }
-
-    document.getElementById("prod-mode-top-switch")?.classList.toggle("hidden", isNonCulinary);
     const unitVal = document.getElementById("prod-unit")?.value || "szt.";
-    document.getElementById("prod-unit-row")?.classList.toggle("hidden", isNonCulinary && unitVal === "szt.");
-    document.getElementById("prod-mode-field")?.classList.toggle("hidden", isNonCulinary);
-    document.getElementById("prod-carbs-row")?.classList.toggle("hidden", isNonCulinary || mode !== "quantity");
-    const hasOpenedChecked = Boolean(document.getElementById("prod-is-opened")?.checked);
-    document.getElementById("prod-opened-box")?.classList.toggle(
-      "hidden",
-      (isNonCulinary && !hasOpenedChecked) || mode !== "quantity"
-    );
-    document.getElementById("prod-package-fields")?.classList.toggle(
-      "hidden",
-      isNonCulinary || mode !== "quantity" || unitVal !== "szt."
-    );
+    document.getElementById("prod-unit-row")?.classList.remove("hidden");
+    document.getElementById("prod-mode-field")?.classList.remove("hidden");
+    document.getElementById("prod-carbs-row")?.classList.toggle("hidden", mode !== "quantity");
+    document.getElementById("prod-opened-box")?.classList.toggle("hidden", mode !== "quantity");
+    document.getElementById("prod-package-fields")?.classList.toggle("hidden", mode !== "quantity" || unitVal !== "szt.");
     const moreSummary = document.getElementById("prod-more-summary");
     if (moreSummary) {
-      moreSummary.textContent = isNonCulinary
-        ? "⚙️ Więcej opcji (kategoria, próg alertu)"
-        : "⚙️ Więcej opcji (kategoria, alert, opakowanie, węglowodany)";
+      moreSummary.textContent = "⚙️ Więcej opcji (kategoria, alert, opakowanie, węglowodany)";
     }
 
     if (expiryWrap) {
-      if (mode !== "quantity") {
-        expiryWrap.classList.add("hidden");
-      } else {
-        const hasEnteredDate = Array.from(document.querySelectorAll("#prod-expiry-rows .exp-date-input")).some(
-          (inp) => Boolean(inp.value)
-        );
-        const isBathroomOnly = bathroomStock > 0 && nonBathroomStock === 0 && !hasEnteredDate;
-        const hideExpiryForHousehold = isHousehold && !hasEnteredDate;
-        expiryWrap.classList.toggle("hidden", isBathroomOnly || hideExpiryForHousehold);
-      }
+      expiryWrap.classList.toggle("hidden", mode !== "quantity");
     }
   }
 
@@ -4943,9 +5044,6 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     document.querySelectorAll("#prod-mode-top-switch [data-set-prod-mode]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.setProdMode === mode);
     });
-    document.getElementById("prod-quantity-fields").classList.toggle("hidden", mode !== "quantity");
-    document.getElementById("prod-status-fields").classList.toggle("hidden", mode !== "status");
-    document.getElementById("prod-expiry-wrap")?.classList.toggle("hidden", mode !== "quantity");
     document.getElementById("prod-quantity-more")?.classList.toggle("hidden", mode !== "quantity");
     syncCarbsBasisFromUnit();
     syncShelfFieldVisibility();
@@ -5692,6 +5790,62 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
   document.getElementById("btn-add-product").addEventListener("click", () => {
     openProductModal(null, false, active3DZone ? { location: active3DZone } : null);
   });
+  document.getElementById("btn-prod-voice-name")?.addEventListener("click", (e) => {
+    const inp = document.getElementById("prod-name");
+    if (!inp) return;
+    startVoiceDictation(inp, e.currentTarget, false, (txt) => {
+      inp.value = txt;
+      inp.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  });
+  document.getElementById("prod-kind-top-switch")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-prod-kind]");
+    if (!btn) return;
+    const nextKind = btn.dataset.prodKind;
+    if (!nextKind) return;
+    productModalActiveKind = nextKind;
+    productModalManualCatLock = true;
+    if (nextKind === "household") {
+      document.getElementById("prod-category").value = "Chemia";
+      document.getElementById("prod-mode").value = "quantity";
+      document.getElementById("prod-unit").value = "szt.";
+      if (!productModalChemLoc || (productModalChemLoc !== "lazienka" && productModalChemLoc !== "spizarnia")) {
+        productModalChemLoc = productModalOriginLocation === "lazienka" ? "lazienka" : "spizarnia";
+      }
+    } else if (nextKind === "medicine") {
+      document.getElementById("prod-category").value = "Apteczka";
+      document.getElementById("prod-mode").value = "quantity";
+      document.getElementById("prod-unit").value = "szt.";
+      const hasExpRows = document.querySelectorAll("#prod-expiry-rows .expiry-row").length > 0;
+      if (!hasExpRows) addExpiryRow({ date: "", note: "", location: "apteczka" });
+    } else {
+      const curCat = document.getElementById("prod-category").value;
+      if (curCat === "Chemia" || curCat === "Apteczka") {
+        const curName = document.getElementById("prod-name")?.value || "";
+        const guessed = curName ? guessCategoryByName(curName) : "";
+        document.getElementById("prod-category").value =
+          guessed && guessed !== "Chemia" && guessed !== "Apteczka" ? guessed : "Warzywa";
+      }
+      const hasExpRows = document.querySelectorAll("#prod-expiry-rows .expiry-row").length > 0;
+      if (!hasExpRows) addExpiryRow();
+    }
+    toggleProductModeFields();
+  });
+  document.getElementById("chem-loc-switch")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-chem-loc]");
+    if (!btn) return;
+    productModalChemLoc = btn.dataset.chemLoc === "lazienka" ? "lazienka" : "spizarnia";
+    syncChemLocButtonsUI();
+  });
+  document.getElementById("prod-household-panel")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-chem-step]");
+    if (!btn) return;
+    const step = Number(btn.dataset.chemStep) || 0;
+    const inp = document.getElementById("chem-qty-input");
+    if (!inp) return;
+    const cur = Math.max(0, Math.round(Number(inp.value) || 0));
+    inp.value = Math.max(0, cur + step);
+  });
   document.getElementById("btn-add-expiry-row")?.addEventListener("click", () => addExpiryRow());
   document.getElementById("prod-stock-grid")?.addEventListener("input", () => {
     productModalManualStockTouched = true;
@@ -5704,39 +5858,24 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     const pickedShelf = e.target.value;
     if (!productModalManualCatLock) {
       if (isHouseholdShelfId(pickedShelf)) {
+        productModalActiveKind = "household";
+        productModalChemLoc = "spizarnia";
         document.getElementById("prod-category").value = "Chemia";
         document.getElementById("prod-mode").value = "quantity";
         document.getElementById("prod-unit").value = "szt.";
-        if (!productModalManualStockTouched) {
-          const curSpi = Number(document.getElementById("stock-spizarnia")?.value) || 0;
-          const curLaz = Number(document.getElementById("stock-lazienka")?.value) || 0;
-          if (curSpi <= 0 && curLaz <= 0) {
-            setSingleDefaultLocationStock("spizarnia");
-          }
-        }
       } else if (isMedicineShelfId(pickedShelf)) {
+        productModalActiveKind = "medicine";
         document.getElementById("prod-category").value = "Apteczka";
         document.getElementById("prod-mode").value = "quantity";
         document.getElementById("prod-unit").value = "szt.";
-        if (!productModalManualStockTouched) {
-          const curApt = Number(document.getElementById("stock-apteczka")?.value) || 0;
-          const curSpi = Number(document.getElementById("stock-spizarnia")?.value) || 0;
-          if (curApt <= 0 && curSpi <= 0) {
-            setSingleDefaultLocationStock("spizarnia");
-          }
-        }
       } else {
+        productModalActiveKind = "food";
         const curName = document.getElementById("prod-name")?.value || "";
         const guessedByName = curName ? guessCategoryByName(curName) : "";
         const inferredCat =
           guessedByName && guessedByName !== "Inne" ? guessedByName : inferFoodCategoryFromShelfId(pickedShelf);
         if (inferredCat) {
           document.getElementById("prod-category").value = inferredCat;
-        } else if (
-          document.getElementById("prod-category").value === "Chemia" ||
-          document.getElementById("prod-category").value === "Apteczka"
-        ) {
-          document.getElementById("prod-category").value = "Inne";
         }
       }
     }
@@ -5757,17 +5896,31 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     const guessed = guessCategoryByName(e.target.value);
     if (guessed && guessed !== "Inne") {
       if (lockedToHouseholdContext && guessed !== "Apteczka") {
+        productModalActiveKind = "household";
         document.getElementById("prod-category").value = "Chemia";
         toggleProductModeFields();
         return;
       }
       if (lockedToMedicineContext && guessed !== "Chemia") {
+        productModalActiveKind = "medicine";
         document.getElementById("prod-category").value = "Apteczka";
         toggleProductModeFields();
         return;
       }
       document.getElementById("prod-category").value = guessed;
-      if (guessed === "Przyprawy") {
+      if (guessed === "Chemia") {
+        productModalActiveKind = "household";
+        productModalChemLoc = productModalOriginLocation === "lazienka" ? "lazienka" : "spizarnia";
+        document.getElementById("prod-mode").value = "quantity";
+        document.getElementById("prod-unit").value = "szt.";
+        toggleProductModeFields();
+      } else if (guessed === "Apteczka") {
+        productModalActiveKind = "medicine";
+        document.getElementById("prod-mode").value = "quantity";
+        document.getElementById("prod-unit").value = "szt.";
+        toggleProductModeFields();
+      } else if (guessed === "Przyprawy") {
+        productModalActiveKind = "food";
         document.getElementById("prod-mode").value = "status";
         if (document.getElementById("prod-status-loc")) document.getElementById("prod-status-loc").value = "kuchnia";
         if (document.getElementById("prod-kitchen-cabinet")) {
@@ -5775,30 +5928,20 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
         }
         toggleProductModeFields();
       } else {
+        productModalActiveKind = "food";
         if (document.getElementById("prod-mode").value === "status") {
           document.getElementById("prod-mode").value = "quantity";
         }
-        if (guessed === "Chemia" || guessed === "Apteczka") {
-          document.getElementById("prod-unit").value = "szt.";
-          if (!productModalManualStockTouched) {
-            const targetLoc =
-              guessed === "Chemia" && productModalOriginLocation === "spizarnia"
-                ? "spizarnia"
-                : getDefaultLocationForCategory(guessed, e.target.value);
-            setSingleDefaultLocationStock(targetLoc);
-          }
-        } else if (!productModalManualStockTouched && !productModalOriginLocation) {
+        if (!productModalManualStockTouched && !productModalOriginLocation) {
           setSingleDefaultLocationStock(getDefaultLocationForCategory(guessed, e.target.value));
         }
         toggleProductModeFields();
       }
-    } else if (!lockedToHouseholdContext && !lockedToMedicineContext) {
-      const curCat = document.getElementById("prod-category").value;
-      if (curCat === "Chemia" || curCat === "Apteczka") {
-        const shelfCat = inferFoodCategoryFromShelfId(curShelf) || "Inne";
-        document.getElementById("prod-category").value = shelfCat;
-        toggleProductModeFields();
-      }
+    } else if (!lockedToHouseholdContext && !lockedToMedicineContext && productModalActiveKind !== "food") {
+      productModalActiveKind = "food";
+      const shelfCat = inferFoodCategoryFromShelfId(curShelf) || "Inne";
+      document.getElementById("prod-category").value = shelfCat;
+      toggleProductModeFields();
     }
   });
   document.getElementById("prod-mode-top-switch")?.addEventListener("click", (e) => {
@@ -5885,16 +6028,63 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     const id = document.getElementById("prod-id").value;
     const prevProd = id ? getProductById(id) : null;
     const prodId = id || uid("p");
-    const mode = document.getElementById("prod-mode").value;
+    const isHouseholdSubmit = productModalActiveKind === "household";
+    const isMedicineSubmit = productModalActiveKind === "medicine";
+    const mode = isHouseholdSubmit || isMedicineSubmit ? "quantity" : document.getElementById("prod-mode").value;
+    const resolvedCategory = isHouseholdSubmit
+      ? "Chemia"
+      : isMedicineSubmit
+        ? "Apteczka"
+        : document.getElementById("prod-category").value;
     const base = {
       id: prodId,
       name: document.getElementById("prod-name").value.trim(),
-      category: document.getElementById("prod-category").value,
-      shelfId: document.getElementById("prod-shelf")?.value || "",
-      kitchenCabinetId: document.getElementById("prod-kitchen-cabinet")?.value || "",
+      category: resolvedCategory,
+      shelfId: isHouseholdSubmit
+        ? "sec_spi_dom"
+        : isMedicineSubmit
+          ? ""
+          : document.getElementById("prod-shelf")?.value || "",
+      kitchenCabinetId: isHouseholdSubmit || isMedicineSubmit
+        ? ""
+        : document.getElementById("prod-kitchen-cabinet")?.value || "",
       zoneShelves: prevProd?.zoneShelves && typeof prevProd.zoneShelves === "object" ? { ...prevProd.zoneShelves } : {},
       mode
     };
+    if (isHouseholdSubmit) {
+      base.zoneShelves = { spizarnia: "sec_spi_dom" };
+      const chosenLoc = productModalChemLoc === "lazienka" ? "lazienka" : "spizarnia";
+      const simpleQty = Math.max(0, Number(document.getElementById("chem-qty-input")?.value) || 0);
+      base.unit = "szt.";
+      base.minThreshold = 0;
+      base.chemZeroThresholdMigrated = true;
+      base.homeLocation = chosenLoc;
+      base.stock = createEmptyStock();
+      base.stock[chosenLoc] = simpleQty;
+      base.expiryEntries = [];
+      base.isOpened = false;
+      pendingProductImage = "";
+      pendingProductImagePath = "";
+    } else if (isMedicineSubmit) {
+      base.zoneShelves = {};
+      const simpleQty = Math.max(0, Number(document.getElementById("chem-qty-input")?.value) || 0);
+      base.unit = "szt.";
+      base.minThreshold = 0;
+      base.homeLocation = "apteczka";
+      base.stock = createEmptyStock();
+      base.stock.apteczka = simpleQty;
+      const expiryEntries = Array.from(document.querySelectorAll("#prod-expiry-rows .expiry-row"))
+        .map((row) => ({
+          date: row.querySelector(".exp-date-input")?.value || "",
+          note: row.querySelector(".exp-note-input")?.value.trim() || "",
+          location: "apteczka"
+        }))
+        .filter((en) => en.date)
+        .sort((a, b) => a.date.localeCompare(b.date));
+      base.expiryEntries = expiryEntries;
+      if (expiryEntries.length > 0) base.expiryDate = expiryEntries[0].date;
+      base.isOpened = false;
+    } else {
     if (base.kitchenCabinetId) base.zoneShelves.kuchnia = base.kitchenCabinetId;
     else delete base.zoneShelves.kuchnia;
     if (base.shelfId) {
@@ -5917,10 +6107,11 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       if (typeof prevProd.isKetoMeal === "boolean") base.isKetoMeal = prevProd.isKetoMeal;
       if (prevProd.macrosPerPortion) base.macrosPerPortion = { ...prevProd.macrosPerPortion };
     }
+    }
     if (pendingProductEan || prevProd?.ean) {
       base.ean = pendingProductEan || prevProd.ean;
     }
-    if (mode === "quantity") {
+    if (!isHouseholdSubmit && !isMedicineSubmit && mode === "quantity") {
       base.unit = document.getElementById("prod-unit").value;
       base.minThreshold = Math.max(0, Number(document.getElementById("prod-min").value) || 0);
       const pkgAmt = Number(document.getElementById("prod-pkg-amt").value);
@@ -5978,7 +6169,7 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       } else {
         base.isOpened = false;
       }
-    } else {
+    } else if (!isHouseholdSubmit && !isMedicineSubmit) {
       base.location = document.getElementById("prod-status-loc").value || "kuchnia";
       base.status = document.getElementById("prod-status-val").value || "ok";
       base.explicitOut = base.status === "out";
@@ -6018,7 +6209,9 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
     if (prevProdImgPath && prevProdImgPath !== finalImgPath) {
       deleteCloudImageIfUnreferenced(prevProdImgPath);
     }
-    if (base.mode === "status") {
+    if (base.category === "Chemia" && base.homeLocation === "spizarnia") {
+      expandedKitchenGroups.add("kcab:spizarnia:sec_spi_dom");
+    } else if (base.mode === "status") {
       const grpMeta = resolveProductSpiceGroup(base);
       expandedKitchenGroups.add(`spice:${base.location || "kuchnia"}:${grpMeta.groupKey}`);
     } else {
@@ -6551,6 +6744,16 @@ function showToast(msg, onUndo = null, actionLabel = "Cofnij") {
       return;
     }
     setProductZoneSection(prod, quickShelfContext.locId, secId);
+    if (isHouseholdShelfId(secId) && !prod.isPreparedMeal) {
+      prod.category = "Chemia";
+      prod.shelfId = "sec_spi_dom";
+      if (!prod.zoneShelves || typeof prod.zoneShelves !== "object") prod.zoneShelves = {};
+      prod.zoneShelves.spizarnia = "sec_spi_dom";
+      prod.isOpened = false;
+      prod.minThreshold = 0;
+      prod.chemZeroThresholdMigrated = true;
+      prod.homeLocation = "spizarnia";
+    }
     const secMeta = getProductZoneSectionMeta(prod, quickShelfContext.locId);
     expandedKitchenGroups.add(`kcab:${quickShelfContext.locId}:${secMeta.id}`);
     saveState();
@@ -16416,6 +16619,9 @@ ${ctx}`;
     const origIdx = state.products.findIndex((p) => p.id === prod.id);
     const curr = Number(prod.stock?.[loc]) || 0;
     prod.stock[loc] = Math.max(0, Number((curr + delta).toFixed(2)));
+    if (prod.category === "Chemia" && (loc === "spizarnia" || loc === "lazienka")) {
+      prod.homeLocation = loc;
+    }
     if (delta < 0 && prod.stock[loc] <= 0 && Array.isArray(prod.expiryEntries) && prod.expiryEntries.length > 0) {
       prod.expiryEntries = prod.expiryEntries.filter((e) => e && e.location !== loc);
       prod.expiryEntries.sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")));
@@ -16449,6 +16655,21 @@ ${ctx}`;
     saveState();
     renderAll();
     if (typeof afterRender === "function") afterRender();
+    if (prod.category === "Chemia" && delta < 0 && curr > 0 && getTotalStock(prod) <= 0) {
+      const alreadyOnShop = state.shoppingList.some(
+        (s) => !s.checked && (s.productId === prod.id || normSimple(s.name) === normSimple(prod.name))
+      );
+      if (!alreadyOnShop) {
+        showToast(
+          `🧴 Skończyło się: „${prod.name}”`,
+          () => quickAddProductToShoppingList(prod),
+          "+ Dopisz na zakupy"
+        );
+      } else {
+        showToast(`🧴 Skończyło się: „${prod.name}” (jest już na liście zakupów)`);
+      }
+      return;
+    }
     if (explicitEatToast && delta < 0) {
       const remTotal = getTotalStock(prod);
       showToast(
