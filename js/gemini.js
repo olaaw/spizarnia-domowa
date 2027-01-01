@@ -545,6 +545,7 @@ Zasady jakości przepisu:
 - BUDOWANIE SMAKU: nie pisz ogólnikowo „dopraw do smaku” — użyj konkretnych przypraw i ziół (najlepiej z listy DOSTĘPNE PRZYPRAWY użytkowniczki), zadbaj o balans smaku (kwaśność, tłuszcz, aromat, tekstura).
 - REALISTYCZNE ILOŚCI: dopasuj gramatury do realnych zapasów w domu (jeśli w domu jest np. 250 g produktu, nie wpisuj 500 g bez powodu).
 - "macrosPerPortion": oszacuj realistyczne wartości odżywcze NA 1 PORCJĘ dania (kcal, białko w g, tłuszcz w g, węglowodany netto w g). W trybie KETO bezwzględnie zweryfikuj, że suma węglowodanów netto na porcję nie przekracza 10–12 g.
+- WODA (zimna/ciepła/wrzątek/gazowana) to zawsze woda z kranu/filtra: wpisuj ją jako "Woda" w "ml" (mode="quantity"), NIGDY jako brakujący składnik do kupienia; nie łącz jej z produktami ze Spiżarni.
 - Dozwolone jednostki w "unit" dla mode="quantity": WYŁĄCZNIE "g", "kg", "ml", "l", "szt.".
 - ZAWSZE przeliczaj szklanki, łyżki, łyżeczki, garście, szczypty na dokładne miary w "g" lub "ml" (np. 1 szklanka mąki = 150 g, 1 szklanka płynu = 250 ml, 1 łyżka oleju/masła = 15 g/ml, 1 łyżeczka = 5 g/ml).
 - Dla każdego składnika z mode="quantity" oszacuj realistyczną ilość węglowodanów netto (w gramach) w polu "carbsPerBase" oraz bazę w "carbsBasis": "100g" (dla g/kg), "100ml" (dla ml/l) lub "1szt" (dla szt.).

@@ -1581,8 +1581,20 @@ export function findEmptyZeroStockProducts(state) {
   });
 }
 
+// Woda w przepisach (zimna, ciepła, wrzątek, gazowana, mineralna...) = woda z kranu/filtra.
+// Nigdy nie łączy się z produktami w Spiżarni, nie jest odejmowana i nigdy nie jest brakiem.
+// Wyjątki (osobne produkty): woda kokosowa, utleniona, toniczna, smakowa, różana itp.
+export function isTapWaterIngredientName(name) {
+  const n = normSimple(name);
+  if (!n) return false;
+  if (!/^woda(\s|$)/.test(n) && !/^(wrzatek|lod|kostki lodu)$/.test(n)) return false;
+  if (/(kokos|utlen|fizjolog|toni|smakow|rozan|kwiat|pomaran|cytryn|brzoskw|migdal|ryzow|sojow|owsian|destylow|micelar)/.test(n)) return false;
+  return true;
+}
+
 export function resolveRecipeIngredientProduct(state, ing) {
   if (!ing) return null;
+  if (ing.name && isTapWaterIngredientName(ing.name)) return null;
   const products = Array.isArray(state?.products) ? state.products : [];
   if (ing.productId) {
     const exact = products.find((p) => p.id === ing.productId);
@@ -1860,6 +1872,20 @@ export function evaluateRecipe(state, recipe, targetPortions = null) {
     const displayName = getRecipeIngredientName(state, ing);
 
     if (!prod) {
+      if (isTapWaterIngredientName(displayName)) {
+        return {
+          ing,
+          displayName,
+          scaledAmount,
+          prod: null,
+          isStaple: true,
+          isTapWater: true,
+          status: "ok",
+          missingAmount: 0,
+          missingUnit: ing.unit || "ml",
+          haveText: ""
+        };
+      }
       if (isPantryStapleName(state, displayName)) {
         return {
           ing,
@@ -2049,7 +2075,7 @@ export function evaluateMealPlan(state, items = null) {
       const prod = resolveRecipeIngredientProduct(state, ing);
       const dispName = getRecipeIngredientName(state, ing);
       if (!prod) {
-        if (isPantryStapleName(state, dispName)) return;
+        if (isTapWaterIngredientName(dispName) || isPantryStapleName(state, dispName)) return;
         const isStatus = ing.mode === "status" || ing.unit === "status";
         const key = `${normSimple(dispName)}::${isStatus ? "status" : ing.unit || "szt."}`;
         const prev = unlinkedTotals.get(key);
