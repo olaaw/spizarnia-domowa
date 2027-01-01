@@ -3,11 +3,25 @@
 export const CHEF_SKILL_SURPRISE_PROMPT =
   "TRYB „✨ ZASKOCZ MNIE / POMYSŁOWE” (MAKSYMALNA KREATYWNOŚĆ): " +
   "Zaproponuj oryginalne, nowoczesne dania inspirowane kuchniami świata (azjatycka/wok, śródziemnomorska, włoska, meksykańska, bliskowschodnia, nowoczesny comfort food) " +
-  "z wyrazistym sosem, glazurą lub marynatą oraz chrupiącym wykończeniem (prażone orzechy/pestki/sezam, zapieczony ser, świeże zioła, kontrast słodko-słony lub cytrusowy). " +
+  "z wyrazistym sosem, glazurą lub marynatą oraz chrupiącym wykończeniem (prażone orzechy/pestki/sezam, zapieczony ser, świeże zioła, cytrusowy lub korzenny akcent). " +
   "ZERO nudnych, sztampowych dań!";
 
-export function buildChefSkillInstructions({ mode = "ideas", surprise = false } = {}) {
-  const antiBoring = `
+export function buildChefSkillInstructions({ mode = "ideas", surprise = false, isKeto = false } = {}) {
+  const antiBoring = isKeto
+    ? `
+SKILL SZEFA KUCHNI KETO (OBOWIĄZKOWY STANDARD JAKOŚCI I POMYSŁOWOŚCI):
+1. ZAKAZ BANALNYCH, LENIWYCH DAŃ ORAZ WYSOKOWĘGLOWODANOWYCH PUŁAPEK:
+   - NIGDY nie proponuj nudnych schematów typu „zwykła jajecznica”, „suchy kurczak z brokułem” ani ZAKAZANYCH w Keto dań (ZERO owsianki, płatków owsianych, ryżu, kasz, ziemniaków, zwykłego makaronu, zwykłego mleka, miodu, cukru, gruszek i bananów!).
+   - Zamiast tego twórz apetyczne dania szefa kuchni w 100% Keto: np. „Kurczak w kremowym sosie czosnkowo-parmezanowym ze szpinakiem i suszonymi pomidorami”, „Azjatycki kurczak z woka z imbirem, sezamem i chrupiącym brokułem na ryżu z kalafiora”, „Puszyste keto naleśniki migdałowe z kremem mascarpone i malinami” albo „Szakszuka z fetą, oliwą ziołową i świeżymi keto bułeczkami twarogowo-migdałowymi”.
+2. REGUŁA 4 WARSTW SMAKU W KETO (każde danie musi mieć charakter i <= 10–12 g W netto/porcję):
+   - Baza Keto (mięso / ryby / jajka / sery / niskowęglowodanowe warzywa / wypieki z mąki migdałowej lub kokosowej),
+   - Wyrazisty sos, emulsja lub marynata BEZ cukru i miodu (np. czosnkowo-śmietanowa z parmezanem i cytryną, sojowo-imbirowa z olejem sezamowym, kokosowe curry z limonką, ziołowe masło czosnkowe, sos serowo-śmietanowy),
+   - Kontrast tekstury / chrupkość Keto (np. prażone orzechy pekan/włoskie/migdały, pestki dyni, sezam, chrupiący boczek lub zapieczona skórka z parmezanu/mozzarelli),
+   - Wykończenie smaku (kwasowość z cytryny/limonki/octu winnego, świeże lub suszone zioła z Przyprawnika, szczypta chili lub erytrytol + wanilia/cynamon w daniach słodkich).
+3. RÓŻNORODNOŚĆ KUCHNI ŚWIATA I KETO-WYPIEKÓW:
+   - Świadomie przeplataj kuchnie świata w wydaniu Keto (azjatycka z woka na kalafiorze/cukinii, włoska/śródziemnomorska z serami i oliwą, meksykańska keto miska/wrap serowy, bliskowschodnia, nowoczesna kuchnia domowa) oraz domowe keto-wypieki (chlebki, bułeczki, naleśniki, gofry, placuszki z mąki migdałowej/kokosowej i erytrytolu).
+   - Przy kilku propozycjach (4 pomysły lub wielodniowy jadłospis) KAŻDE danie musi należeć do innego stylu kuchni i mieć inną bazę smakową.`
+    : `
 SKILL SZEFA KUCHNI (OBOWIĄZKOWY STANDARD JAKOŚCI I POMYSŁOWOŚCI):
 1. ZAKAZ BANALNYCH, LENIWYCH DAŃ:
    - NIGDY nie proponuj oklepanych, bezbarwnych pomysłów typu „kurczak z warzywami na patelnię”, „zwykła owsianka z jabłkiem”, „jogurt z owocem”, „zwykłe spaghetti bolognese”, „zwykła jajecznica” ani „kanapka z szynką”, chyba że użytkowniczka wyraźnie o to poprosiła.
@@ -36,7 +50,10 @@ SKILL SZEFA KUCHNI (OBOWIĄZKOWY STANDARD JAKOŚCI I POMYSŁOWOŚCI):
     return `${antiBoring}${stepsQualityGate}${surpriseBlock}`;
   }
   if (mode === "menu") {
-    return `${antiBoring}\n   - W jadłospisie zadbaj, by śniadania, obiady i kolacje były naprawdę inspirujące (np. pieczona owsianka z karmelizowaną gruszką i prażonymi pekanami zamiast zwykłej owsianki; chrupiące quesadillas / miski bowl / aromatyczne curry / śródziemnomorskie zapiekanki zamiast oklepanych schematów).${surpriseBlock}`;
+    const menuInspo = isKeto
+      ? `\n   - W jadłospisie KETO zadbaj, by śniadania, obiady i kolacje były urozmaicone i w 100% ketogeniczne (np. keto placuszki lub naleśniki z mąki migdałowej/kokosowej z erytrytolem, mascarpone i malinami; świeże keto bułeczki lub chlebek migdałowy z pastą jajeczną/łososiem; szakszuka z fetą; aromatyczne curry kokosowe na ryżu z kalafiora; makaron z cukinii w kremowym sosie; sałatki z grillowanym halloumi/boczkiem i prażonymi orzechami — ZERO owsianki, zwykłego mleka, ryżu, kasz, ziemniaków, zwykłego chleba i słodkich owoców!).`
+      : `\n   - W jadłospisie zadbaj, by śniadania, obiady i kolacje były naprawdę inspirujące (np. pieczona owsianka z karmelizowaną gruszką i prażonymi pekanami zamiast zwykłej owsianki; chrupiące quesadillas / miski bowl / aromatyczne curry / śródziemnomorskie zapiekanki zamiast oklepanych schematów).`;
+    return `${antiBoring}${menuInspo}${surpriseBlock}`;
   }
   return `${antiBoring}${surpriseBlock}`;
 }

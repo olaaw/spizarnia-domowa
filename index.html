@@ -1683,6 +1683,11 @@
         </div>
         <div class="menu-gen-controls" id="menu-gen-controls">
           <div class="filter-drawer-row">
+            <span class="filter-drawer-label">Dieta / Dla kogo</span>
+            <div class="filter-chips" id="menu-audience-chips"></div>
+            <select id="menu-audience-select" class="hidden" aria-hidden="true" tabindex="-1"></select>
+          </div>
+          <div class="filter-drawer-row" style="margin-top:8px;">
             <span class="filter-drawer-label">Zakres</span>
             <div class="filter-chips" id="menu-scope-chips">
               <button type="button" class="chip active" data-menu-scope="week">🗓️ Pełny tydzień (7 dni)</button>
@@ -1705,24 +1710,18 @@
               <button type="button" class="chip" data-menu-source="free">✨ Pełna swoboda</button>
             </div>
           </div>
-          <div class="field-row" style="margin-top:8px;">
+          <div class="field-row" style="margin-top:8px; align-items:flex-end;">
             <label class="field">
               <span>Od dnia</span>
               <input type="date" id="menu-start-date" />
             </label>
-            <label class="field">
-              <span>Dla kogo</span>
-              <select id="menu-audience-select"></select>
-            </label>
-          </div>
-          <div class="field-row" style="margin-top:6px; align-items:center;">
-            <label class="tag-check">
+            <label class="tag-check" style="padding-bottom:8px;">
               <input type="checkbox" id="menu-include-snacks" /> 🥪 Dodaj też Przekąski
             </label>
           </div>
           <label class="field" style="margin-top:8px;">
             <span>Dodatkowe życzenie (opcjonalnie)</span>
-            <input type="text" id="menu-custom-hint" placeholder="np. szybkie śniadania, zużyj kurczaka i cukinię..." />
+            <input type="text" id="menu-custom-hint" placeholder="np. szybkie śniadania, keto naleśniki, zużyj kurczaka..." />
           </label>
           <button type="button" class="btn btn-primary" id="btn-generate-full-menu" style="width:100%; margin-top:10px;">✨ Wygeneruj gotowy jadłospis</button>
         </div>
@@ -2089,6 +2088,21 @@
           <button type="submit" class="btn btn-primary" id="btn-leftover-submit">🍲 Odłóż porcje</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- MODAL: Non-destructive AI Recipe Preview (over Meal Menu / Full Day / Calendar) -->
+  <div id="modal-ai-recipe-preview" class="modal modal-preview-layer hidden" role="dialog" aria-modal="true" aria-labelledby="ai-preview-modal-title">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card modal-ai-card modal-ai-preview-card">
+      <div class="modal-header">
+        <div class="modal-header-left">
+          <button type="button" class="btn btn-sm btn-ghost" id="btn-ai-preview-back">← Wróć</button>
+          <h3 id="ai-preview-modal-title">👁️ Podgląd przepisu</h3>
+        </div>
+        <button class="icon-btn modal-close" aria-label="Zamknij podgląd">✕</button>
+      </div>
+      <div class="modal-body" id="ai-recipe-preview-body"></div>
     </div>
   </div>
 

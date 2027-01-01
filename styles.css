@@ -8126,3 +8126,136 @@ body {
   gap: 8px;
   margin-bottom: 10px;
 }
+
+/* ==========================================================================
+   Stacked Recipe Preview Card over Meal Plan / Jadłospis + Diet Badges
+   ========================================================================== */
+
+#modal-ai-recipe-preview.modal-preview-layer {
+  z-index: 72;
+}
+
+#modal-recipe {
+  z-index: 82;
+}
+
+.modal-ai-preview-card {
+  max-width: 640px;
+}
+
+.ai-preview-context-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  background: rgba(82, 183, 136, 0.13);
+  border: 1px solid rgba(82, 183, 136, 0.32);
+  color: #b7ebd0;
+  margin-bottom: 6px;
+}
+
+.ai-preview-title-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ai-preview-title-row h3 {
+  margin: 0;
+  font-size: 1.12rem;
+  line-height: 1.32;
+}
+
+.ai-preview-section-title {
+  margin: 12px 0 6px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+}
+
+.ai-preview-steps-list {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+
+.ai-preview-tweak-box {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ai-preview-tweak-head {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.ai-preview-tweak-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.ai-preview-tweak-row input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  font-size: 0.85rem;
+}
+
+.ai-preview-footer-actions {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ai-preview-footer-actions .btn-primary {
+  flex: 1 1 190px;
+}
+
+.menu-meal-diet-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: rgba(82, 183, 136, 0.15);
+  border: 1px solid rgba(82, 183, 136, 0.35);
+  color: #95d5b2;
+  margin-left: 5px;
+  vertical-align: middle;
+}
+
+.menu-meal-draft-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.71rem;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border);
+  color: var(--text);
+  margin-left: 4px;
+  vertical-align: middle;
+}

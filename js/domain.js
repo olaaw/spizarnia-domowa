@@ -1458,6 +1458,9 @@ export function normalizeState(raw) {
   s.mealPlan.forEach((m) => {
     if (!m || typeof m !== "object") return;
     m.done = Boolean(m.done);
+    if (m.draftRecipe && typeof m.draftRecipe !== "object") {
+      delete m.draftRecipe;
+    }
   });
 
   return s;
@@ -2035,8 +2038,12 @@ export function evaluateMealPlan(state, items = null) {
   const unlinkedTotals = new Map(); // normKey -> { name, category, unit, amount, isStatus }
 
   list.forEach((item) => {
-    if (!item || item.done || !item.recipeId) return;
-    const rec = recipes.find((r) => r.id === item.recipeId);
+    if (!item || item.done) return;
+    const rec = item.recipeId
+      ? recipes.find((r) => r.id === item.recipeId)
+      : item.draftRecipe && Array.isArray(item.draftRecipe.ingredients)
+        ? item.draftRecipe
+        : null;
     if (!rec) return;
     (rec.ingredients || []).forEach((ing) => {
       const prod = resolveRecipeIngredientProduct(state, ing);
@@ -2483,8 +2490,12 @@ export function getDefrostReminders(state) {
   };
 
   targetItems.forEach(({ item, dateStr }) => {
-    const rec = item.recipeId ? (state?.recipes || []).find((r) => r.id === item.recipeId) : null;
-    const mealTitle = rec ? rec.name : item.customTitle || "Posiłek";
+    const rec = item.recipeId
+      ? (state?.recipes || []).find((r) => r.id === item.recipeId)
+      : item.draftRecipe && Array.isArray(item.draftRecipe.ingredients)
+        ? item.draftRecipe
+        : null;
+    const mealTitle = rec?.name || item.customTitle || "Posiłek";
 
     // Check if an already-prepared frozen meal covers this planned item
     const matchingPrepared = preparedMeals.find((pm) => {

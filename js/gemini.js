@@ -126,6 +126,7 @@ function inferAiLoadingLabelFromParts(parts) {
     .join(" ");
   if (/paragon/i.test(txt)) return "Odczytuję produkty z paragonu…";
   if (/4 ŚWIEŻE, RÓŻNORODNE/i.test(txt)) return "Szukam 4 pomysłowych dań…";
+  if (/WYMIANA POJEDYNCZEGO POSIŁKU/i.test(txt)) return "Wymieniam posiłek na nową propozycję…";
   if (/WYBRANY POMYSŁ DO ROZPISANIA/i.test(txt)) return "Rozpisuję przepis krok po kroku…";
   if (/gotowy, różnorodny, POMYSŁOWY i praktyczny jadłospis/i.test(txt)) return "Układam gotowy jadłospis…";
   if (/makroskładniki|kcal/i.test(txt) && /porcj/i.test(txt) && txt.length < 1800) return "Przeliczam makro i kalorie…";
@@ -855,12 +856,116 @@ ${String(rawText || "").slice(0, 9000)}`;
   });
 }
 
+export function hasExplicitKetoRequestInText(text) {
+  const t = normSimple(text || "");
+  if (!t) return false;
+  if (/\b(bez\s+keto|nie\s+keto|poza\s+keto)\b/.test(t)) return false;
+  return /\bketo(geniczn\w*)?\b/.test(t);
+}
+
+export function isStrictKetoInstruction(audienceInstruction = "", customHint = "") {
+  const a = String(audienceInstruction || "");
+  if (/WYŁĄCZNIE KETO|BAZA KETO|\(dieta KETO\)|WYBRANEGO POMYSŁU — KETO/i.test(a)) return true;
+  if (hasExplicitKetoRequestInText(customHint)) return true;
+  return false;
+}
+
+export const STRICT_KETO_RULES_BLOCK = `TWARDE ZASADY ŚCISŁEJ DIETY KETO (BEZWZGLĘDNY PRIORYTET — ZERO WYJĄTKÓW!):
+- LIMIT WĘGLOWODANÓW NETTO: każdy posiłek MUSI mieć maksymalnie ok. 10–12 g węglowodanów netto na 1 porcję (cały dzień ok. 25–30 g W netto).
+- ABSOLUTNY ZAKAZ W BAZIE POSIŁKU:
+  * ZERO płatków owsianych, owsianki, jaglanki, kaszy manny, musli zbożowego,
+  * ZERO zwykłego mleka krowiego (NIGDY nie rób dań „na mleku”! Zamiast mleka używaj śmietanki 30%/36%, mleczka kokosowego, niesłodzonego napoju migdałowego lub wody ze śmietanką),
+  * ZERO zwykłego ryżu (dozwolony WYŁĄCZNIE „ryż z kalafiora” lub „ryż konjac/shirataki”),
+  * ZERO kasz (gryczana, jaglana, pęczak, bulgur, kuskus),
+  * ZERO zwykłego makaronu pszennego/ryżowego (dozwolony WYŁĄCZNIE „makaron z cukinii”, „makaron konjac/shirataki” lub domowy makaron keto),
+  * ZERO ziemniaków, batatów, frytek ziemniaczanych, klusek i mąki pszennej/żytniej/kukurydzianej/ryżowej/owsianej/bułki tartej,
+  * ZERO zwykłego chleba, bułek i tortilli pszennych (dozwolone WYŁĄCZNIE keto chlebki/bułeczki/wrapy z mąki migdałowej, kokosowej, twarogu, jajek, sera lub siemienia),
+  * ZERO cukru, miodu, syropu klonowego oraz słodkich owoców (ZERO gruszki, banana, jabłka, winogron, mango, rodzynek i daktyli!) oraz strączków (soczewica, ciecierzyca, fasola, kukurydza).
+- PEŁNA ZGODA NA KETO-WYPIEKI I KETO DANIA NA SŁODKO:
+  * Śmiało proponuj też pyszne keto chlebki, bułeczki, naleśniki, placuszki, gofry czy desery na bazie mąki migdałowej, mąki kokosowej, łuski babki jajowatej, mielonego siemienia lnianego, twarogu, mascarpone, śmietanki 30%/36%, jajek, masła, orzechów (pekan, włoskie, migdały), kakao, gorzkiej czekolady 85%+ oraz erytrytolu i owoców jagodowych (maliny, borówki, truskawki, jeżyny) — nawet jeśli mąkę migdałową/kokosową czy erytrytol trzeba dopisać do missingIngredients (zakupów)!`;
+
+export function detectKetoViolationInText(title = "", macrosSummary = "") {
+  const t = normSimple(title || "");
+  if (!t) return null;
+  if (/\b(owsiank\w*|platk\w*\s+owsian\w*|jaglank\w*|kasz\w*\s+mann\w*|musli\s+zboz\w*)\b/.test(t)) {
+    return "owsianka / płatki owsiane";
+  }
+  if (/\b(gruszk\w*|banan\w*|winogron\w*|rodzynk\w*|daktyl\w*)\b/.test(t)) {
+    return "owoce wysokowęglowodanowe (gruszka/banan/winogrona)";
+  }
+  if (/\bryz\w*\b/.test(t) && !/\b(kalafior\w*|konjac\w*|shirataki|keto)\b/.test(t)) {
+    return "zwykły ryż";
+  }
+  if (/\b(kasz(a|y|e|ka|ce)\b|kuskus\w*|bulgur\w*|peczak\w*)/.test(t) && !/\b(kalafior\w*|keto)\b/.test(t)) {
+    return "kasza";
+  }
+  if (
+    /\b(makaron\w*|spaghetti|penne|tagliatelle|fusilli|lasagne)\b/.test(t) &&
+    !/\b(cukini\w*|konjac\w*|shirataki|keto|migdal\w*|serow\w*|jajeczn\w*)\b/.test(t)
+  ) {
+    return "zwykły makaron";
+  }
+  if (/\b(ziemniak\w*|ziemniaczan\w*|kartofl\w*|batat\w*|kopytk\w*|gnocchi)\b/.test(t)) {
+    return "ziemniaki / bataty";
+  }
+  if (/\bna\s+mleku\b/.test(t) && !/\bmleku\s+(kokosow\w*|migdalow\w*|sojow\w*)\b/.test(t)) {
+    return "zwykłe mleko";
+  }
+  if (/\b(miod\b|miodow\w*|z\s+miodem)\b/.test(t) && !/\bbez\s+miodu\b/.test(t)) {
+    return "miód";
+  }
+  if (/\b(soczewic\w*|ciecierzyc\w*)\b/.test(t)) {
+    return "strączki wysokowęglowodanowe";
+  }
+  const mStr = String(macrosSummary || "");
+  const carbMatch = mStr.match(/\bw(?:\s*netto)?\s*:\s*(\d+(?:[.,]\d+)?)\s*g/i);
+  if (carbMatch) {
+    const carbs = Number(String(carbMatch[1]).replace(",", "."));
+    if (Number.isFinite(carbs) && carbs > 15) {
+      return `zbyt dużo węglowodanów (${carbs} g W > 15 g)`;
+    }
+  }
+  return null;
+}
+
+export function detectKetoViolationInRecipe(rec) {
+  if (!rec || typeof rec !== "object") return null;
+  const titleViolation = detectKetoViolationInText(rec.name || "");
+  if (titleViolation) return titleViolation;
+  const netCarbs = Number(rec.macrosPerPortion?.netCarbs);
+  if (Number.isFinite(netCarbs) && netCarbs > 15) {
+    return `zbyt dużo węglowodanów netto na porcję (${netCarbs} g > 15 g)`;
+  }
+  const ings = Array.isArray(rec.ingredients) ? rec.ingredients : [];
+  for (const ing of ings) {
+    const n = normSimple(ing?.name || "");
+    if (!n) continue;
+    if (/\b(platk\w*\s+owsian\w*|owsiank\w*|maka\s+pszenn\w*|maka\s+zytni\w*|maka\s+kukurydzian\w*|maka\s+ryzow\w*|bulka\s+tart\w*)\b/.test(n)) {
+      return `zakazany składnik Keto (${ing.name})`;
+    }
+    if (/\bryz\w*\b/.test(n) && !/\b(kalafior\w*|konjac\w*|shirataki|ocet)\b/.test(n)) {
+      return `zakazany składnik Keto (${ing.name})`;
+    }
+    if (/\b(ziemniak\w*|batat\w*|gruszk\w*|banan\w*|miod\b|cukier\s+bial\w*|cukier\s+trzcin\w*)\b/.test(n)) {
+      return `zakazany składnik Keto (${ing.name})`;
+    }
+    if (/^cukier$/.test(n)) {
+      return `zakazany składnik Keto (${ing.name})`;
+    }
+    if (/\bmleko\b/.test(n) && !/\b(kokosow\w*|migdalow\w*|sojow\w*)\b/.test(n)) {
+      return `zwykłe mleko (${ing.name}) zamiast śmietanki / mleczka kokosowego / napoju migdałowego`;
+    }
+  }
+  return null;
+}
+
 export async function callGeminiModifyRecipe(state, apiKey, currentRecipeObj, instruction, audienceInstruction) {
+  const isStrictKeto = isStrictKetoInstruction(audienceInstruction, instruction);
   const ctx = buildAiContextSummary(state, audienceInstruction);
   const prompt = `Jesteś wysokiej klasy analitykiem kulinarnym i dietetycznym aplikacji „Spiżarnia Domowa”.
 Zmodyfikuj poniższy przepis zgodnie z prośbą użytkowniczki (zaktualizuj też odpowiednio nazwę jeśli zmienił się charakter dania, np. dopisz "(Keto)", przelicz gramatury, kroki 1. 2. 3. oraz makro na porcję):
 PROŚBA: ${instruction}
-
+${isStrictKeto ? `\n${STRICT_KETO_RULES_BLOCK}\n` : ""}
 OBECNY PRZEPIS (JSON):
 ${JSON.stringify(currentRecipeObj, null, 2)}
 
@@ -874,12 +979,22 @@ ${buildRecipeExtractInstructions(state)}`;
     fast: false,
     thinkingBudget: 512,
     timeoutMs: 55000,
-    normalizeResult: (raw) =>
-      validateAndNormalizeAiRecipe(raw, {
+    normalizeResult: (raw) => {
+      const norm = validateAndNormalizeAiRecipe(raw, {
         fallbackTitle: currentRecipeObj?.name || "",
         minIngredients: 1,
         requireSteps: true
-      })
+      });
+      if (isStrictKeto) {
+        const violation = detectKetoViolationInRecipe(norm);
+        if (violation) {
+          throw new Error(`Przerobiony przepis nadal narusza Keto (${violation})`);
+        }
+        if (!Array.isArray(norm.tags)) norm.tags = [];
+        if (!norm.tags.includes("keto")) norm.tags.push("keto");
+      }
+      return norm;
+    }
   });
 }
 
@@ -1022,11 +1137,26 @@ function collectBannedIdeaNames(state, rejectedNames = [], chatHistory = []) {
   return out;
 }
 
-function buildSlotDiversityInstruction(mealSlot = "", mealCategory = "", vibePrompt = "") {
+function buildSlotDiversityInstruction(mealSlot = "", mealCategory = "", vibePrompt = "", { isKeto = false } = {}) {
   if (vibePrompt && vibePrompt.trim()) {
     return `- WYBRANY KLIMAT POSIŁKU (OBOWIĄZKOWO): ${vibePrompt.trim()}. Wszystkie 4 pomysły muszą pasować do tego klimatu, ale wyraźnie różnić się składnikami i pomysłem na podanie!`;
   }
   const slotNorm = normSimple(mealSlot || mealCategory || "");
+  if (isKeto) {
+    if (slotNorm.includes("sniad")) {
+      return `- RÓŻNORODNOŚĆ ŚNIADANIOWA KETO (4 INNE KLIMATY ŚNIADANIA KETO — ZERO OWSIANKI I ZWYKŁEGO CHLEBA!): 1) keto śniadanie na słodko (np. placuszki/naleśniki/gofry z mąki migdałowej lub kokosowej i erytrytolu z mascarpone i malinami), 2) wytrawne śniadanie na ciepło / jajeczne (np. szakszuka z fetą, omlet z łososiem/boczkiem i szpinakiem), 3) świeże keto bułeczki/chlebek migdałowo-twarogowy lub wrap serowy z dodatkami, 4) szybkie śniadanie Keto w 5 minut bez gotowania (np. kremowa pasta jajeczno-awokadowa, talerz śródziemnomorski z serami i oliwkami).`;
+    }
+    if (slotNorm.includes("kolac")) {
+      return `- RÓŻNORODNOŚĆ KOLACYJNA KETO (4 INNE KLIMATY KOLACJI KETO): 1) lekka kolacja Keto na ciepło (np. mała zapiekanka z cukinią i mozzarellą, krem warzywny ze śmietanką i prażonymi pestkami), 2) sycąca sałatka z ciepłym białkiem (halloumi, kurczak, boczek, łosoś) i wyrazistym dressingiem, 3) ciepłe keto tosty/chlebki migdałowe lub serowe wrapy z patelni, 4) lekka kolacja serowo-jajeczna.`;
+    }
+    if (slotNorm.includes("przekas") || slotNorm.includes("deser") || slotNorm.includes("lunch")) {
+      return `- RÓŻNORODNOŚĆ PRZEKĄSEK KETO (4 INNE KLIMATY): 1) keto deser z erytrytolem (np. mus mascarpone z kakao/malinami, keto babeczka migdałowa), 2) słona chrupiąca przekąska Keto (np. chipsy serowe z dipem, roladki z łososia/szynki), 3) keto pozycja do lunchboxa, 4) kremowy keto koktajl na mleczku kokosowym/śmietance z owocami jagodowymi.`;
+    }
+    if (slotNorm.includes("zup")) {
+      return `- RÓŻNORODNOŚĆ ZUP KETO (ZERO ZIEMNIAKÓW, MAKARONU PSZENNEGO I RYŻU!): Zaproponuj 4 wyraźnie różne zupy Keto (np. aksamitny krem warzywny ze śmietanką i chrupiącym boczkiem/pestkami, rozgrzewająca tajska zupa kokosowa z kurczakiem, sycąca zupa jednogarnkowa z mięsem, zupa serowo-brokułowa).`;
+    }
+    return `- RÓŻNORODNOŚĆ OBIADOWA KETO (4 INNE KLIMATY OBIADU KETO — ZERO RYŻU, ZIEMNIAKÓW I MAKARONU PSZENNEGO!): 1) kremowe danie z patelni w sosie śmietanowo-serowym lub ziołowym, 2) sycąca zupa Keto lub danie jednogarnkowe, 3) szybkie danie z woka na ryżu z kalafiora lub z makaronem z cukinii, 4) aromatyczne danie z piekarnika z chrupiącą serową lub orzechową kruszonką.`;
+  }
   if (slotNorm.includes("sniad")) {
     return `- RÓŻNORODNOŚĆ ŚNIADANIOWA (4 INNE KLIMATY ŚNIADANIA): Niech każdy z 4 pomysłów reprezentuje inny styl prawdziwego śniadania: 1) śniadanie na słodko (np. placuszki, owsianka, twarożek/jogurt z owocami), 2) śniadanie wytrawne na ciepło / jajeczne (np. szakszuka, ciekawy omlet, jajecznica z dodatkami), 3) kanapki, chrupiące tosty lub wrap śniadaniowy, 4) szybkie lekkie śniadanie w 5 minut bez gotowania (np. pasta twarogowa, serek wiejski, talerz śniadaniowy). Nie proponuj ciężkich dań obiadowych!`;
   }
@@ -1059,11 +1189,12 @@ export async function callGeminiGenerateMealIdeas(state, apiKey, opts = {}) {
     chatHistory = []
   } = opts;
 
+  const isStrictKeto = isStrictKetoInstruction(audienceInstruction, customCraving);
   const effectiveSource = styleHint === "only_have" ? "home" : ingredientSource || "mixed";
   const ctx = buildAiContextSummary(state, audienceInstruction, { ignoreCookedFridge });
   const filterLines = [buildIngredientSourceInstruction(effectiveSource)];
   if (mealCategory && mealCategory !== "any") filterLines.push(`- PORA POSIŁKU / KATEGORIA (OBOWIĄZKOWO): WYŁĄCZNIE "${mealCategory}"`);
-  filterLines.push(buildSlotDiversityInstruction(mealSlot, mealCategory, vibePrompt));
+  filterLines.push(buildSlotDiversityInstruction(mealSlot, mealCategory, vibePrompt, { isKeto: isStrictKeto }));
   if (maxTime) {
     filterLines.push(
       `- MAKSYMALNY CZAS PRZYGOTOWANIA (OBOWIĄZKOWO): do ${maxTime} minut (każdy pomysł musi mieć prepTime <= ${maxTime};${
@@ -1117,11 +1248,12 @@ export async function callGeminiGenerateMealIdeas(state, apiKey, opts = {}) {
         : "Sprawdzaj realne ilości i przeliczniki opakowań [1 szt. = X g/ml] w ZAPASACH KULINARNYCH (nie proponuj dania wymagającego 500 g mięsa ani 300 ml śmietanki, jeśli w domu jest tylko 150 g lub 1 szt. = 200 ml).";
 
   const isSurpriseVibe = /ZASKOCZ|POMYSŁOW/i.test(vibePrompt || "");
-  const chefSkillBlock = buildChefSkillInstructions({ mode: "ideas", surprise: isSurpriseVibe });
+  const chefSkillBlock = buildChefSkillInstructions({ mode: "ideas", surprise: isSurpriseVibe, isKeto: isStrictKeto });
 
   const prompt = `Jesteś kreatywnym szefem kuchni i doradcą kulinarnym aplikacji „Spiżarnia Domowa”.
 Zaproponuj 4 ŚWIEŻE, RÓŻNORODNE i naprawdę APETYCZNE, POMYSŁOWE propozycje na posiłek, ściśle spełniające wszystkie ustawione filtry, zachcianki użytkowniczki oraz OBOWIĄZUJĄCY TRYB DIETY.
 ${stockRuleLine}
+${isStrictKeto ? `\n${STRICT_KETO_RULES_BLOCK}\n` : ""}
 ${chefSkillBlock}
 
 WYMAGANIA I FILTRY (SPRAWDŹ KAŻDY PUNKT PRZED WYGENEROWANIEM ODPOWIEDZI!):
@@ -1158,6 +1290,15 @@ ${ctx}`;
       if (cleaned.length === 0) {
         throw new Error("Brak listy pomysłów w odpowiedzi AI");
       }
+      if (isStrictKeto) {
+        for (const it of cleaned) {
+          const v = detectKetoViolationInText(it.title);
+          if (v) {
+            throw new Error(`Pomysł „${it.title}” narusza dietę Keto (${v})`);
+          }
+          it.isKeto = true;
+        }
+      }
       return {
         intro: typeof raw?.intro === "string" ? raw.intro : "",
         ideas: cleaned
@@ -1179,6 +1320,10 @@ export async function callGeminiExpandIdeaToRecipe(state, apiKey, idea, opts = {
     customCraving = "",
     chatHistory = []
   } = opts;
+  const isStrictKeto =
+    (typeof idea === "object" && idea !== null && idea.isKeto === true) ||
+    (!(typeof idea === "object" && idea !== null && idea.isKeto === false) &&
+      isStrictKetoInstruction(audienceInstruction, customCraving));
   const effectiveSource = styleHint === "only_have" ? "home" : ingredientSource || "mixed";
   const ctx = buildAiContextSummary(state, audienceInstruction, { ignoreCookedFridge });
   const ideaSummary = typeof idea === "string" ? idea : JSON.stringify(idea, null, 2);
@@ -1233,11 +1378,16 @@ export async function callGeminiExpandIdeaToRecipe(state, apiKey, idea, opts = {
       ? `\nUSTALENIA Z ROZMOWY W CZACIE (bezwzględnie zachowaj wszystkie prośby użytkowniczki, np. wykluczone składniki, liczbę porcji, ostrość czy styl):\n${recentChat.join("\n\n")}\n`
       : "";
 
-  const chefSkillBlock = buildChefSkillInstructions({ mode: "recipe", surprise: /ZASKOCZ|POMYSŁOW/i.test(vibePrompt || "") });
+  const chefSkillBlock = buildChefSkillInstructions({
+    mode: "recipe",
+    surprise: /ZASKOCZ|POMYSŁOW/i.test(vibePrompt || ""),
+    isKeto: isStrictKeto
+  });
 
   const prompt = `Jesteś domowym szefem kuchni i dietetykiem aplikacji „Spiżarnia Domowa”.
 Rozpisz poniższy WYBRANY POMYSŁ w kompletny, dopracowany, sprawdzony w praktyce przepis domowy.
 Zachowaj dokładnie charakter, styl diety (Klasyczny vs Keto), smak i kluczowe składniki tego pomysłu, doprecyzuj dokładne gramatury (g/ml/szt. — dopasowane do realnego stanu zapasów w domu!), konkretne przyprawy z DOSTĘPNYCH PRZYPRAW (nie ogólnikowe „dopraw do smaku”), jasne kroki 1. 2. 3. z temperaturami i czasami w minutach oraz praktyczną wskazówkę "chefTip".
+${isStrictKeto ? `\n${STRICT_KETO_RULES_BLOCK}\n` : ""}
 ${chefSkillBlock}
 
 WYBRANY POMYSŁ DO ROZPISANIA:
@@ -1256,12 +1406,22 @@ ${ctx}`;
     fast: false,
     thinkingBudget: 1024,
     timeoutMs: 60000,
-    normalizeResult: (raw) =>
-      validateAndNormalizeAiRecipe(raw, {
+    normalizeResult: (raw) => {
+      const norm = validateAndNormalizeAiRecipe(raw, {
         fallbackTitle: ideaTitleFallback,
         minIngredients: 2,
         requireSteps: true
-      })
+      });
+      if (isStrictKeto) {
+        const violation = detectKetoViolationInRecipe(norm);
+        if (violation) {
+          throw new Error(`Rozpisany przepis narusza dietę Keto (${violation})`);
+        }
+        if (!Array.isArray(norm.tags)) norm.tags = [];
+        if (!norm.tags.includes("keto")) norm.tags.push("keto");
+      }
+      return norm;
+    }
   });
 }
 
@@ -1612,6 +1772,7 @@ export async function callGeminiGenerateFullMenu(
     customHint = ""
   } = {}
 ) {
+  const isStrictKeto = isStrictKetoInstruction(audienceInstruction, customHint);
   const isWeekScope = scope === "week";
   const ctx = buildAiContextSummary(state, audienceInstruction, { compact: isWeekScope });
   const isMissingDinners = scope === "missing_dinners" && Array.isArray(targetDates) && targetDates.length > 0;
@@ -1658,19 +1819,37 @@ export async function callGeminiGenerateFullMenu(
       : "cały tydzień (7 dni)";
 
   const sourceInstr = buildIngredientSourceInstruction(ingredientSource);
-  const chefSkillBlock = buildChefSkillInstructions({ mode: "menu", surprise: menuStyle !== "classic" });
+  const chefSkillBlock = buildChefSkillInstructions({
+    mode: "menu",
+    surprise: menuStyle !== "classic",
+    isKeto: isStrictKeto
+  });
 
-  const prompt = `Jesteś dietetykiem i szefem kuchni aplikacji „Spiżarnia Domowa”.
-Ułóż gotowy, różnorodny, POMYSŁOWY i praktyczny jadłospis (${scopeTitle}) — ${slotsDesc}.
-ŚCIŚLE PRZESTRZEGAJ sekcji OBOWIĄZUJĄCY TRYB DIETY (nie narzucaj Keto, jeśli wybrano zróżnicowany domowy jadłospis lub tryb Zwykły!).
-${chefSkillBlock}
-DOPASUJ POSIŁKI DO PORY DNIA:
+  const slotsDietaryGuide = isStrictKeto
+    ? `DOPASUJ POSIŁKI DO PORY DNIA W 100% W DIECIE KETO (<= 10–12 g W netto na posiłek, ~25–30 g W dziennie!):
+- "sniadanie": zróżnicowane prawdziwe śniadania KETO — przeplataj: keto śniadania na słodko i keto-wypieki (np. placuszki, naleśniki lub gofry z mąki migdałowej/kokosowej i erytrytolu z mascarpone/śmietanką i malinami/borówkami), świeże keto bułeczki lub chlebek migdałowo-twarogowy z dodatkami oraz wytrawne dania jajeczne (szakszuka z fetą, omlety, frittaty, pasty z awokado/łososiem). ZERO owsianki, płatków owsianych, zwykłego mleka, gruszek, bananów i zwykłego chleba!
+- "obiad": pełnowartościowe, różnorodne obiady KETO (mięsa, ryby, dania z woka na ryżu z kalafiora, makaron z cukinii w kremowym sosie, aromatyczne curry kokosowe BEZ zwykłego ryżu, zapiekanki serowo-warzywne, sycące zupy Keto). ZERO zwykłego ryżu, kasz, ziemniaków i makaronu pszennego!
+- "kolacja": lżejsze i pyszne kolacje KETO (sałatki z grillowanym halloumi/kurczakiem/boczkiem/łososiem i prażonymi orzechami, ciepłe keto tosty migdałowe lub serowe wrapy, kremy warzywne ze śmietanką, lekkie dania jajeczno-serowe).
+- "przekaska": lekkie przekąski KETO (mus z mascarpone z erytrytolem i owocami jagodowymi, keto babeczki/ciasteczka migdałowe, orzechy pekan/migdały, koreczki serowo-wędlinowe, koktajl na mleczku kokosowym).`
+    : `DOPASUJ POSIŁKI DO PORY DNIA:
 - "sniadanie": zróżnicowane prawdziwe śniadania (na zmianę: na słodko np. owsianka/placuszki, kanapki/tosty, dania jajeczne, twarożki — stosownie do wybranej diety).
 - "obiad": pełnowartościowe, różnorodne obiady (klasyczne, zupy, makarony/kasze, piekarnik/patelnia — stosownie do wybranej diety).
 - "kolacja": lżejsze i przyjemne kolacje (sałatki, ciepłe tosty/wrapy, lekkie dania na ciepło, kolacje serowo-nabiałowe — bez ciężkich dwudaniowych obiadów).
-- "przekaska": lekkie przekąski (owoce z jogurtem, mały deser, słona przekąska, smoothie lub pozycja do lunchboxa).
+- "przekaska": lekkie przekąski (owoce z jogurtem, mały deser, słona przekąska, smoothie lub pozycja do lunchboxa).`;
+
+  const exampleIsKeto = isStrictKeto ? "true" : "false";
+  const exampleBreakfastMacros = isStrictKeto ? "~430 kcal · W: 6g" : "~390 kcal · W: 38g";
+  const exampleDinnerMacros = isStrictKeto ? "~560 kcal · W: 8g" : "~540 kcal · W: 45g";
+  const exampleSupperMacros = isStrictKeto ? "~380 kcal · W: 5g" : "~350 kcal · W: 24g";
+
+  const prompt = `Jesteś dietetykiem i szefem kuchni aplikacji „Spiżarnia Domowa”.
+Ułóż gotowy, różnorodny, POMYSŁOWY i praktyczny jadłospis (${scopeTitle}) — ${slotsDesc}.
+ŚCIŚLE PRZESTRZEGAJ sekcji OBOWIĄZUJĄCY TRYB DIETY${isStrictKeto ? " (CAŁY JADŁOSPIS MUSI BYĆ W 100% ŚCISŁYM KETO!)" : " (nie narzucaj Keto, jeśli wybrano zróżnicowany domowy jadłospis lub tryb Zwykły!)"}.
+${isStrictKeto ? `\n${STRICT_KETO_RULES_BLOCK}\n` : ""}
+${chefSkillBlock}
+${slotsDietaryGuide}
 ${sourceInstr}
-Możesz też (ale nie musisz) wykorzystywać pasujące ZAPISANE PRZEPISY UŻYTKOWNICZKI (wpisując ich "recipeId" tylko jeśli używasz zapisanego przepisu).
+Możesz też (ale nie musisz) wykorzystywać pasujące ZAPISANE PRZEPISY UŻYTKOWNICZKI${isStrictKeto ? " (WYŁĄCZNIE te zgodne z Keto, oznaczone [Keto]!)" : ""} (wpisując ich "recipeId" tylko jeśli używasz zapisanego przepisu).
 WAŻNE O DATACH: Zwróć DOKŁADNIE ${expectedDays.length} dni z poniższej listy i użyj DOKŁADNIE podanych wartości "dateStr" oraz "day" (NIE wstawiaj dzisiejszej daty, jeśli wybrano inny termin!).
 ${customHint ? `DODATKOWE ŻYCZENIE UŻYTKOWNICZKI: ${customHint}\n` : ""}
 Dni do zaplanowania:
@@ -1690,32 +1869,32 @@ Zwróć WYŁĄCZNIE poprawny JSON po polsku:
           "slot": "obiad",
           "title": "Nazwa obiadu",
           "recipeId": null,
-          "isKeto": false,
-          "macrosSummary": "~540 kcal · W: 45g",
+          "isKeto": ${exampleIsKeto},
+          "macrosSummary": "${exampleDinnerMacros}",
           "prepNote": "np. 🧊 Wyjąć mięso rano"
         }`
             : `{
           "slot": "sniadanie",
           "title": "Nazwa śniadania",
           "recipeId": null,
-          "isKeto": false,
-          "macrosSummary": "~390 kcal · W: 38g",
+          "isKeto": ${exampleIsKeto},
+          "macrosSummary": "${exampleBreakfastMacros}",
           "prepNote": ""
         },
         {
           "slot": "obiad",
           "title": "Nazwa obiadu",
           "recipeId": null,
-          "isKeto": false,
-          "macrosSummary": "~540 kcal · W: 45g",
+          "isKeto": ${exampleIsKeto},
+          "macrosSummary": "${exampleDinnerMacros}",
           "prepNote": "np. 🧊 Wyjąć mięso rano"
         },
         {
           "slot": "kolacja",
           "title": "Nazwa kolacji",
           "recipeId": null,
-          "isKeto": false,
-          "macrosSummary": "~350 kcal · W: 24g",
+          "isKeto": ${exampleIsKeto},
+          "macrosSummary": "${exampleSupperMacros}",
           "prepNote": ""
         }`
         }
@@ -1739,7 +1918,26 @@ ${ctx}`;
     temperature: 0.5,
     fast: false,
     thinkingBudget: 512,
-    timeoutMs: isWeekScope ? 95000 : 65000
+    timeoutMs: isWeekScope ? 95000 : 65000,
+    normalizeResult: (raw) => {
+      if (!raw || typeof raw !== "object" || !Array.isArray(raw.days) || raw.days.length === 0) {
+        throw new Error("Brak dni w wygenerowanym jadłospisie");
+      }
+      if (isStrictKeto) {
+        for (const dayObj of raw.days) {
+          const meals = Array.isArray(dayObj?.meals) ? dayObj.meals : [];
+          for (const meal of meals) {
+            if (!meal?.title) continue;
+            const violation = detectKetoViolationInText(meal.title, meal.macrosSummary || "");
+            if (violation) {
+              throw new Error(`Posiłek „${meal.title}” narusza zasady Keto (${violation})`);
+            }
+            meal.isKeto = true;
+          }
+        }
+      }
+      return raw;
+    }
   });
 
   if (result && Array.isArray(result.days) && expectedDays.length > 0) {
@@ -1929,9 +2127,10 @@ export async function callGeminiFillMissingDaySlots(state, apiKey, opts = {}) {
     .map((c) => `"${c.key}"`)
     .join(", ");
 
+  const isStrictKeto = isStrictKetoInstruction(audienceInstruction);
   const ctx = buildAiContextSummary(state, audienceInstruction, { ignoreCookedFridge });
   const sourceInstr = buildIngredientSourceInstruction(ingredientSource);
-  const chefSkillBlock = buildChefSkillInstructions({ mode: "ideas", surprise: false });
+  const chefSkillBlock = buildChefSkillInstructions({ mode: "ideas", surprise: false, isKeto: isStrictKeto });
 
   const chosenBlock =
     Array.isArray(chosenMeals) && chosenMeals.length > 0
@@ -1970,6 +2169,7 @@ export async function callGeminiFillMissingDaySlots(state, apiKey, opts = {}) {
 Użytkowniczka komponuje posiłki na CAŁY DZIEŃ ze swoich przepisów, ale na poniższe pory dnia nie ma w przepiśniku pasującego przepisu — dopowiedz po DOKŁADNIE JEDNYM dopracowanym pomyśle na każdą brakującą porę dnia:
 ${slotsRequestLines}
 ${chosenBlock}
+${isStrictKeto ? `\n${STRICT_KETO_RULES_BLOCK}\n` : ""}
 ${chefSkillBlock}
 WYMAGANIA:
 ${sourceInstr}
@@ -2009,6 +2209,93 @@ ${ctx}`;
     temperature: 0.65,
     fast: false,
     thinkingBudget: 512,
-    timeoutMs: 60000
+    timeoutMs: 60000,
+    normalizeResult: (raw) => {
+      const meals = Array.isArray(raw?.meals) ? raw.meals : Array.isArray(raw) ? raw : [];
+      if (isStrictKeto) {
+        for (const m of meals) {
+          if (!m?.title) continue;
+          const v = detectKetoViolationInText(m.title);
+          if (v) {
+            throw new Error(`Propozycja „${m.title}” narusza zasady Keto (${v})`);
+          }
+          m.isKeto = true;
+        }
+      }
+      return { ...raw, meals };
+    }
+  });
+}
+
+export async function callGeminiReplaceSingleMenuMeal(
+  state,
+  apiKey,
+  {
+    audienceInstruction = "",
+    slot = "obiad",
+    mealCategory = "Obiady",
+    dayLabel = "",
+    rejectedTitles = [],
+    otherPlanTitles = [],
+    ingredientSource = "mixed",
+    menuStyle = "surprise",
+    customHint = ""
+  } = {}
+) {
+  const isStrictKeto = isStrictKetoInstruction(audienceInstruction, customHint);
+  const ctx = buildAiContextSummary(state, audienceInstruction);
+  const sourceInstr = buildIngredientSourceInstruction(ingredientSource);
+  const chefSkillBlock = buildChefSkillInstructions({
+    mode: "recipe",
+    surprise: menuStyle !== "classic",
+    isKeto: isStrictKeto
+  });
+  const avoidAll = [...new Set([...(rejectedTitles || []), ...(otherPlanTitles || [])].map((t) => String(t || "").trim()).filter(Boolean))];
+  const slotHuman =
+    slot === "sniadanie"
+      ? "Śniadanie"
+      : slot === "kolacja"
+        ? "Kolacja"
+        : slot === "przekaska"
+          ? "Przekąska"
+          : "Obiad";
+
+  const prompt = `Jesteś szefem kuchni i dietetykiem aplikacji „Spiżarnia Domowa”.
+WYMIANA POJEDYNCZEGO POSIŁKU W JADŁOSPISIE (${dayLabel ? `${dayLabel} — ` : ""}${slotHuman}, dział: "${mealCategory}").
+Użytkowniczka obejrzała poprzedni przepis i poprosiła o WYMIANĘ tego jednego posiłku na zupełnie inne, świeże, apetyczne danie oraz od razu pełny rozpisany przepis.
+${isStrictKeto ? `\n${STRICT_KETO_RULES_BLOCK}\n` : ""}
+${chefSkillBlock}
+${sourceInstr}
+${customHint ? `DODATKOWE ŻYCZENIE UŻYTKOWNICZKI: ${customHint}\n` : ""}
+${avoidAll.length ? `ZAKAZ POWTARZANIA — NIE proponuj żadnego z poniższych dań (odrzuconych ani obecnych w innych dniach jadłospisu):\n[${avoidAll.slice(-35).join(" | ")}]\n` : ""}
+Dopasuj charakter posiłku idealnie do pory dnia "${slotHuman}" (dział "${mealCategory}") oraz sekcji OBOWIĄZUJĄCY TRYB DIETY.
+
+${buildRecipeExtractInstructions(state)}
+
+DANE DOMU:
+${ctx}`;
+
+  return callGeminiUnified(apiKey, [{ text: prompt }], {
+    expectJson: true,
+    temperature: 0.65,
+    fast: false,
+    thinkingBudget: 1024,
+    timeoutMs: 60000,
+    normalizeResult: (raw) => {
+      const norm = validateAndNormalizeAiRecipe(raw, {
+        minIngredients: 2,
+        requireSteps: true
+      });
+      if (isStrictKeto) {
+        const violation = detectKetoViolationInRecipe(norm);
+        if (violation) {
+          throw new Error(`Nowa propozycja narusza zasady Keto (${violation})`);
+        }
+        if (!Array.isArray(norm.tags)) norm.tags = [];
+        if (!norm.tags.includes("keto")) norm.tags.push("keto");
+      }
+      if (!norm.mealCategory) norm.mealCategory = mealCategory;
+      return norm;
+    }
   });
 }
